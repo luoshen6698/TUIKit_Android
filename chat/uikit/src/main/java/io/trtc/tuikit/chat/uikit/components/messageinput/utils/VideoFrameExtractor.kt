@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 
 object VideoFrameExtractor {
+    private const val MAX_COVER_EDGE = 1280
 
     data class VideoFrameInfo(
         val bitmap: Bitmap,
@@ -31,7 +32,30 @@ object VideoFrameExtractor {
     }
 
     private fun extractNonBlackFrame(retriever: MediaMetadataRetriever): Bitmap? {
-        val firstFrame = retriever.frameAtTime
+        val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+        val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+        val largeCover = maxOf(width, height) > MAX_COVER_EDGE
+        fun frameAt(timeUs: Long, option: Int): Bitmap? {
+            if (largeCover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                val scaled = try {
+                    retriever.getScaledFrameAtTime(timeUs, option, MAX_COVER_EDGE, MAX_COVER_EDGE)
+                } catch (_: RuntimeException) {
+                    null
+                }
+                if (scaled != null) return scaled
+            }
+            val frame = retriever.getFrameAtTime(timeUs, option) ?: return null
+            val longEdge = maxOf(frame.width, frame.height)
+            if (longEdge <= MAX_COVER_EDGE) return frame
+            try {
+                val scaledWidth = maxOf(1, (frame.width.toLong() * MAX_COVER_EDGE / longEdge).toInt())
+                val scaledHeight = maxOf(1, (frame.height.toLong() * MAX_COVER_EDGE / longEdge).toInt())
+                return Bitmap.createScaledBitmap(frame, scaledWidth, scaledHeight, true)
+            } finally {
+                frame.recycle()
+            }
+        }
+        val firstFrame = frameAt(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
         if (firstFrame != null && !isBitmapBlack(firstFrame)) {
             return firstFrame
         }
@@ -42,10 +66,7 @@ object VideoFrameExtractor {
         val durationUs = durationMs * 1000
         var seekTimeUs = 200_000L
         while (seekTimeUs <= durationUs && seekTimeUs <= 5_000_000L) {
-            val frame = retriever.getFrameAtTime(
-                seekTimeUs,
-                MediaMetadataRetriever.OPTION_CLOSEST
-            )
+            val frame = frameAt(seekTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
             if (frame != null && !isBitmapBlack(frame)) {
                 firstFrame?.takeIf { it != frame && !it.isRecycled }?.recycle()
                 return frame
