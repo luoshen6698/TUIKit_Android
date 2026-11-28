@@ -6,7 +6,6 @@ import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessage
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessagePage
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessageSnapshot
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
-import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantBoundary
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.sync.Mutex
@@ -116,7 +115,7 @@ internal object XingDunPinnedMessageRepository {
     ): Boolean {
         val current = directPin(context, conversationID)
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        val key = directPreferenceKey(conversationID) ?: return false
+        val key = cacheKey(conversationID) ?: return false
         val nowPinned = current?.messageId != messageID
         if (nowPinned) {
             val session = XingDunSessionManager.currentSession() ?: return false
@@ -153,7 +152,7 @@ internal object XingDunPinnedMessageRepository {
     }
 
     fun markRead(context: Context, pin: XingDunPinnedMessage) {
-        val key = readPreferenceKey(pin.conversationId) ?: return
+        val key = cacheKey(pin.conversationId) ?: return
         val preferences = context.getSharedPreferences(READ_PREFERENCES, Context.MODE_PRIVATE)
         val tokens = preferences.getStringSet(key, emptySet()).orEmpty().toMutableSet()
         if (tokens.add(XingDunPinnedMessagePolicy.readToken(pin))) {
@@ -163,7 +162,7 @@ internal object XingDunPinnedMessageRepository {
     }
 
     fun directPin(context: Context, conversationID: String): XingDunPinnedMessage? {
-        val key = directPreferenceKey(conversationID) ?: return null
+        val key = cacheKey(conversationID) ?: return null
         val raw = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString(key, null) ?: return null
         return runCatching { gson.fromJson(raw, XingDunPinnedMessage::class.java) }
             .getOrNull()
@@ -242,28 +241,13 @@ internal object XingDunPinnedMessageRepository {
 
     private fun notifyChanged(conversationID: String) = listeners.forEach { it(conversationID) }
 
-    private fun directPreferenceKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentSession() ?: return null
-        val tenant = XingDunTenantBoundary.identity(session)?.key ?: return null
-        return "$tenant:${session.timUserId}:$conversationID"
-    }
-
     private fun readTokens(context: Context, conversationID: String): Set<String> {
-        val key = readPreferenceKey(conversationID) ?: return emptySet()
+        val key = cacheKey(conversationID) ?: return emptySet()
         return context.getSharedPreferences(READ_PREFERENCES, Context.MODE_PRIVATE)
             .getStringSet(key, emptySet())
             .orEmpty()
     }
 
-    private fun readPreferenceKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentSession() ?: return null
-        val tenant = XingDunTenantBoundary.identity(session)?.key ?: return null
-        return "$tenant:${session.timUserId}:$conversationID"
-    }
-
-    private fun cacheKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentSession() ?: return null
-        val tenant = XingDunTenantBoundary.identity(session)?.key ?: return null
-        return "$tenant:${session.timUserId}:$conversationID"
-    }
+    private fun cacheKey(conversationID: String): String? =
+        XingDunSessionManager.currentUiSession()?.conversationCacheKey(conversationID)
 }

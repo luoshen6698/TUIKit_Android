@@ -16,6 +16,8 @@ internal data class XingDunUiSession(
     val authenticationGeneration: Long,
     val tenantKey: String,
 ) {
+    fun conversationCacheKey(conversationID: String): String = "$tenantKey:$timUserId:$conversationID"
+
     val scopeKey: String get() = "$apiBaseUrl|$companyId|$timUserId|$authenticationGeneration"
     // Preserve the durable message namespace exactly; this is not an authentication credential.
     val accountKey: String = com.google.gson.JsonArray().apply {

@@ -19,6 +19,18 @@ class XingDunUiSessionCacheTest {
         assertEquals(1, reads)
     }
 
+    @Test fun conversationKeysMatchExistingStorageAndChangeWithTheAccount() {
+        var revision = 1L
+        var current = session()
+        val cache = XingDunUiSessionCache({ XingDunSessionReadStamp(revision, 1) }) { current }
+        val conversation = "GROUPfixture"
+        val previous = "${XingDunTenantBoundary.identity(current)!!.key}:${current.timUserId}:$conversation"
+        assertEquals(previous, cache.current()!!.conversationCacheKey(conversation))
+        current = session("second")
+        revision++
+        assertNotEquals(previous, cache.current()!!.conversationCacheKey(conversation))
+    }
+
     @Test fun tokenRotationRefreshesDisplayButKeepsBusinessScope() {
         var revision = 1L
         var current = session()

@@ -20,7 +20,7 @@ internal class XingDunAutoDeleteController(
     private val store: MessageListStore,
 ) {
     private val context = context.applicationContext
-    private val account = XingDunSessionManager.currentSession()?.let { "${it.sdkAppId}:${it.companyId}:${it.timUserId}" }
+    private val account = XingDunSessionManager.currentUiSession()?.let { "${it.sdkAppId}:${it.companyId}:${it.timUserId}" }
     private var job: Job? = null
     @Volatile private var deleting = false
 
@@ -51,7 +51,7 @@ internal class XingDunAutoDeleteController(
         job = null
     }
 
-    private fun sameAccount(): Boolean = account != null && account == XingDunSessionManager.currentSession()?.let {
+    private fun sameAccount(): Boolean = account != null && account == XingDunSessionManager.currentUiSession()?.let {
         "${it.sdkAppId}:${it.companyId}:${it.timUserId}"
     }
 

@@ -4,15 +4,14 @@ import android.content.Context
 
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAutoDeleteConfiguration
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
-import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantBoundary
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 
 /** Small tenant-bound cache around the existing shared auto-delete contract. */
 internal object XingDunAutoDeleteRepository {
     private fun deletionKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentSession() ?: return null
-        return cacheKey(conversationID)?.let { "$it:${session.timUserId}" }
+        val session = XingDunSessionManager.currentUiSession() ?: return null
+        return "${session.conversationCacheKey(conversationID)}:${session.timUserId}"
     }
 
     fun deletedIDs(context: Context, conversationID: String): Set<String> {
@@ -130,9 +129,6 @@ internal object XingDunAutoDeleteRepository {
         return normalized
     }
 
-    private fun cacheKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentSession() ?: return null
-        val tenantKey = XingDunTenantBoundary.identity(session)?.key ?: return null
-        return "$tenantKey:${session.timUserId}:$conversationID"
-    }
+    private fun cacheKey(conversationID: String): String? =
+        XingDunSessionManager.currentUiSession()?.conversationCacheKey(conversationID)
 }

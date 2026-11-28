@@ -19,16 +19,20 @@ internal class XingDunGroupDeletionActions(
 ) {
     private val allowedUntil = mutableMapOf<String, Long>()
     private val checkedUntil = mutableMapOf<String, Long>()
-    private val generation = XingDunSessionManager.currentAuthenticationGeneration()
+    private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
     private var confirming: String? = null
     private val active = mutableSetOf<String>()
-    private fun isCurrent() = generation != null && generation == XingDunSessionManager.currentAuthenticationGeneration() && !activity.isDestroyed
+    private fun currentUser(): String? {
+        if (generation == null || activity.isDestroyed) return null
+        return XingDunSessionManager.currentUiSession()?.takeIf { it.authenticationGeneration == generation }?.timUserId
+    }
+
+    private fun isCurrent() = currentUser() != null
 
     suspend fun refresh(messages: List<MessageInfo>, force: Boolean = false) {
-        if (!isCurrent()) return
-        val self = XingDunSessionManager.currentSession()?.timUserId
+        val self = currentUser() ?: return
         val now = System.currentTimeMillis()
-        val senders = messages.filter(::eligible).map { it.from.userID }
+        val senders = messages.filter { eligible(it, self) }.map { it.from.userID }
             .filter { it != self && XingDunGroupDeletionPolicy.validSender(it) }
             .filter { force || now >= (checkedUntil[it] ?: 0L) }.toSet()
         for (chunk in senders.chunked(100)) {
@@ -44,14 +48,16 @@ internal class XingDunGroupDeletionActions(
         }
     }
 
-    private fun eligible(message: MessageInfo): Boolean = XingDunGroupDeletionPolicy.canOffer(
-        conversationID, XingDunSessionManager.currentSession()?.timUserId.orEmpty(), message.msgID, message.from.userID,
+    private fun eligible(message: MessageInfo, self: String): Boolean = XingDunGroupDeletionPolicy.canOffer(
+        conversationID, self, message.msgID, message.from.userID,
         message.isSentBySelf, message.status == MessageStatus.SEND_SUCCESS,
         XingDunCustomMessageParser.parse(message)?.isControl == true, allowedByServer = true,
     ) && !XingDunGroupDeletionRepository.isHidden(conversationID, message.msgID)
 
-    fun canOffer(message: MessageInfo): Boolean = isCurrent() && eligible(message) &&
-        System.currentTimeMillis() < (allowedUntil[message.from.userID] ?: 0L)
+    fun canOffer(message: MessageInfo): Boolean {
+        val self = currentUser() ?: return false
+        return eligible(message, self) && System.currentTimeMillis() < (allowedUntil[message.from.userID] ?: 0L)
+    }
 
     fun confirm(message: MessageInfo) {
         if (!canOffer(message) || confirming != null || message.msgID in active) return
@@ -61,7 +67,8 @@ internal class XingDunGroupDeletionActions(
             .setMessage(R.string.xingdun_group_delete_confirm_message)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.xingdun_group_delete_action) { _, _ ->
-                if (isCurrent() && eligible(message)) perform(message)
+                val self = currentUser()
+                if (self != null && eligible(message, self)) perform(message)
             }
             .setOnDismissListener { confirming = null }
             .show()

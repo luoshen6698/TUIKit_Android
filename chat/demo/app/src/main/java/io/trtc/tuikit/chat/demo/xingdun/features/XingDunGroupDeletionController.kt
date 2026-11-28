@@ -25,7 +25,7 @@ internal class XingDunGroupDeletionController(
     private val onVerificationFailure: (Boolean) -> Unit,
 ) {
     private val context = context.applicationContext
-    private val generation = XingDunSessionManager.currentAuthenticationGeneration()
+    private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
     private val mutex = Mutex()
     private var job: Job? = null
     private val checkedAt = mutableMapOf<String, Long>()
@@ -38,7 +38,7 @@ internal class XingDunGroupDeletionController(
         XingDunGroupDeletionRepository.addListener(listener)
         job = scope.launch {
             launch { store.state.messageList.collect { reconcile() } }
-            while (isActive && generation == XingDunSessionManager.currentAuthenticationGeneration()) {
+            while (isActive && generation != null && generation == XingDunSessionManager.currentUiSession()?.authenticationGeneration) {
                 reconcile(); delay(15_000)
             }
         }
@@ -47,7 +47,7 @@ internal class XingDunGroupDeletionController(
     fun stop() { job?.cancel(); job = null; XingDunGroupDeletionRepository.removeListener(listener) }
 
     private suspend fun reconcile() = mutex.withLock {
-        if (generation != XingDunSessionManager.currentAuthenticationGeneration()) return@withLock
+        if (generation == null || generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return@withLock
         val messages = store.state.messageList.value.toList()
         messages.forEach { message ->
             val custom = XingDunCustomMessageParser.parse(message)
@@ -71,7 +71,7 @@ internal class XingDunGroupDeletionController(
             }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { failed = true }
-        if (generation != XingDunSessionManager.currentAuthenticationGeneration()) return@withLock
+        if (generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return@withLock
         onVerificationFailure(failed)
         actions.refresh(messages)
     }
