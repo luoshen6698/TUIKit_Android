@@ -65,14 +65,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
-import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.util.Date
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 const val FILE_MAX_SIZE = 100 * 1024 * 1024
 const val VIDEO_MAX_SIZE = 100 * 1024 * 1024
@@ -389,12 +384,12 @@ class MessageInputViewModel(
                 showSendFailed(context)
                 return@launch
             }
-            val path = getImagePathAfterRotate(context, filePath)
-            if (!MessageInputSendGuards.isReadableFilePath(path)) {
+            val prepared = OutgoingImagePreparer.prepare(File(filePath), File(context.cacheDir, DOCUMENTS_DIR))
+            if (prepared == null) {
                 showSendFailed(context)
                 return@launch
             }
-            val imageSize = getImageSize(path)
+            val path = prepared.file.absolutePath
             val fileSize = attachmentFileResolver.getFileSize(path)
             val fileName = attachmentFileResolver.getFileName(path) ?: ""
             val fileExtension = attachmentFileResolver.getFileExtensionFromUrl(fileName)
@@ -410,8 +405,8 @@ class MessageInputViewModel(
             }
             val payload = SendMessagePayload.ImageSendMessagePayload(
                 imagePath = path,
-                imageWidth = imageSize[0],
-                imageHeight = imageSize[1]
+                imageWidth = prepared.width,
+                imageHeight = prepared.height
             )
             val option = createSendMessageOption(context, payload)
             messageInputStore.sendMessage(payload, option, object : CompletionHandler {
@@ -452,12 +447,10 @@ class MessageInputViewModel(
             try {
                 val bitmapWidth = bitmap.width
                 val bitmapHeight = bitmap.height
-                val sdkAppID = LoginStore.shared.sdkAppID
-                val userID = LoginStore.shared.loginState.loginUserInfo.value?.userID
-                val uuid = "${(Date().time / 1000)}_${Random.nextInt(1000)}"
-                val basePath = context.filesDir.absolutePath + "/atomicx_data/image/"
-                val bitmapPath = "${basePath}_${sdkAppID}_${userID ?: ""}$uuid.jpg"
-                if (!saveBitmap(bitmapPath, bitmap)) {
+                val snapshot = OutgoingJpegCache.write(File(context.filesDir, "atomicx_data/image"), "video-") {
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, it)
+                }
+                if (snapshot == null) {
                     Log.e(TAG, "build video message, save bitmap failed.")
                     showSendFailed(context)
                     return@launch
@@ -466,7 +459,7 @@ class MessageInputViewModel(
                     videoFilePath = compatiblePath,
                     videoType = "mp4",
                     duration = (videoFrameInfo.durationMs / 1000f).roundToInt(),
-                    snapshotPath = bitmapPath,
+                    snapshotPath = snapshot.absolutePath,
                     snapshotWidth = bitmapWidth,
                     snapshotHeight = bitmapHeight
                 )
@@ -870,96 +863,6 @@ class MessageInputViewModel(
             else -> ""
         } ?: ""
         return MessageOfflinePushInfoFactory.trimDescription(content)
-    }
-
-    private fun saveBitmap(path: String, bitmap: android.graphics.Bitmap): Boolean {
-        return try {
-            val file = File(path)
-            file.parentFile?.mkdirs()
-            val fout = FileOutputStream(path)
-            val bos = BufferedOutputStream(fout)
-            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, bos)
-            bos.flush()
-            bos.close()
-            true
-        } catch (_: IOException) {
-            false
-        }
-    }
-
-    private fun getImagePathAfterRotate(context: Context, imagePath: String): String {
-        return try {
-            val originBitmap = android.graphics.BitmapFactory.decodeFile(imagePath) ?: return imagePath
-            val degree = getBitmapDegree(imagePath)
-            if (degree == 0) {
-                return imagePath
-            }
-            val newBitmap = rotateBitmapByDegree(originBitmap, degree)
-            val oldName = attachmentFileResolver.getFileName(imagePath)
-            val cacheDir = File(context.cacheDir, DOCUMENTS_DIR)
-            if (!cacheDir.exists()) {
-                cacheDir.mkdirs()
-            }
-            val newFile = File(cacheDir, oldName ?: "rotated.jpg")
-            saveBitmap(newFile.absolutePath, newBitmap)
-            newBitmap.recycle()
-            newFile.absolutePath
-        } catch (_: Exception) {
-            imagePath
-        }
-    }
-
-    private fun getImageSize(path: String): IntArray {
-        val size = IntArray(2)
-        try {
-            val options = android.graphics.BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
-            android.graphics.BitmapFactory.decodeFile(path, options)
-            size[0] = options.outWidth
-            size[1] = options.outHeight
-        } catch (_: Exception) {
-        }
-        return size
-    }
-
-    private fun getBitmapDegree(fileName: String): Int {
-        var degree = 0
-        try {
-            val exifInterface = android.media.ExifInterface(fileName)
-            val orientation = exifInterface.getAttributeInt(
-                android.media.ExifInterface.TAG_ORIENTATION,
-                android.media.ExifInterface.ORIENTATION_NORMAL
-            )
-            when (orientation) {
-                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> degree = 90
-                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> degree = 180
-                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> degree = 270
-            }
-        } catch (_: IOException) {
-        }
-        return degree
-    }
-
-    private fun rotateBitmapByDegree(
-        bitmap: android.graphics.Bitmap,
-        degree: Int
-    ): android.graphics.Bitmap {
-        val matrix = android.graphics.Matrix()
-        matrix.postRotate(degree.toFloat())
-        return try {
-            android.graphics.Bitmap.createBitmap(
-                bitmap,
-                0,
-                0,
-                bitmap.width,
-                bitmap.height,
-                matrix,
-                true
-            )
-        } catch (_: OutOfMemoryError) {
-            bitmap
-        }
     }
 
     companion object {
