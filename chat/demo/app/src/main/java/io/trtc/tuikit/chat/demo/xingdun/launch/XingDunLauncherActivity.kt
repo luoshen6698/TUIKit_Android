@@ -39,6 +39,6 @@ class XingDunLauncherActivity : Activity() {
     private fun existingAppTask(): ActivityManager.AppTask? =
         getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull {
             val info = it.taskInfo
-            info.id != taskId && info.baseIntent.component?.packageName == packageName
+            info.id != taskId && info.numActivities > 0 && info.baseIntent.component?.packageName == packageName
         }
 }
