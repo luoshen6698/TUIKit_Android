@@ -140,11 +140,11 @@ class XingDunStartupActivity : AppCompatActivity() {
             })
             addView(Button(context).apply {
                 setText(R.string.xingdun_user_agreement_link)
-                setOnClickListener { XingDunLegalActivity.open(this@XingDunStartupActivity, false) }
+                setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, false) }
             })
             addView(Button(context).apply {
                 setText(R.string.xingdun_privacy_policy_link)
-                setOnClickListener { XingDunLegalActivity.open(this@XingDunStartupActivity, true) }
+                setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, true) }
             })
         }
         val dialog = AlertDialog.Builder(this)

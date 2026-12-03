@@ -34,6 +34,7 @@ public class HuaweiReviewInstrumentation extends Instrumentation {
 
     @Override
     public void onStart() {
+        packageName = getTargetContext().getPackageName();
         Bundle result = new Bundle();
         try {
             String mode = arguments.getString("mode", "registration");
@@ -154,15 +155,19 @@ public class HuaweiReviewInstrumentation extends Instrumentation {
         byte[] previous = receipt.exists() ? java.nio.file.Files.readAllBytes(receipt.toPath()) : null;
         try {
             assertTrue("Cannot temporarily reset consent for first-launch test", !receipt.exists() || receipt.delete());
-            open("io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity");
             for (String key : new String[]{"xingdun_user_agreement_link", "xingdun_privacy_policy_link"}) {
+                // Cover an external first launch whose consent activity is removed when the reader opens.
+                Intent entry = new Intent().setClassName(packageName,
+                        "io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity");
+                entry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_HISTORY);
+                startActivitySync(entry);
                 String label = string(key);
                 boolean clicked = false;
                 long deadline = SystemClock.uptimeMillis() + 15000;
                 while (!clicked && SystemClock.uptimeMillis() < deadline) {
                     AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
                     if (root != null) for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(label)) {
-                        if (label.contentEquals(node.getText()) && node.isClickable()) {
+                        if (label.equalsIgnoreCase(String.valueOf(node.getText())) && node.isClickable()) {
                             clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                             break;
                         }
@@ -203,8 +208,21 @@ public class HuaweiReviewInstrumentation extends Instrumentation {
                 capture(key + ("true".equals(arguments.getString("blockLegalNetwork")) ? "-offline" : "-online"));
                 assertTrue("Legal document did not render: " + key, loaded);
                 assertTrue("Viewing a document must not accept consent", !receipt.exists());
-                clickText(legal, string("xingdun_back"));
-                SystemClock.sleep(500);
+                if (key.equals("xingdun_privacy_policy_link")) {
+                    sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                } else {
+                    clickText(legal, string("xingdun_back"));
+                }
+                String accept = string("xingdun_first_privacy_accept");
+                boolean consentVisible = false;
+                deadline = SystemClock.uptimeMillis() + 5000;
+                while (!consentVisible && SystemClock.uptimeMillis() < deadline) {
+                    AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+                    consentVisible = root != null && packageName.contentEquals(root.getPackageName())
+                            && !root.findAccessibilityNodeInfosByText(accept).isEmpty();
+                    if (!consentVisible) SystemClock.sleep(100);
+                }
+                assertTrue("Back must return to first-launch consent: " + key, consentVisible);
             }
             assertTrue("Returning to privacy dialog must not accept consent", !receipt.exists());
             capture("first-privacy-after-reading");
@@ -314,7 +332,7 @@ public class HuaweiReviewInstrumentation extends Instrumentation {
         assertStorageNotGranted();
         capture(documentFlow ? "poster-document-saved" : "poster-pictures-saved");
     }
-    private final String packageName = "com.xuyinfang.app";
+    private String packageName;
 
     private int id(String name) {
         return instrumentation.getTargetContext().getResources().getIdentifier(name, "id", packageName);

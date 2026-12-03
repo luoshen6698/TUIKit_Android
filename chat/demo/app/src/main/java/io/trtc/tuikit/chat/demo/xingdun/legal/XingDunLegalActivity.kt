@@ -18,10 +18,12 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.trtc.tuikit.chat.app.R
+import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity
 
 /** Read the versioned copy of the public Android documents even before network access. */
 class XingDunLegalActivity : AppCompatActivity() {
@@ -37,6 +39,9 @@ class XingDunLegalActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         privacy = savedInstanceState?.getBoolean(EXTRA_PRIVACY)
             ?: intent.getBooleanExtra(EXTRA_PRIVACY, true)
+        if (intent.hasExtra(EXTRA_STARTUP_ARGUMENTS)) {
+            onBackPressedDispatcher.addCallback(this) { closeDocument() }
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -44,7 +49,7 @@ class XingDunLegalActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         bar.addView(Button(this).apply {
             setText(R.string.xingdun_back)
-            setOnClickListener { finish() }
+            setOnClickListener { closeDocument() }
         })
         source = TextView(this).apply {
             setText(R.string.xuyinfang_legal_source)
@@ -138,6 +143,20 @@ class XingDunLegalActivity : AppCompatActivity() {
         loadDocument()
     }
 
+    private fun closeDocument() {
+        val documentIntent = intent
+        documentIntent.getBundleExtra(EXTRA_STARTUP_ARGUMENTS)?.let { startupArguments ->
+            // A no-history entry may already have removed the consent screen underneath us.
+            startActivity(Intent(this, XingDunStartupActivity::class.java).apply {
+                action = documentIntent.action
+                setDataAndType(documentIntent.data, documentIntent.type)
+                putExtras(startupArguments)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        }
+        finish()
+    }
+
     private fun loadDocument() {
         webView.stopLoading()
         failed = false
@@ -175,6 +194,18 @@ class XingDunLegalActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_PRIVACY = "privacy"
+        private const val EXTRA_STARTUP_ARGUMENTS = "first_launch_arguments"
+
+        fun openFromConsent(startup: XingDunStartupActivity, privacy: Boolean) {
+            val entry = startup.intent
+            startup.startActivity(Intent(startup, XingDunLegalActivity::class.java).apply {
+                action = entry.action
+                setDataAndType(entry.data, entry.type)
+                putExtra(EXTRA_PRIVACY, privacy)
+                putExtra(EXTRA_STARTUP_ARGUMENTS, entry.extras ?: Bundle())
+            })
+        }
+
         fun open(context: Context, privacy: Boolean) {
             context.startActivity(Intent(context, XingDunLegalActivity::class.java).apply {
                 putExtra(EXTRA_PRIVACY, privacy)
