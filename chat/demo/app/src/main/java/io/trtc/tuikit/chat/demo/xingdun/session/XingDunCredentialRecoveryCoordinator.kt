@@ -243,7 +243,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private suspend fun loginToIM(session: XingDunStoredSession): Throwable? =
         suspendCancellableCoroutine { continuation ->
-            LoginStore.shared.login(
+            XingDunTenantSessionCoordinator.loginToIM(
                 appContext,
                 session.sdkAppId,
                 session.timUserId,

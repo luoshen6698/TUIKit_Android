@@ -19,6 +19,7 @@ import io.trtc.tuikit.atomicx.theme.Theme
 import io.trtc.tuikit.atomicx.theme.ThemeStore
 import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
@@ -156,7 +157,7 @@ abstract class BaseLoginActivity : BaseActivity() {
         onFailure: ((Int, String) -> Unit)?,
     ) {
         try {
-            LoginStore.shared.login(
+            XingDunTenantSessionCoordinator.loginToIM(
                 this, sdkAppId, userId, userSig,
                 object : CompletionHandler {
                     override fun onSuccess() {

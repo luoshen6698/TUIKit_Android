@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.tencent.mmkv.MMKV
+import com.tencent.qcloud.tuicore.TUILogin
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.demo.common.AppConstants
@@ -40,6 +41,21 @@ internal object XingDunTenantSessionCoordinator {
     }
 
     fun isLeaving(): Boolean = synchronized(lock) { running }
+
+    fun loginToIM(
+        context: Context,
+        sdkAppId: Int,
+        userId: String,
+        userSig: String,
+        callback: CompletionHandler,
+    ) {
+        synchronized(lock) {
+            val previousAppId = LoginStore.shared.sdkAppID
+            // AtomicX logout keeps the native IM SDK initialized for the previous application.
+            if (previousAppId > 0 && previousAppId != sdkAppId) TUILogin.unInit()
+            LoginStore.shared.login(context, sdkAppId, userId, userSig, callback)
+        }
+    }
 
     fun logout(onComplete: () -> Unit = {}) {
         leaveTenant(clearEnterprise = false, onComplete)

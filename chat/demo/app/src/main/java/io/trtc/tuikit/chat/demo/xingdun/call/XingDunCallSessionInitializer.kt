@@ -103,7 +103,7 @@ object XingDunCallSessionInitializer {
             if (matchesIM(sdkAppId, userId)) {
                 initializeEngine(context, sdkAppId, userId, userSig, attempt)
             } else {
-                LoginStore.shared.login(context, sdkAppId, userId, userSig, object : CompletionHandler {
+                XingDunTenantSessionCoordinator.loginToIM(context, sdkAppId, userId, userSig, object : CompletionHandler {
                     override fun onSuccess() {
                         scope.launch { initializeEngine(context, sdkAppId, userId, userSig, attempt) }
                     }

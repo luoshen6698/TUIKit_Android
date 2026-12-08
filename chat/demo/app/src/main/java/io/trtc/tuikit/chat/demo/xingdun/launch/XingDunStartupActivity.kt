@@ -26,6 +26,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.qcloud.tuicore.TUILogin
 import com.tencent.qcloud.tuikit.tuicallkit.TUICallKitImpl
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.atomicxcore.api.call.CallStore
 import io.trtc.tuikit.atomicxcore.api.call.CallParticipantStatus
@@ -521,7 +522,7 @@ class XingDunStartupActivity : AppCompatActivity() {
 
     private suspend fun loginToIM(session: XingDunStoredSession): Int =
         suspendCancellableCoroutine { continuation ->
-            LoginStore.shared.login(
+            XingDunTenantSessionCoordinator.loginToIM(
                 this,
                 session.sdkAppId,
                 session.timUserId,
