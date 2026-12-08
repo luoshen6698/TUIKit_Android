@@ -122,6 +122,8 @@ android {
     } else {
         androidResources.ignoreAssetsPatterns.add("!timpush-configs.json")
     }
+    val xiaomiPayloadSource = if (dedicatedXiaomiPushEnabled || otherVendorPushEnabled) "xiaomiPayload" else "noXiaomiPayload"
+    sourceSets.getByName("main").java.srcDir("src/$xiaomiPayloadSource/java")
     namespace = "io.trtc.tuikit.chat.app"
     compileSdk = 36
     buildToolsVersion = "36.0.0"

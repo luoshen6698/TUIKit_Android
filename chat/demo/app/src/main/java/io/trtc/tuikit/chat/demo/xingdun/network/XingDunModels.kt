@@ -38,8 +38,21 @@ data class XingDunPushConfiguration(
     val businessIdDev: String = "",
     val businessIdProd: String = "",
     val voipCertificateIdDev: String = "",
-    val voipCertificateIdProd: String = ""
-)
+    val voipCertificateIdProd: String = "",
+    val androidCertificates: Map<String, Map<String, Long>>? = null
+) {
+    fun certificateFor(packageName: String, manufacturer: String): Long? {
+        val vendor = when (manufacturer.lowercase(java.util.Locale.ROOT)) {
+            "xiaomi", "redmi", "poco" -> "xiaomi"
+            "huawei" -> "huawei"
+            "honor" -> "honor"
+            "vivo", "iqoo" -> "vivo"
+            "oppo", "realme", "oneplus" -> "oppo"
+            else -> return null
+        }
+        return androidCertificates?.get(packageName)?.get(vendor)?.takeIf { it > 0 }
+    }
+}
 
 data class XingDunPlatformConfiguration(
     val platformName: String? = null,

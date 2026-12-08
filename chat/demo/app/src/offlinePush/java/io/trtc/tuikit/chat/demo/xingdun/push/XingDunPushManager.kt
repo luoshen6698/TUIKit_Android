@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import kotlin.coroutines.resume
 
 object XingDunPushManager {
@@ -36,6 +37,7 @@ object XingDunPushManager {
         check(XingDunPrivacyConsentStore(context.noBackupFilesDir).hasConsent())
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
+        TIMPushManager.getInstance().callExperimentalAPI("disableAutoRegisterPush", null, null)
         TIMPushManager.getInstance().addPushListener(object : TIMPushListener() {
             override fun onNotificationClicked(ext: String?) {
                 XingDunRouter.routeNotification(ext)
@@ -62,9 +64,14 @@ object XingDunPushManager {
             mirrorRegistration(it)
             return
         }
+        val certificate = certificate(session)
+        // Old xyf01 installations may have a cached bootstrap from before Android IDs were served.
+        val packagedLegacy = session.sdkAppId == 1600146630 && session.push.androidCertificates == null &&
+            appContext.packageName == "com.xuyinfang.app"
+        if (certificate == null && !packagedLegacy) return
         val attempt = registrationGate.begin(identity(session)) ?: return
         try {
-            TIMPushManager.getInstance().registerPush(appContext, 0, "", object : TIMPushCallback<Any?>() {
+            val callback = object : TIMPushCallback<Any?>() {
                 override fun onSuccess(data: Any?) {
                     // SDK data may contain the vendor token. Never log or persist it here.
                     if (!isActive(attempt)) {
@@ -80,6 +87,31 @@ object XingDunPushManager {
                     if (registrationGate.fail(attempt)) {
                         Log.w(TAG, "TIMPush registration failed: $code")
                     }
+                }
+            }
+            val manager = TIMPushManager.getInstance()
+            if (certificate == null) {
+                manager.registerPush(appContext, 0, "", callback)
+                return
+            }
+            // The OEM token and Tencent registration ID are different identifiers.
+            manager.callExperimentalAPI("getPushToken", null, object : TIMPushCallback<Any?>() {
+                override fun onSuccess(data: Any?) {
+                    val token = data as? String
+                    if (token.isNullOrBlank() || !isActive(attempt)) {
+                        registrationGate.fail(attempt)
+                        return
+                    }
+                    val binding = JSONObject().put("businessID", certificate).put("token", token)
+                    manager.callExperimentalAPI("setPushToken", binding.toString(), callback)
+                }
+
+                override fun onError(code: Int, desc: String?, data: Any?) {
+                    // TIMPush 9.0.7652 delivers first-time OEM registration in a Bundle
+                    // through onError(0); later calls return the cached token via onSuccess.
+                    val firstToken = (data as? android.os.Bundle)?.getString("pushTokenKey")
+                    if (code == 0 && !firstToken.isNullOrBlank()) onSuccess(firstToken)
+                    else callback.onError(code, desc, null)
                 }
             })
         } catch (error: Exception) {
@@ -175,8 +207,11 @@ object XingDunPushManager {
         return isActive(attempt)
     }
 
+    private fun certificate(session: XingDunStoredSession): Long? =
+        session.push.certificateFor(appContext.packageName, Build.MANUFACTURER)
+
     private fun identity(session: XingDunStoredSession): String =
-        "${session.apiBaseUrl}:${session.sdkAppId}:${session.timUserId}"
+        "${session.apiBaseUrl}:${session.companyCode}:${session.sdkAppId}:${session.timUserId}:${certificate(session)}"
 
     private fun matchesIMSession(session: XingDunStoredSession): Boolean =
         LoginStore.shared.sdkAppID == session.sdkAppId && TUILogin.getLoginUser() == session.timUserId

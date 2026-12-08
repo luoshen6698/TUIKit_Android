@@ -13,6 +13,22 @@ import org.junit.Test
 
 class XingDunPushRegistrationGateTest {
     @Test
+    fun bootstrapSelectsOnlyThisPackageAndVendorAndSurvivesSessionPersistence() {
+        val api = com.google.gson.GsonBuilder()
+            .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
+        val wire = """{"android_certificates":{"com.xuyinfang.app":{"xiaomi":9346,"oppo":0}}}"""
+        val type = io.trtc.tuikit.chat.demo.xingdun.network.XingDunPushConfiguration::class.java
+        val config = api.fromJson(wire, type)
+        val storage = com.google.gson.Gson()
+        val restored = storage.fromJson(storage.toJson(config), type)
+        assertEquals(9346L, restored.certificateFor("com.xuyinfang.app", "Xiaomi"))
+        assertNull(restored.certificateFor("com.other.app", "Xiaomi"))
+        assertNull(restored.certificateFor("com.xuyinfang.app", "OPPO"))
+        assertNull(restored.certificateFor("com.xuyinfang.app", "HUAWEI"))
+        assertNull(storage.fromJson("{}", type).certificateFor("com.xuyinfang.app", "Xiaomi"))
+    }
+
+    @Test
     fun sameAccountRegistersOnceWhilePendingAndAfterSuccess() {
         val gate = XingDunPushRegistrationGate()
         val attempt = checkNotNull(gate.begin("account-a"))

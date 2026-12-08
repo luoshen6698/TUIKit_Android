@@ -11,7 +11,7 @@ internal object XingDunNotificationIntentReader {
     private val payloadKeys = listOf("ext", "entity", "ChatKey")
     private const val MAX_EXTRA_BYTES = 1024
 
-    fun hasPayloadExtras(intent: Intent): Boolean = payloadKeys.any(intent::hasExtra)
+    fun hasPayloadExtras(intent: Intent): Boolean = payloadKeys.any(intent::hasExtra) || intent.hasExtra("key_message")
 
     fun readAndStage(intent: Intent?, source: String): Boolean {
         if (intent == null) return false
@@ -23,12 +23,17 @@ internal object XingDunNotificationIntentReader {
         val values = payloadKeys.associateWith { key ->
             runCatching { intent.getStringExtra(key) }.getOrNull()
         }
-        val payload = payloadFromExtras(values)
+        val payload = if (payloadKeys.any(intent::hasExtra)) {
+            payloadFromExtras(values)
+        } else if (intent.hasExtra("key_message")) {
+            val extension = runCatching { xiaomiClickExtension(intent) }.getOrNull()
+            payloadFromExtras(mapOf("ext" to extension))
+        } else null
         val queued = payload != null && XingDunRouter.stageNotification(payload)
         val fields = payloadKeys.foldIndexed(0) { index, mask, key ->
             if (intent.hasExtra(key)) mask or (1 shl index) else mask
         }
-        if (fields != 0) {
+        if (fields != 0 || intent.hasExtra("key_message")) {
             // Only a fixed schema bitmask and outcome: never log ext, IDs, message text or tokens.
             Log.i("XingDunPush", "notification_entry source=$source fields=$fields queued=$queued")
         }
