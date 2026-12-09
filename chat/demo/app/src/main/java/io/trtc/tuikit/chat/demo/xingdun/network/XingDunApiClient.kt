@@ -134,7 +134,7 @@ class XingDunApiClient(
     )
 
     suspend fun sendRegistrationCode(baseUrl: String, companyCode: String, phone: String): XingDunResetCodeResponse = post(
-        baseUrl, "auth/sendPhoneCode", mapOf("purpose" to "register", "company_code" to companyCode, "phone" to phone),
+        baseUrl, "auth/sendPhoneCode", mapOf("purpose" to "register", "company_code" to companyCode, "phone" to phone, "registration_policy_version" to 2),
         null, XingDunResetCodeResponse::class.java
     )
 

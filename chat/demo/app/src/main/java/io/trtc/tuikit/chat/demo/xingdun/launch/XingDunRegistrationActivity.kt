@@ -28,6 +28,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.login.BaseLoginActivity
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunStoredSession
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunQRCodeParser
@@ -56,6 +57,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
     private lateinit var formUi: TravelAuthForm
     private var phoneOnly = false
     private var policyReady = false
+    private var pendingInvitation: String? = null
+    private val invitationFormat = Regex("^[23456789abcdefghjkmnpqrstuvwxyz]{6,20}$")
     private var phoneMode = false
     private var loading = false
     private var pendingSession: XingDunStoredSession? = null
@@ -81,7 +84,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             pendingSession = XingDunSessionManager.currentSession()
             updatePendingState()
         }
-        intent?.dataString?.let(::applyScannedInvitation)
+        pendingInvitation = intent?.dataString
         if (pendingSession == null) loadRegistrationPolicy() else updateEnabled()
     }
 
@@ -94,6 +97,15 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 val fresh = XingDunSessionManager.discoverEnterprise(bootstrap.companyCode, null)
                 require(fresh.registrationMode in listOf(null, "default", "phone"))
                 bootstrap = fresh
+                if (fresh.registrationEnabled == false) {
+                    showRegistrationClosed()
+                    return@launch
+                }
+                updateInvitationField()
+                pendingInvitation?.let {
+                    pendingInvitation = null
+                    applyScannedInvitation(it)
+                }
                 phoneOnly = fresh.registrationMode == "phone"
                 updateMode(phoneOnly)
                 (accountTab.parent as View).visibility = if (phoneOnly) View.GONE else View.VISIBLE
@@ -167,11 +179,36 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 })
             })
         }
+        updateInvitationField()
+    }
+
+    private val invitationVisible: Boolean
+        get() = bootstrap.showInviteCode || bootstrap.inviteCodeRequired == true
+
+    private fun updateInvitationField() {
         TravelAuthForm.container(inviteCode)?.apply {
-            visibility = if (bootstrap.showInviteCode) View.VISIBLE else View.GONE
+            visibility = if (invitationVisible) View.VISIBLE else View.GONE
+            setHint(if (bootstrap.inviteCodeRequired == true) R.string.ta_invite_required else R.string.ta_invite_optional)
             (layoutParams as? LinearLayout.LayoutParams)?.let { it.bottomMargin = 0; layoutParams = it }
         }
-        if (!bootstrap.showInviteCode) inviteCode.text.clear()
+        if (!invitationVisible) inviteCode.text.clear()
+    }
+
+    private fun showRegistrationClosed() {
+        policyReady = false
+        (status.parent as View).visibility = View.INVISIBLE
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(R.string.xingdun_registration_closed)
+            .setPositiveButton(R.string.xingdun_login) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun invitationError(): Int? {
+        if (!invitationVisible) return null
+        val value = inviteCode.text.toString().trim().lowercase()
+        if (value.isEmpty()) return if (bootstrap.inviteCodeRequired == true) R.string.ta_invite_missing else null
+        return R.string.xingdun_invitation_invalid.takeUnless { invitationFormat.matches(value) }
     }
 
     private fun bindActions() {
@@ -184,6 +221,12 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             phoneGroup.visibility = if (phoneMode || !it.isNullOrBlank()) View.VISIBLE else View.GONE
         }
         sendCode.setOnClickListener {
+            if (!policyReady) return@setOnClickListener
+            invitationError()?.let {
+                formUi.error(inviteCode, it)
+                formUi.reveal(inviteCode)
+                return@setOnClickListener
+            }
             val target = phone.text.toString().trim()
             val error = XingDunAuthenticationInputValidator.phoneError(target)
             if (error != null) {
@@ -199,7 +242,11 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    status.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    if ((failure as? XingDunApiException)?.businessCode == 40317) {
+                        showRegistrationClosed()
+                    } else {
+                        status.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    }
                 } finally {
                     sendCode.isEnabled = true
                 }
@@ -259,7 +306,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                         password.text.toString(),
                         confirmation.text.toString(),
                         nickname.text.toString(),
-                        inviteCode.text.toString().takeIf { bootstrap.showInviteCode }.orEmpty()
+                        inviteCode.text.toString().trim().lowercase().takeIf { invitationVisible }.orEmpty()
                     )
                 } else {
                     XingDunSessionManager.register(
@@ -268,7 +315,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                         password.text.toString(),
                         confirmation.text.toString(),
                         nickname.text.toString(),
-                        inviteCode.text.toString().takeIf { bootstrap.showInviteCode }.orEmpty(),
+                        inviteCode.text.toString().trim().lowercase().takeIf { invitationVisible }.orEmpty(),
                         phone.text.toString(),
                         code.text.toString()
                     )
@@ -281,7 +328,21 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 loginToIM(session)
             }.onFailure { errorValue ->
                 if (errorValue is CancellationException) throw errorValue
-                if ((errorValue as? io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException)?.businessCode == 40316) {
+                val businessCode = (errorValue as? XingDunApiException)?.businessCode
+                if (businessCode == 40317) {
+                    setLoading(false, "")
+                    showRegistrationClosed()
+                    return@launch
+                }
+                if (businessCode == 42207 && inviteCode.text.isNullOrBlank()) {
+                    bootstrap = bootstrap.copy(inviteCodeRequired = true)
+                    updateInvitationField()
+                    setLoading(false, "")
+                    formUi.error(inviteCode, R.string.ta_invite_missing)
+                    formUi.reveal(inviteCode)
+                    return@launch
+                }
+                if (businessCode == 40316) {
                     setLoading(false, "")
                     loadRegistrationPolicy()
                     return@launch
@@ -313,9 +374,9 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             checks += code to XingDunAuthenticationInputValidator.codeError(code.text.toString())
         }
         checks.forEach { (field, error) -> if (error != null) formUi.error(field, error.messageResource()) }
-        val inviteTooLong = bootstrap.showInviteCode && inviteCode.text.toString().length > 10
-        if (inviteTooLong) formUi.error(inviteCode, R.string.ta_invite_limit)
-        val first = checks.firstOrNull { it.second != null }?.first ?: inviteCode.takeIf { inviteTooLong }
+        val inviteError = invitationError()
+        if (inviteError != null) formUi.error(inviteCode, inviteError)
+        val first = checks.firstOrNull { it.second != null }?.first ?: inviteCode.takeIf { inviteError != null }
         first?.let(formUi::reveal)
         return first == null
     }
@@ -342,7 +403,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             switchToInvitationEnterprise(route)
             return
         }
-        if (!bootstrap.showInviteCode) return
+        if (!invitationVisible) return
         inviteCode.setText(route.code)
         status.setText(R.string.xingdun_invitation_applied)
     }

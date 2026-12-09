@@ -24,4 +24,7 @@
     <string name="ta_no_account">New here?</string>
     <string name="ta_password_label">Password (at least 6 characters)</string>
     <string name="ta_first_privacy_body">Please read the Terms of Service and Privacy Policy before use.\n\nTo provide travel planning, companion collaboration and communication, we process account information and the plans, messages and files you choose to submit. Camera, microphone and photo permissions are requested only when needed. The Privacy Policy explains data handling, third-party SDKs and your rights.\n\nCommunication services start after you agree. You may decline and exit.</string>
+    <string name="ta_invite_required">Invitation code (required)</string>
+    <string name="ta_invite_missing">Enter your invitation code.</string>
+    <string name="xingdun_registration_closed">Self-service registration is closed. Contact your administrator, or sign in with an existing account.</string>
 </resources>
