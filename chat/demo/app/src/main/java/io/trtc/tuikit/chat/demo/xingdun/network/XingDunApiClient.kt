@@ -133,6 +133,11 @@ class XingDunApiClient(
         XingDunAuthResponse::class.java
     )
 
+    suspend fun sendRegistrationCode(baseUrl: String, companyCode: String, phone: String): XingDunResetCodeResponse = post(
+        baseUrl, "auth/sendPhoneCode", mapOf("purpose" to "register", "company_code" to companyCode, "phone" to phone),
+        null, XingDunResetCodeResponse::class.java
+    )
+
     suspend fun sendResetCode(
         baseUrl: String,
         requestBody: XingDunSendResetCodeRequest

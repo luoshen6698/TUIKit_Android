@@ -1431,4 +1431,6 @@
     <string name="xingdun_group_management_recall_success">消息已撤回。</string>
     <string name="xingdun_group_management_recall_failed">撤回失败，请刷新群权限后重试。</string>
     <string name="xuyinfang_legal_source">叙音坊 · Android · 简体中文</string>
+    <string name="xingdun_registration_code_requested">手机号可用时，注册验证码将在 5 分钟内送达。</string>
+    <string name="xingdun_registration_policy_unavailable">暂时无法获取企业注册方式。</string>
 </resources>

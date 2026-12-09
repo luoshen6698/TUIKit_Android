@@ -17,7 +17,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class XingDunPasswordResetTransportTest {
-    private val paths = listOf("auth/sendResetCode", "auth/resetPassword")
+    private val paths = listOf("auth/sendResetCode", "auth/resetPassword", "auth/sendPhoneCode",
+        "auth/register", "auth/registerByPhone")
     private fun request(url: String) = Request.Builder().url(url)
         .header("X-Test-Context", "synthetic")
         .post("{\"company_code\":\"fixture\",\"target\":\"19900000001\"}".toRequestBody("application/json".toMediaType()))
@@ -48,7 +49,8 @@ class XingDunPasswordResetTransportTest {
         val base = base()
         try {
             val transport = XingDunPasswordResetTransport(base)
-            for (path in listOf("auth/login", "auth/register", "auth/sendResetCodeExtra", "auth/resetPasswordExtra")) {
+            for (path in listOf("auth/login", "auth/registerExtra", "auth/registerByPhoneExtra",
+                    "auth/sendResetCodeExtra", "auth/resetPasswordExtra")) {
                 val original = request("http://127.0.0.1/api/$path")
                 assertSame(original, transport.newCall(original).request())
             }

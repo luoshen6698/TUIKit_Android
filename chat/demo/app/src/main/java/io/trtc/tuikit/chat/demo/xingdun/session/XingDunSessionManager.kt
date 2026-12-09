@@ -260,7 +260,8 @@ object XingDunSessionManager {
         confirmPassword: String,
         nickname: String,
         inviteCode: String?,
-        phone: String? = null
+        phone: String? = null,
+        code: String? = null
     ): XingDunStoredSession {
         val ticket = authenticationCommitGate.begin()
         val bootstrap = authenticationBootstrap(companyCode, ticket)
@@ -269,6 +270,7 @@ object XingDunSessionManager {
             XingDunRegisterRequest(
                 username = username.trim(),
                 phone = phone?.trim()?.takeIf(String::isNotEmpty),
+                code = code?.takeIf { !phone.isNullOrBlank() },
                 password = password,
                 confirmPassword = confirmPassword,
                 nickname = nickname.trim(),
@@ -359,6 +361,11 @@ object XingDunSessionManager {
     suspend fun deletionStatus(deletionReceipt: String): XingDunAccountDeletionStatus {
         val bootstrap = currentEnterprise() ?: throw IllegalStateException(message(R.string.xingdun_enterprise_lookup_required))
         return client.deletionStatus(resolveApiBaseUrl(bootstrap), deletionReceipt)
+    }
+
+    suspend fun sendRegistrationCode(companyCode: String, phone: String): XingDunResetCodeResponse {
+        val enterprise = bootstrap(companyCode)
+        return client.sendRegistrationCode(resolveApiBaseUrl(enterprise), normalizedCompanyCode(companyCode), phone)
     }
 
     suspend fun sendResetCode(

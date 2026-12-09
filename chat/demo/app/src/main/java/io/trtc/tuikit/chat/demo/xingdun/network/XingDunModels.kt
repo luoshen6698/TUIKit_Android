@@ -9,6 +9,7 @@ internal data class XingDunEnvelope<T>(
 
 data class XingDunBootstrapConfiguration(
     val appCode: String? = null,
+    val registrationMode: String? = null,
     val mode: String? = null,
     val showCompanyCode: Boolean? = null,
     val showInviteCode: Boolean = false,
@@ -326,7 +327,8 @@ data class XingDunRegisterRequest(
     val privacyPolicyVersion: String,
     val consentSource: String = "android_registration",
     val consentEvidenceId: String,
-    val phone: String? = null
+    val phone: String? = null,
+    val code: String? = null
 )
 
 data class XingDunPhoneRegisterRequest(

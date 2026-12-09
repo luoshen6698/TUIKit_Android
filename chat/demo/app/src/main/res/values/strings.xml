@@ -1447,4 +1447,6 @@
     <string name="xingdun_group_management_recall_success">Message recalled.</string>
     <string name="xingdun_group_management_recall_failed">Could not recall the message. Refresh group permissions and try again.</string>
     <string name="xuyinfang_legal_source">Xuyinfang · Android · Simplified Chinese</string>
+    <string name="xingdun_registration_code_requested">If this number is available, a registration code will arrive within 5 minutes.</string>
+    <string name="xingdun_registration_policy_unavailable">Could not load registration options for this enterprise.</string>
 </resources>

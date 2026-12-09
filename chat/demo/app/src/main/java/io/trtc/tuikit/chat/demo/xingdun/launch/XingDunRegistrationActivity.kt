@@ -21,6 +21,7 @@ import io.trtc.tuikit.chat.demo.xingdun.legal.XingDunLegalActivity
 import android.view.inputmethod.EditorInfo
 import kotlinx.coroutines.CancellationException
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -53,6 +54,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
     private lateinit var primaryAction: View
     private lateinit var primaryActionLabel: TextView
     private lateinit var formUi: TravelAuthForm
+    private var phoneOnly = false
+    private var policyReady = false
     private var phoneMode = false
     private var loading = false
     private var pendingSession: XingDunStoredSession? = null
@@ -79,8 +82,37 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             updatePendingState()
         }
         intent?.dataString?.let(::applyScannedInvitation)
-        updateMode(false)
-        updateEnabled()
+        if (pendingSession == null) loadRegistrationPolicy() else updateEnabled()
+    }
+
+    private fun loadRegistrationPolicy() {
+        policyReady = false
+        val fields = status.parent as View
+        fields.visibility = View.INVISIBLE
+        lifecycleScope.launch {
+            try {
+                val fresh = XingDunSessionManager.discoverEnterprise(bootstrap.companyCode, null)
+                require(fresh.registrationMode in listOf(null, "default", "phone"))
+                bootstrap = fresh
+                phoneOnly = fresh.registrationMode == "phone"
+                updateMode(phoneOnly)
+                (accountTab.parent as View).visibility = if (phoneOnly) View.GONE else View.VISIBLE
+                policyReady = true
+                fields.visibility = View.VISIBLE
+                updateEnabled()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    androidx.appcompat.app.AlertDialog.Builder(this@XingDunRegistrationActivity)
+                        .setMessage(R.string.xingdun_registration_policy_unavailable)
+                        .setPositiveButton(R.string.xingdun_retry) { _, _ -> loadRegistrationPolicy() }
+                        .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+                        .setOnCancelListener { finish() }
+                        .show()
+                }
+            }
+        }
     }
 
     override fun applyThemeColors(colors: ColorTokens) = Unit
@@ -146,9 +178,32 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         findViewById<View>(R.id.xingdun_registration_close).setOnClickListener { finish() }
         accountTab.setOnClickListener { updateMode(false) }
         phoneTab.setOnClickListener { updateMode(true) }
-        findViewById<Button>(R.id.xingdun_registration_get_code).setOnClickListener {
-            val error = XingDunAuthenticationInputValidator.phoneError(phone.text.toString())
-            status.setText(if (error == null) R.string.xingdun_phone_code_placeholder else error.messageResource())
+        val sendCode = findViewById<Button>(R.id.xingdun_registration_get_code)
+        phone.doAfterTextChanged {
+            code.text?.clear()
+            phoneGroup.visibility = if (phoneMode || !it.isNullOrBlank()) View.VISIBLE else View.GONE
+        }
+        sendCode.setOnClickListener {
+            val target = phone.text.toString().trim()
+            val error = XingDunAuthenticationInputValidator.phoneError(target)
+            if (error != null) {
+                status.setText(error.messageResource())
+                return@setOnClickListener
+            }
+            sendCode.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    XingDunSessionManager.sendRegistrationCode(bootstrap.companyCode, target)
+                    if (phone.text.toString().trim() == target) status.text = getString(R.string.xingdun_registration_code_requested)
+                    kotlinx.coroutines.delay(60_000)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    status.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                } finally {
+                    sendCode.isEnabled = true
+                }
+            }
         }
         findViewById<Button>(R.id.xingdun_registration_scan_invite).setOnClickListener {
             qrScanner.launch(
@@ -168,9 +223,10 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
 
     private fun updateMode(phoneRegistration: Boolean) {
         if (pendingSession != null) return
-        phoneMode = phoneRegistration
+        phoneMode = phoneOnly || phoneRegistration
         accountGroup.visibility = if (phoneMode) View.GONE else View.VISIBLE
-        phoneGroup.visibility = if (phoneMode) View.VISIBLE else View.GONE
+        TravelAuthForm.container(phone)?.setHint(if (phoneMode) R.string.xingdun_phone else R.string.ta_phone_optional)
+        phoneGroup.visibility = if (phoneMode || phone.text.isNotBlank()) View.VISIBLE else View.GONE
         accountTab.background = AppCompatResources.getDrawable(this, if (phoneMode) R.drawable.xingdun_bg_enterprise_segment else R.drawable.xingdun_bg_enterprise_segment_selected)
         phoneTab.background = AppCompatResources.getDrawable(this, if (phoneMode) R.drawable.xingdun_bg_enterprise_segment_selected else R.drawable.xingdun_bg_enterprise_segment)
         accountTab.setTextColor(if (phoneMode) UNSELECTED_TEXT_COLOR else SELECTED_TEXT_COLOR)
@@ -185,6 +241,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             loginToIM(it)
             return
         }
+        if (!policyReady) return
         val identifier = if (phoneMode) phone.text.toString().trim() else username.text.toString().trim()
         if (!validateForm()) return
         if (!agreementConsent.isChecked) {
@@ -212,7 +269,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                         confirmation.text.toString(),
                         nickname.text.toString(),
                         inviteCode.text.toString().takeIf { bootstrap.showInviteCode }.orEmpty(),
-                        phone.text.toString()
+                        phone.text.toString(),
+                        code.text.toString()
                     )
                 }
             }.onSuccess { session ->
@@ -223,6 +281,11 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 loginToIM(session)
             }.onFailure { errorValue ->
                 if (errorValue is CancellationException) throw errorValue
+                if ((errorValue as? io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException)?.businessCode == 40316) {
+                    setLoading(false, "")
+                    loadRegistrationPolicy()
+                    return@launch
+                }
                 val presentation = XingDunAuthenticationErrorPresenter.registration(errorValue)
                 setLoading(false, "")
                 formUi.message(getString(presentation.message), true)
@@ -245,7 +308,10 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         }
         checks += confirmation to XingDunAuthenticationInputValidator.confirmationError(password.text.toString(), confirmation.text.toString())
         checks += nickname to XingDunAuthenticationInputError.NICKNAME_LENGTH.takeIf { nickname.text.toString().trim().length > 20 }
-        if (!phoneMode && phone.text.isNotBlank()) checks += phone to XingDunAuthenticationInputValidator.phoneError(phone.text.toString())
+        if (!phoneMode && phone.text.isNotBlank()) {
+            checks += phone to XingDunAuthenticationInputValidator.phoneError(phone.text.toString())
+            checks += code to XingDunAuthenticationInputValidator.codeError(code.text.toString())
+        }
         checks.forEach { (field, error) -> if (error != null) formUi.error(field, error.messageResource()) }
         val inviteTooLong = bootstrap.showInviteCode && inviteCode.text.toString().length > 10
         if (inviteTooLong) formUi.error(inviteCode, R.string.ta_invite_limit)

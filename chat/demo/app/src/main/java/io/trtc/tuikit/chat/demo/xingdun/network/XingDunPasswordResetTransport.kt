@@ -5,14 +5,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+import java.util.concurrent.TimeUnit
 
 /** A lost response cannot safely replay a code delivery or a one-use password reset. */
 internal class XingDunPasswordResetTransport(private val base: OkHttpClient) {
     private val singleAttempt = base.newBuilder().retryOnConnectionFailure(false)
-        .followRedirects(false).followSslRedirects(false).build()
+        .followRedirects(false).followSslRedirects(false)
+        .readTimeout(40, TimeUnit.SECONDS).build()
 
     fun newCall(request: Request): Call {
-        if (request.method != "POST" || !listOf("/auth/sendResetCode", "/auth/resetPassword")
+        if (request.method != "POST" || !listOf("/auth/sendResetCode", "/auth/resetPassword", "/auth/sendPhoneCode",
+                "/auth/register", "/auth/registerByPhone")
                 .any { request.url.encodedPath.endsWith(it) }) return base.newCall(request)
         val body = request.body ?: return singleAttempt.newCall(request)
         val protected = request.newBuilder().post(object : RequestBody() {
