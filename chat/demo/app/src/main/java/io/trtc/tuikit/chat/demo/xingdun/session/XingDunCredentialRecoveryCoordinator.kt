@@ -131,6 +131,9 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     fun onAppForeground() {
         foreground = true
+        if (transportListener != null && V2TIMManager.getInstance().loginStatus == V2TIMManager.V2TIM_STATUS_LOGOUT) {
+            transportDisconnected = true
+        }
         scheduleTransportRetry()
         scheduleProactiveRefresh()
     }
