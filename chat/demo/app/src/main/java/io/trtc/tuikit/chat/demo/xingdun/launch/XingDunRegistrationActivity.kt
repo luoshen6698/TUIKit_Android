@@ -20,7 +20,7 @@ import io.trtc.tuikit.chat.demo.xingdun.features.travel.TravelUi
 import io.trtc.tuikit.chat.demo.xingdun.legal.XingDunLegalActivity
 import android.view.inputmethod.EditorInfo
 import kotlinx.coroutines.CancellationException
-import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
@@ -155,27 +155,38 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             loadLogo(lifecycleScope, null)
         }
         val ui = TravelUi(this)
+        val muted = ContextCompat.getColor(this, R.color.xingdun_registration_muted)
+        val accent = ContextCompat.getColor(this, R.color.xingdun_registration_accent)
         findViewById<FrameLayout>(R.id.xingdun_registration_agreement_text).apply {
             removeAllViews()
-            addView(TravelFlow(this@XingDunRegistrationActivity, 0).apply {
+            addView(ui.column().apply {
                 addView(TextView(context).apply {
-                    setText(R.string.ta_registration_consent_prefix); textSize = 12f
-                    setTextColor(0xFF405E56.toInt()); minHeight = ui.d(48); gravity = Gravity.CENTER_VERTICAL
+                    setText(R.string.ta_registration_consent_prefix)
+                    textSize = 12f
+                    setTextColor(muted)
+                    setPadding(0, ui.d(8), 0, 0)
                 })
-                for ((viewId, title, privacy) in listOf(
-                    Triple(R.id.travel_registration_terms, R.string.xingdun_user_agreement_link, false),
-                    Triple(R.id.travel_registration_privacy, R.string.xingdun_privacy_policy_link, true)
-                )) addView(Button(context).apply {
-                    id = viewId; text = getString(title).removeSurrounding("《", "》")
-                    textSize = 12f; isAllCaps = false
-                    typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(typeface, 600, false) else Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF2F6055.toInt()); setBackgroundColor(Color.TRANSPARENT)
-                    minWidth = ui.d(48); minimumWidth = ui.d(48); minHeight = ui.d(48); minimumHeight = ui.d(48)
-                    setPadding(0, 0, 0, 0); gravity = Gravity.CENTER
-                    setOnClickListener {
-                        if (!loading) runCatching { XingDunLegalActivity.open(this@XingDunRegistrationActivity, privacy) }
-                            .onFailure { formUi.message(getString(R.string.xingdun_legal_document_unavailable), true) }
-                    }
+                addView(TravelFlow(context, ui.d(12)).apply {
+                    for ((viewId, title, privacy) in listOf(
+                        Triple(R.id.travel_registration_terms, R.string.xingdun_user_agreement_link, false),
+                        Triple(R.id.travel_registration_privacy, R.string.xingdun_privacy_policy_link, true)
+                    )) addView(Button(context).apply {
+                        id = viewId
+                        text = getString(title).removeSurrounding("《", "》")
+                        textSize = 12f
+                        isAllCaps = false
+                        typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(typeface, 600, false) else Typeface.DEFAULT_BOLD
+                        setTextColor(accent)
+                        setBackgroundColor(Color.TRANSPARENT)
+                        minimumWidth = ui.d(48)
+                        minimumHeight = ui.d(48)
+                        setPadding(0, 0, 0, 0)
+                        gravity = Gravity.CENTER
+                        setOnClickListener {
+                            if (!loading) runCatching { XingDunLegalActivity.open(this@XingDunRegistrationActivity, privacy) }
+                                .onFailure { formUi.message(getString(R.string.xingdun_legal_document_unavailable), true) }
+                        }
+                    })
                 })
             })
         }
@@ -189,7 +200,6 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         TravelAuthForm.container(inviteCode)?.apply {
             visibility = if (invitationVisible) View.VISIBLE else View.GONE
             setHint(if (bootstrap.inviteCodeRequired == true) R.string.ta_invite_required else R.string.ta_invite_optional)
-            (layoutParams as? LinearLayout.LayoutParams)?.let { it.bottomMargin = 0; layoutParams = it }
         }
         if (!invitationVisible) inviteCode.text.clear()
     }
@@ -274,10 +284,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         accountGroup.visibility = if (phoneMode) View.GONE else View.VISIBLE
         TravelAuthForm.container(phone)?.setHint(if (phoneMode) R.string.xingdun_phone else R.string.ta_phone_optional)
         phoneGroup.visibility = if (phoneMode || phone.text.isNotBlank()) View.VISIBLE else View.GONE
-        accountTab.background = AppCompatResources.getDrawable(this, if (phoneMode) R.drawable.xingdun_bg_enterprise_segment else R.drawable.xingdun_bg_enterprise_segment_selected)
-        phoneTab.background = AppCompatResources.getDrawable(this, if (phoneMode) R.drawable.xingdun_bg_enterprise_segment_selected else R.drawable.xingdun_bg_enterprise_segment)
-        accountTab.setTextColor(if (phoneMode) UNSELECTED_TEXT_COLOR else SELECTED_TEXT_COLOR)
-        phoneTab.setTextColor(if (phoneMode) SELECTED_TEXT_COLOR else UNSELECTED_TEXT_COLOR)
+        accountTab.isSelected = !phoneMode
+        phoneTab.isSelected = phoneMode
         status.text = ""
     }
 
@@ -358,10 +366,11 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
     private fun validateForm(): Boolean {
         formUi.clearErrors()
         val checks = mutableListOf<Pair<EditText, XingDunAuthenticationInputError?>>()
-        if (phoneMode) {
+        if (!phoneMode) checks += username to XingDunAuthenticationInputValidator.usernameError(username.text.toString())
+        if (phoneMode || phone.text.isNotBlank()) {
             checks += phone to XingDunAuthenticationInputValidator.phoneError(phone.text.toString())
             checks += code to XingDunAuthenticationInputValidator.codeError(code.text.toString())
-        } else checks += username to XingDunAuthenticationInputValidator.usernameError(username.text.toString())
+        }
         checks += password to when {
             password.text.isEmpty() -> XingDunAuthenticationInputError.PASSWORD_REQUIRED
             !TravelAuthPolicy.validPassword(password.text.toString()) -> XingDunAuthenticationInputError.PASSWORD_LENGTH
@@ -369,10 +378,6 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         }
         checks += confirmation to XingDunAuthenticationInputValidator.confirmationError(password.text.toString(), confirmation.text.toString())
         checks += nickname to XingDunAuthenticationInputError.NICKNAME_LENGTH.takeIf { nickname.text.toString().trim().length > 20 }
-        if (!phoneMode && phone.text.isNotBlank()) {
-            checks += phone to XingDunAuthenticationInputValidator.phoneError(phone.text.toString())
-            checks += code to XingDunAuthenticationInputValidator.codeError(code.text.toString())
-        }
         checks.forEach { (field, error) -> if (error != null) formUi.error(field, error.messageResource()) }
         val inviteError = invitationError()
         if (inviteError != null) formUi.error(inviteCode, inviteError)
@@ -495,7 +500,5 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
 
     companion object {
         private const val STATE_PENDING_SESSION = "pending_registration_session"
-        private val SELECTED_TEXT_COLOR = Color.rgb(18, 63, 58)
-        private val UNSELECTED_TEXT_COLOR = Color.rgb(102, 125, 121)
     }
 }

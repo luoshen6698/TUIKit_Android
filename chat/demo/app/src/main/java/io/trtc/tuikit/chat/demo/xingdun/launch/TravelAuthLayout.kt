@@ -24,31 +24,56 @@ class TravelAuthLayout @JvmOverloads constructor(context:Context,attrs:Attribute
     private val gap=View(context)
     private var systemTop=0
     private var keyboard=false
-    init { options.recycle();configureTravelWindow(context,false);setBackgroundColor(0xFFF9F8F3.toInt()) }
+    init {
+        options.recycle()
+        configureTravelWindow(context, false)
+        if (scene == 1) {
+            setBackgroundResource(R.drawable.xingdun_registration_backdrop)
+            (context as? Activity)?.window?.navigationBarColor =
+                androidx.core.content.ContextCompat.getColor(context, R.color.xingdun_registration_background_bottom)
+        } else {
+            setBackgroundColor(0xFFF9F8F3.toInt())
+        }
+    }
     override fun onFinishInflate() {
         super.onFinishInflate();val form=getChildAt(0);removeAllViews()
-        val backdrop=TravelLandscapeView(context,scene);addView(backdrop,LayoutParams(-1,-1))
-        val column=ui.column().apply { gravity=Gravity.CENTER_HORIZONTAL;setPadding(ui.d(8),ui.d(12),ui.d(8),ui.d(20)) }
+        val registration = scene == 1
+        if (!registration) addView(TravelLandscapeView(context, scene), LayoutParams(-1, -1))
+        val column=ui.column().apply {
+            gravity=Gravity.CENTER_HORIZONTAL
+            val gutter = ui.d(if (registration) 16 else 8)
+            setPadding(gutter, ui.d(if (registration) 6 else 12), gutter, ui.d(20))
+        }
         val content=object:LinearLayout(context) {
             init { orientation=VERTICAL }
             override fun onMeasure(w:Int,h:Int) { super.onMeasure(MeasureSpec.makeMeasureSpec(minOf(MeasureSpec.getSize(w),ui.d(472)),MeasureSpec.EXACTLY),h) }
         }
-        val header=ui.row().apply { setPadding(ui.d(if(scene==0)16 else 0),0,ui.d(16),0) }
+        val header=ui.row().apply {
+            if (registration) gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.d(if(scene==0)16 else 0),0,ui.d(16),0)
+        }
         if(scene!=0)header.addView(ImageView(context).apply {
             id=if(scene==1)R.id.xingdun_registration_close else R.id.xingdun_password_reset_close
             setImageResource(R.drawable.travel_auth_back);setPadding(ui.d(12),ui.d(12),ui.d(12),ui.d(12));contentDescription=context.getString(R.string.xingdun_back);isFocusable=true
         },LinearLayout.LayoutParams(ui.d(48),ui.d(48)))
+        val logoSize = ui.d(if (registration) 32 else 40)
         header.addView(XingDunEnterpriseLogoView(context).apply {
             id=when(scene){1->R.id.xingdun_registration_logo;2->R.id.xingdun_password_reset_logo;else->R.id.xingdun_auth_logo};useTravelBrand()
-        },LinearLayout.LayoutParams(ui.d(40),ui.d(40)))
-        header.addView(ui.label(R.string.demo_app_name,20f,INK,true).apply { id=when(scene){1->R.id.xingdun_registration_brand_name;2->R.id.xingdun_password_reset_brand_name;else->R.id.xingdun_brand_name} },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=ui.d(12) })
+        },LinearLayout.LayoutParams(logoSize,logoSize))
+        header.addView(ui.label(R.string.demo_app_name,if (registration) 16f else 20f,INK,true).apply { id=when(scene){1->R.id.xingdun_registration_brand_name;2->R.id.xingdun_password_reset_brand_name;else->R.id.xingdun_brand_name} },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=ui.d(12) })
         if(scene==0)header.addView(Button(context).apply { id=R.id.xingdun_language;setText(R.string.demo_settings_language);textSize=12f;setTextColor(MUTED);setBackgroundColor(Color.TRANSPARENT);isAllCaps=false;minWidth=0;setPadding(0,0,0,0) },LinearLayout.LayoutParams(ui.d(56),ui.d(40)))
-        content.addView(header);content.addView(gap,LinearLayout.LayoutParams(1,ui.d(100)))
+        content.addView(header);content.addView(gap,LinearLayout.LayoutParams(1,ui.d(if (registration) 6 else 100)))
         content.addView(ui.column().apply {
-            setPadding(ui.d(16),0,ui.d(16),0)
-            addView(ui.label(title,28f,INK,true).apply { if(scene==0)id=R.id.xingdun_welcome_title })
-            addView(ui.space(8));addView(ui.text(context.getString(subtitle,context.getString(R.string.demo_app_name)),14f,MUTED).apply { if(scene==0)id=R.id.xingdun_login_subtitle })
-            addView(ui.space(24));addView(form,LinearLayout.LayoutParams(-1,-2))
+            val inset = if (registration) 0 else ui.d(16)
+            setPadding(inset,0,inset,0)
+            addView(ui.label(title,28f,INK,true).apply {
+                if(scene==0)id=R.id.xingdun_welcome_title
+                if (registration) ViewCompat.setAccessibilityHeading(this, true)
+            })
+            addView(ui.space(if (registration) 4 else 8))
+            addView(ui.text(context.getString(subtitle,context.getString(R.string.demo_app_name)),14f,MUTED).apply { if(scene==0)id=R.id.xingdun_login_subtitle })
+            addView(ui.space(if (registration) 14 else 24))
+            addView(form,LinearLayout.LayoutParams(-1,-2))
         })
         column.addView(content,LinearLayout.LayoutParams(-1,-2))
         val scroll=ScrollView(context).apply { isFillViewport=true;clipToPadding=false;addView(column,LayoutParams(-1,-2)) };addView(scroll,LayoutParams(-1,-1))
@@ -60,9 +85,10 @@ class TravelAuthLayout @JvmOverloads constructor(context:Context,attrs:Attribute
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);updateGap()}
     private fun updateGap(){
+        if (scene == 1) return
         val metrics=resources.displayMetrics;val screenH=metrics.heightPixels/metrics.density
         val compact=screenH<650 || metrics.widthPixels>metrics.heightPixels
-        val fraction=when(scene){1->.18f;2->.26f;else->.30f}
+        val fraction=if (scene == 2) .26f else .30f
         val titleTop=if(compact||keyboard)88f else (screenH*fraction).coerceIn(140f,280f)
         gap.layoutParams=LinearLayout.LayoutParams(1,ui.d((titleTop-systemTop/metrics.density-64).coerceIn(20f,200f).toInt()))
     }

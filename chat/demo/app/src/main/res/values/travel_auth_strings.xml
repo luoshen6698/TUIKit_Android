@@ -1,6 +1,6 @@
 <resources>
     <string name="ta_login_subtitle">Sign in to %1$s</string>
-    <string name="ta_register_subtitle">Register a new account to get started</string>
+    <string name="ta_register_subtitle">You’ll be signed in automatically after registering.</string>
     <string name="ta_reset_subtitle">Verify by phone or email, then set a new login password.</string>
     <string name="ta_create_account">Create Account</string>
     <string name="ta_startup_headline">Your next trip\nstarts here.</string>

@@ -1,6 +1,6 @@
 <resources>
     <string name="ta_login_subtitle">登录%1$s账号</string>
-    <string name="ta_register_subtitle">注册新账号，开始使用</string>
+    <string name="ta_register_subtitle">注册成功后自动登录</string>
     <string name="ta_reset_subtitle">通过手机号或邮箱验证身份，然后设置新的登录密码。</string>
     <string name="ta_create_account">创建账号</string>
     <string name="ta_startup_headline">下一段旅程\n从这里开始</string>
