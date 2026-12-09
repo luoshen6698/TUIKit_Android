@@ -2,11 +2,13 @@ package io.trtc.tuikit.chat.demo.xingdun.session
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import com.tencent.mmkv.MMKV
 import com.tencent.imsdk.v2.V2TIMManager
+import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.qcloud.tuicore.TUILogin
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
@@ -14,6 +16,7 @@ import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallSessionInitializer
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunLaunchActivity
+import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupRecoveryPolicy
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunStoredSession
 import io.trtc.tuikit.chat.demo.xingdun.push.XingDunPushManager
@@ -38,6 +41,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Keeps UserSig renewal on the current task and owns the only terminal-login redirect. */
 internal object XingDunCredentialRecoveryCoordinator {
     private const val TRANSIENT_RETRY_MILLIS = 30_000L
+    private const val TRANSPORT_DISCONNECTED = "transport_disconnected"
     private const val TAG = "CredentialRecovery"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -50,6 +54,57 @@ internal object XingDunCredentialRecoveryCoordinator {
     private var foreground = false
     private var scheduledRefreshJob: Job? = null
     private var recoveryJob: Job? = null
+
+    private var transportListener: V2TIMSDKListener? = null
+    private var transportDisconnected = false
+    private var transportRetry: Job? = null
+
+    private fun observeTransport() {
+        stopObservingTransport()
+        val listener = object : V2TIMSDKListener() {
+            override fun onConnecting() = update(false)
+            override fun onConnectFailed(code: Int, error: String?) = update(false)
+            override fun onConnectSuccess() = update(true)
+
+            private fun update(connected: Boolean) {
+                val sender = this
+                scope.launch {
+                    if (transportListener !== sender) return@launch
+                    transportDisconnected = !connected
+                    if (connected) cancelTransportRetry() else scheduleTransportRetry()
+                }
+            }
+        }
+        transportListener = listener
+        V2TIMManager.getInstance().addIMSDKListener(listener)
+    }
+
+    private fun scheduleTransportRetry() {
+        if (!foreground || !transportDisconnected || transportRetry?.isActive == true) return
+        transportRetry = scope.launch {
+            retryDisconnectedTransport(
+                disconnected = { foreground && transportDisconnected },
+                attempt = {
+                    val online = appContext.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+                    if (online && gate.current() == XingDunCredentialRecoveryState.NORMAL) {
+                        beginRefresh(TRANSPORT_DISCONNECTED)
+                    }
+                },
+            )
+        }
+    }
+
+    private fun cancelTransportRetry() {
+        transportRetry?.cancel()
+        transportRetry = null
+    }
+
+    private fun stopObservingTransport() {
+        cancelTransportRetry()
+        transportDisconnected = false
+        transportListener?.let { V2TIMManager.getInstance().removeIMSDKListener(it) }
+        transportListener = null
+    }
 
     fun initialize(context: Context) {
         if (::appContext.isInitialized) return
@@ -76,11 +131,13 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     fun onAppForeground() {
         foreground = true
+        scheduleTransportRetry()
         scheduleProactiveRefresh()
     }
 
     fun onAppBackground() {
         foreground = false
+        cancelTransportRetry()
         scheduledRefreshJob?.cancel()
         scheduledRefreshJob = null
     }
@@ -90,12 +147,14 @@ internal object XingDunCredentialRecoveryCoordinator {
         recoveryJob?.cancel()
         recoveryJob = null
         gate.markAuthenticated()
+        observeTransport()
         recordAuthenticatedWakeupSession(XingDunSessionManager.currentSession())
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         scheduleProactiveRefresh()
     }
 
     fun onAuthenticationStarted(): Long {
+        stopObservingTransport()
         authenticatedWakeupSessionGate.clear()
         val ticket = gate.markAuthenticating()
         recoveryJob?.cancel()
@@ -135,6 +194,9 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     fun onSessionLeaving() {
+        stopObservingTransport()
+        recoveryJob?.cancel()
+        scheduledRefreshJob?.cancel()
         authenticatedWakeupSessionGate.beginSessionLeave()
     }
 
@@ -174,7 +236,7 @@ internal object XingDunCredentialRecoveryCoordinator {
                     is RecoveryOutcome.Terminal -> redirectToLogin(outcome.noticeResId, ticket)
                     is RecoveryOutcome.Transient -> {
                         Log.w(TAG, "Credential renewal deferred ($reason): ${outcome.error.javaClass.simpleName}")
-                        retryAfterTransientFailure(ticket)
+                        retryAfterTransientFailure(ticket, transportOnly = reason == TRANSPORT_DISCONNECTED)
                     }
                 }
             } finally {
@@ -288,13 +350,15 @@ internal object XingDunCredentialRecoveryCoordinator {
         authenticatedWakeupSessionGate.recordAuthenticated(session, SystemClock.elapsedRealtime())
     }
 
-    private fun retryAfterTransientFailure(ticket: Long) {
+    private fun retryAfterTransientFailure(ticket: Long, transportOnly: Boolean) {
         if (!gate.completeRefresh(ticket)) return
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         if (!foreground) return
         scheduledRefreshJob = scope.launch {
             delay(TRANSIENT_RETRY_MILLIS)
-            if (foreground) beginRefresh("transient_retry")
+            if (foreground) {
+                if (transportOnly) scheduleProactiveRefresh() else beginRefresh("transient_retry")
+            }
         }
     }
 
@@ -348,4 +412,18 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private class IMLoginException(val code: Int, description: String) :
         Exception("IM login failed ($code): $description")
+}
+
+internal suspend fun retryDisconnectedTransport(
+    disconnected: () -> Boolean,
+    attempt: () -> Unit,
+    wait: suspend (Long) -> Unit = { delay(it) },
+) {
+    var round = 0
+    while (disconnected()) {
+        wait(XingDunStartupRecoveryPolicy.retryDelayMillis(round))
+        if (!disconnected()) return
+        attempt()
+        round = (round + 1).coerceAtMost(3)
+    }
 }

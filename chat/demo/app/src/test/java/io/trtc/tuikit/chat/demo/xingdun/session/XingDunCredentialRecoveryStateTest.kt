@@ -5,9 +5,32 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class XingDunCredentialRecoveryStateTest {
+
+    @Test
+    fun disconnectedTransportRetriesAutomaticallyUntilRecovered() = runBlocking {
+        val delays = mutableListOf<Long>()
+        var attempts = 0
+        retryDisconnectedTransport(
+            disconnected = { attempts < 5 },
+            attempt = { attempts++ },
+            wait = { delays.add(it) },
+        )
+        assertEquals(listOf(2_000L, 5_000L, 10_000L, 30_000L, 30_000L), delays)
+    }
+
+    @Test
+    fun restoredOrDepartedSessionSkipsPendingTransportRetry() = runBlocking {
+        var disconnected = true
+        retryDisconnectedTransport(
+            disconnected = { disconnected },
+            attempt = { throw AssertionError("Session no longer needs recovery") },
+            wait = { disconnected = false },
+        )
+    }
 
     @Test
     fun duplicateRefreshIsIgnoredUntilCurrentRefreshCompletes() {
