@@ -34,6 +34,7 @@ internal object XingDunAuthenticationErrorPresenter {
         val apiError = error as? XingDunApiException ?: return R.string.xingdun_authentication_failed
         val message = apiError.message.trim()
         return when {
+            apiError.businessCode == 42901 -> R.string.xingdun_registration_ip_limit
             apiError.reason == "login_ip_restricted" -> R.string.xingdun_login_ip_restricted
             apiError.httpStatus == 429 || message.contains("频繁") || message.contains("尝试过多") ->
                 R.string.xingdun_auth_rate_limited
@@ -51,6 +52,9 @@ internal object XingDunAuthenticationErrorPresenter {
         if (error is IOException) return XingDunAuthenticationErrorPresentation(R.string.xingdun_network_error)
         val apiError = error as? XingDunApiException
             ?: return XingDunAuthenticationErrorPresentation(R.string.xingdun_registration_failed_safe)
+        if (apiError.businessCode == 42901) {
+            return XingDunAuthenticationErrorPresentation(R.string.xingdun_registration_ip_limit)
+        }
         val message = apiError.message.trim()
         if (apiError.httpStatus == 429 || message.contains("频繁") || message.contains("尝试过多")) {
             return XingDunAuthenticationErrorPresentation(R.string.xingdun_auth_rate_limited)

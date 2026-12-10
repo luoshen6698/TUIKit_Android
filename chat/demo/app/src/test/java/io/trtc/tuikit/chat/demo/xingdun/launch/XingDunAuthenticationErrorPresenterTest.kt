@@ -33,6 +33,8 @@ class XingDunAuthenticationErrorPresenterTest {
     }
     @Test
     fun loginMapsStableBusinessErrorsWithoutExposingUnknownServerText() {
+        assertEquals(R.string.xingdun_registration_ip_limit,
+            XingDunAuthenticationErrorPresenter.login(XingDunApiException(42901, 200, "注册已达上限")))
         assertEquals(
             R.string.xingdun_auth_rate_limited,
             XingDunAuthenticationErrorPresenter.login(
@@ -56,6 +58,7 @@ class XingDunAuthenticationErrorPresenterTest {
     @Test
     fun registrationSeparatesClientCompatibilityFromServiceOutage() {
         for ((code, resource) in listOf(
+            42901 to R.string.xingdun_registration_ip_limit,
             42601 to R.string.xingdun_registration_client_update_required,
             42210 to R.string.xingdun_registration_client_invalid,
             50020 to R.string.xingdun_registration_service_unavailable,

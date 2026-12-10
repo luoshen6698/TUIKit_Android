@@ -147,6 +147,7 @@
     <string name="xingdun_registration_failed_safe">账号创建失败，请检查填写内容后重试。</string>
     <string name="xingdun_registration_legal_version_changed">用户协议或隐私政策已更新，请更新应用并重新阅读、勾选同意。</string>
     <string name="xingdun_registration_consent_invalid">请重新确认用户协议和隐私政策后重试。</string>
+    <string name="xingdun_registration_ip_limit">注册已达上限</string>
     <string name="xingdun_registration_service_unavailable">注册服务暂时不可用，请稍后重试。</string>
     <string name="xingdun_registration_username_exists">该用户名已被注册。</string>
     <string name="xingdun_registration_phone_exists">该手机号已被注册。</string>
