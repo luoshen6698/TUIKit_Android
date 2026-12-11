@@ -7,6 +7,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.tencent.imsdk.v2.V2TIMGroupMemberOperationResult
+import com.tencent.imsdk.v2.V2TIMManager
+import com.tencent.imsdk.v2.V2TIMValueCallback
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.uikit.components.config.BusinessAction
@@ -17,7 +20,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -185,12 +191,25 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                 BusinessActionResult()
             }
             is BusinessAction.RemoveGroupMembers -> {
-                action.memberUserIDs.forEach { memberUserID ->
-                    client.postEmpty(
-                        session,
-                        "team/kick",
-                        mapOf("team_id" to action.groupID, "member_id" to resolveLocalUserID(memberUserID))
-                    )
+                val detail = client.get<XingDunGroupDetail>(
+                    session,
+                    "team/detail",
+                    mapOf("team_id" to action.groupID),
+                    XingDunGroupDetail::class.java
+                )
+                check(detail.groupId == action.groupID && detail.canEditManagement) {
+                    appContext.getString(R.string.xingdun_group_management_action_failed)
+                }
+                if (!detail.isCustomerService && detail.assignedCustomerServiceUserId.isNullOrEmpty()) {
+                    kickGroupMembers(action.groupID, action.memberUserIDs)
+                } else {
+                    action.memberUserIDs.forEach { memberUserID ->
+                        client.postEmpty(
+                            session,
+                            "team/kick",
+                            mapOf("team_id" to action.groupID, "member_user_id" to memberUserID)
+                        )
+                    }
                 }
                 BusinessActionResult()
             }
@@ -205,6 +224,34 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
             is BusinessAction.JoinGroup -> error("JoinGroup must use the Tencent SDK path")
         }
     }
+
+    private suspend fun kickGroupMembers(groupID: String, userIDs: List<String>) =
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                V2TIMManager.getGroupManager().kickGroupMember(
+                    groupID,
+                    userIDs,
+                    null,
+                    object : V2TIMValueCallback<List<V2TIMGroupMemberOperationResult>> {
+                        override fun onSuccess(results: List<V2TIMGroupMemberOperationResult>) {
+                            val removed = results.filter { it.result == V2TIMGroupMemberOperationResult.OPERATION_RESULT_SUCC }
+                                .map { it.memberID }.toSet()
+                            if (!continuation.isActive) return
+                            if (removed.containsAll(userIDs)) continuation.resume(Unit)
+                            else continuation.resumeWithException(IllegalStateException(
+                                appContext.getString(R.string.xingdun_group_management_action_failed)
+                            ))
+                        }
+
+                        override fun onError(code: Int, description: String?) {
+                            if (continuation.isActive) continuation.resumeWithException(
+                                XingDunApiException(0, code, description.orEmpty())
+                            )
+                        }
+                    }
+                )
+            }
+        }
 
     private fun downloadGroupAvatar(url: String): XingDunUploadFile {
         val uri = Uri.parse(url)
