@@ -67,7 +67,12 @@ class CallManager private constructor(context: Context) {
 
             override fun onFailure(code: Int, desc: String) {
                 Logger.e(TAG, "calls failed, errCode: $code, errMsg: $desc")
-                val errMessage: String = convertErrorMsg(code, desc)
+                val mappedMessage = convertErrorMsg(code, desc)
+                val errMessage = if (mappedMessage.startsWith("[calls] API call failed", ignoreCase = true)) {
+                    context.getString(R.string.callkit_start_failed_with_code, code)
+                } else {
+                    mappedMessage
+                }
                 AtomicToast.show(context, errMessage, AtomicToast.Style.ERROR)
                 completion?.onFailure(code, errMessage)
             }

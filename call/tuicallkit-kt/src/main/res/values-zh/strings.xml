@@ -62,6 +62,7 @@
     <string name="callkit_toast_error_camera_occupied">摄像头被系统通话占用</string>
     <string name="callkit_toast_error_microphone_occupied">麦克风被系统通话占用</string>
     <string name="callkit_toast_error_call_failed">加入通话失败</string>
+    <string name="callkit_start_failed_with_code">无法发起通话（错误码 %1$d），请重试。</string>
     <string name="callkit_toast_error_call_self">不能呼叫自己</string>
     <string name="callkit_toast_error_already_in_call">您当前正在通话中，请结束通话后再拨打</string>
     <string name="callkit_toast_error_group_call_has_active_call">该群组已有通话正在进行中</string>

@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -78,12 +79,41 @@ class CallMainActivity : FullScreenActivity(), ITUINotification {
     private var callLifecycleAttached = false
     private var permissionRequestInFlight = false
     private var permissionRequestGeneration = 0L
+    private var pendingMediaPermission: MediaPermissionResult? = null
     private var mediaPermissionsGranted = false
     private var grantedMediaIdentity: NativeCallIdentity? = null
     private var grantedMediaType: CallMediaType? = null
     private var preparedMediaIdentity: NativeCallIdentity? = null
     private var displayedCallIdentity: NativeCallIdentity? = null
     private var renderedCallIdentity: NativeCallIdentity? = null
+    private data class MediaPermissionResult(
+        val identity: NativeCallIdentity,
+        val mediaType: CallMediaType?,
+        val granted: Boolean,
+    )
+
+    private data class AnswerPermissionRequest(
+        val generation: Long,
+        val identity: NativeCallIdentity,
+        val mediaType: CallMediaType?,
+    )
+
+    private var answerPermissionRequest: AnswerPermissionRequest? = null
+    private val answerPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val request = answerPermissionRequest ?: return@registerForActivityResult
+        answerPermissionRequest = null
+        if (request.generation != permissionRequestGeneration) {
+            requestCallPermissions()
+            return@registerForActivityResult
+        }
+        val granted = requiredAnswerPermissions(request.mediaType).all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+        completeMediaPermissionRequest(
+            request.generation, MediaPermissionResult(request.identity, request.mediaType, granted)
+        )
+    }
+
     private val callStatusObserver = object : CallListener() {
         override fun onCallEnded(callId: String, mediaType: CallMediaType, reason: CallEndReason, userId: String) {
             runOnUiThread {
@@ -283,8 +313,8 @@ class CallMainActivity : FullScreenActivity(), ITUINotification {
         requestCallPermissions()
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onPostResume() {
+        super.onPostResume()
         requestCallPermissions()
     }
 
@@ -296,76 +326,85 @@ class CallMainActivity : FullScreenActivity(), ITUINotification {
             finishCallMainActivity()
             return
         }
-        if (permissionRequestInFlight || !isCallUiVisible() || isStaleNotificationIntent(intent)) return
+        if (permissionRequestInFlight || answerPermissionRequest != null ||
+            !isCallUiVisible() || isStaleNotificationIntent(intent)
+        ) return
         val requestedIdentity = currentCallIdentity()
         bindDisplayedCall(requestedIdentity)
+        val mediaType = CallStore.shared.observerState.activeCall.value.mediaType
+        val previousResult = pendingMediaPermission
+        pendingMediaPermission = null
+        if (previousResult != null && previousResult.identity == requestedIdentity && previousResult.mediaType == mediaType) {
+            applyMediaPermission(previousResult)
+            return
+        }
         if (self.status == CallParticipantStatus.Waiting && !isCaller(self.id) &&
             intent.action != Constants.ACCEPT_CALL_ACTION) {
             // Ringing and declining do not need microphone or camera access.
             initView()
             return
         }
-        val mediaType = CallStore.shared.observerState.activeCall.value.mediaType
         permissionRequestInFlight = true
         val requestGeneration = ++permissionRequestGeneration
         mediaPermissionsGranted = false
         grantedMediaIdentity = null
         grantedMediaType = null
+        if (self.status == CallParticipantStatus.Waiting && !isCaller(self.id)) {
+            // Keep the OS permission dialog in this task and request only the media needed to answer.
+            answerPermissionRequest = AnswerPermissionRequest(requestGeneration, requestedIdentity, mediaType)
+            answerPermissionLauncher.launch(requiredAnswerPermissions(mediaType))
+            return
+        }
         PermissionRequest.requestPermissions(
             application, mediaType,
             object : PermissionCallback() {
-                override fun onGranted() {
-                    runOnUiThread {
-                        if (!permissionRequestInFlight || requestGeneration != permissionRequestGeneration) {
-                            return@runOnUiThread
-                        }
-                        permissionRequestInFlight = false
-                        if (isFinishing || isDestroyed || !isCallUiVisible() ||
-                            isStaleNotificationIntent(intent)
-                        ) return@runOnUiThread
-                        if (requestedIdentity != currentCallIdentity() ||
-                            mediaType != CallStore.shared.observerState.activeCall.value.mediaType
-                        ) {
-                            requestCallPermissions()
-                            return@runOnUiThread
-                        }
-                        if (CallStore.shared.observerState.selfInfo.value.status == CallParticipantStatus.None) {
-                            finishCallMainActivity()
-                            return@runOnUiThread
-                        }
-                        mediaPermissionsGranted = true
-                        grantedMediaIdentity = requestedIdentity
-                        grantedMediaType = mediaType
-                        prepareMediaIfNeeded(requestedIdentity)
-                        initView()
-                        val currentSelf = CallStore.shared.observerState.selfInfo.value
-                        if (currentSelf.status == CallParticipantStatus.Accept || isCaller(currentSelf.id)) {
-                            CallManager.instance.startForegroundService()
-                        }
-                        handleCallAcceptAction()
-                    }
-                }
+                override fun onGranted() = completeMediaPermissionRequest(
+                    requestGeneration, MediaPermissionResult(requestedIdentity, mediaType, true)
+                )
 
-                override fun onDenied() {
-                    runOnUiThread {
-                        if (!permissionRequestInFlight || requestGeneration != permissionRequestGeneration) {
-                            return@runOnUiThread
-                        }
-                        permissionRequestInFlight = false
-                        mediaPermissionsGranted = false
-                        grantedMediaIdentity = null
-                        grantedMediaType = null
-                        if (isFinishing || isDestroyed || !isCallUiVisible() || isStaleNotificationIntent(intent) ||
-                            requestedIdentity != currentCallIdentity()
-                        ) return@runOnUiThread
-                        val self = CallStore.shared.observerState.selfInfo.value
-                        if (self.status != CallParticipantStatus.None && !isCaller(self.id)) {
-                            CallManager.instance.reject(null)
-                        }
-                        finishCallMainActivity()
-                    }
-                }
+                override fun onDenied() = completeMediaPermissionRequest(
+                    requestGeneration, MediaPermissionResult(requestedIdentity, mediaType, false)
+                )
             })
+    }
+
+    private fun requiredAnswerPermissions(mediaType: CallMediaType?): Array<String> =
+        if (mediaType == CallMediaType.Video) {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+
+    private fun completeMediaPermissionRequest(generation: Long, result: MediaPermissionResult) {
+        runOnUiThread {
+            if (!permissionRequestInFlight || generation != permissionRequestGeneration ||
+                isFinishing || isDestroyed
+            ) return@runOnUiThread
+            permissionRequestInFlight = false
+            // The permission Activity can report its result before the call screen has resumed.
+            pendingMediaPermission = result
+            requestCallPermissions()
+        }
+    }
+
+    private fun applyMediaPermission(result: MediaPermissionResult) {
+        val self = CallStore.shared.observerState.selfInfo.value
+        if (!result.granted) {
+            if (self.status != CallParticipantStatus.None && !isCaller(self.id)) {
+                CallManager.instance.reject(null)
+            }
+            finishCallMainActivity()
+            return
+        }
+        mediaPermissionsGranted = true
+        grantedMediaIdentity = result.identity
+        grantedMediaType = result.mediaType
+        prepareMediaIfNeeded(result.identity)
+        initView()
+        if (self.status == CallParticipantStatus.Accept || isCaller(self.id)) {
+            CallManager.instance.startForegroundService()
+        }
+        handleCallAcceptAction()
     }
 
     private fun currentCallIdentity(): NativeCallIdentity = NativeCallIdentity(
@@ -438,6 +477,7 @@ class CallMainActivity : FullScreenActivity(), ITUINotification {
     private fun invalidatePendingMediaRequest() {
         permissionRequestInFlight = false
         permissionRequestGeneration++
+        pendingMediaPermission = null
         mediaPermissionsGranted = false
         grantedMediaIdentity = null
         grantedMediaType = null
@@ -446,9 +486,7 @@ class CallMainActivity : FullScreenActivity(), ITUINotification {
     override fun onDestroy() {
         super.onDestroy()
         if (!callLifecycleAttached) return
-        mediaPermissionsGranted = false
-        grantedMediaIdentity = null
-        grantedMediaType = null
+        invalidatePendingMediaRequest()
         TUICore.unRegisterEvent(this)
         finishActivityJob?.cancel()
         idleFinishJob?.cancel()
