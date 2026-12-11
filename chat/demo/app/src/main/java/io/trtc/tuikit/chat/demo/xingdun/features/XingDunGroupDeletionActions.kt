@@ -1,6 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import android.app.Activity
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
@@ -11,14 +12,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** Eligibility is an expiring server sender-capability, not owner/admin/assigned-CS inference. */
+/** The menu uses a recent server decision; deletion rechecks current authority. */
 internal class XingDunGroupDeletionActions(
     private val activity: Activity,
     private val scope: CoroutineScope,
     private val conversationID: String,
 ) {
-    private val allowedUntil = mutableMapOf<String, Long>()
-    private val checkedUntil = mutableMapOf<String, Long>()
+    private val permissions = XingDunGroupDeletionMenuPermissions(SystemClock::elapsedRealtime)
     private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
     private var confirming: String? = null
     private val active = mutableSetOf<String>()
@@ -31,20 +31,17 @@ internal class XingDunGroupDeletionActions(
 
     suspend fun refresh(messages: List<MessageInfo>, force: Boolean = false) {
         val self = currentUser() ?: return
-        val now = System.currentTimeMillis()
         val senders = messages.filter { eligible(it, self) }.map { it.from.userID }
             .filter { it != self && XingDunGroupDeletionPolicy.validSender(it) }
-            .filter { force || now >= (checkedUntil[it] ?: 0L) }.toSet()
+            .filter { force || permissions.needsRefresh(it) }.toSet()
         for (chunk in senders.chunked(100)) {
             val ids = chunk.toSet()
             try {
                 val allowed = XingDunGroupDeletionRepository.allowed(activity, conversationID, ids)
                 if (!isCurrent()) return
-                ids.forEach { allowedUntil.remove(it) }
-                ids.forEach { checkedUntil[it] = System.currentTimeMillis() + 15_000 }
-                allowed.forEach { allowedUntil[it] = System.currentTimeMillis() + 15_000 }
+                permissions.record(ids, allowed)
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { ids.forEach { allowedUntil.remove(it); checkedUntil.remove(it) } }
+            catch (_: Exception) { /* Retain recent decisions while the permission read is retried. */ }
         }
     }
 
@@ -56,7 +53,7 @@ internal class XingDunGroupDeletionActions(
 
     fun canOffer(message: MessageInfo): Boolean {
         val self = currentUser() ?: return false
-        return eligible(message, self) && System.currentTimeMillis() < (allowedUntil[message.from.userID] ?: 0L)
+        return eligible(message, self) && permissions.canShow(message.from.userID)
     }
 
     fun confirm(message: MessageInfo) {
@@ -83,7 +80,7 @@ internal class XingDunGroupDeletionActions(
                 if (isCurrent()) Toast.makeText(activity, R.string.xingdun_group_delete_success, Toast.LENGTH_SHORT).show()
             } catch (error: CancellationException) { throw error }
             catch (_: Exception) {
-                allowedUntil.remove(message.from.userID)
+                permissions.invalidate(message.from.userID)
                 if (isCurrent()) Toast.makeText(activity, R.string.xingdun_group_delete_failed, Toast.LENGTH_LONG).show()
             } finally { active.remove(message.msgID) }
         }

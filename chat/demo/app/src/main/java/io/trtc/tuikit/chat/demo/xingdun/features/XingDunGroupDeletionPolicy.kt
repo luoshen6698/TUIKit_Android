@@ -5,6 +5,27 @@ import com.google.gson.JsonParser
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 
+internal class XingDunGroupDeletionMenuPermissions(private val now: () -> Long) {
+    private data class Decision(val allowed: Boolean, val checkedAt: Long)
+
+    private val decisions = mutableMapOf<String, Decision>()
+
+    fun needsRefresh(sender: String): Boolean =
+        decisions[sender]?.let { now() - it.checkedAt >= 15_000 } ?: true
+
+    fun canShow(sender: String): Boolean =
+        decisions[sender]?.let { it.allowed && now() - it.checkedAt < 60_000 } ?: false
+
+    fun record(checkedSenders: Set<String>, allowedSenders: Set<String>) {
+        val checkedAt = now()
+        checkedSenders.forEach { decisions[it] = Decision(it in allowedSenders, checkedAt) }
+    }
+
+    fun invalidate(sender: String) {
+        decisions.remove(sender)
+    }
+}
+
 /** Group IDs, message IDs and sender IDs are different protocol fields. Never infer authority from a role label. */
 internal object XingDunGroupDeletionPolicy {
     private val identifier = Regex("[A-Za-z0-9_@#:.\\-]+")

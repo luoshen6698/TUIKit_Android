@@ -15,6 +15,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class XingDunGroupDeletionTest {
+    @Test fun `previously allowed sender stays visible while a permission refresh is overdue`() {
+        var now = 0L
+        val permissions = XingDunGroupDeletionMenuPermissions { now }
+        assertFalse(permissions.canShow("member"))
+        permissions.record(setOf("member"), setOf("member"))
+        now = 15_000
+        assertTrue(permissions.needsRefresh("member"))
+        assertTrue(permissions.canShow("member"))
+        now = 59_999
+        assertTrue(permissions.canShow("member"))
+        now = 60_000
+        assertFalse(permissions.canShow("member"))
+    }
+
+    @Test fun `fresh denial or failed mutation removes the previous menu permission`() {
+        var now = 0L
+        val permissions = XingDunGroupDeletionMenuPermissions { now }
+        val senders = setOf("member", "other")
+        permissions.record(senders, senders)
+        now = 16_000
+        permissions.record(setOf("member"), emptySet())
+        assertFalse(permissions.canShow("member"))
+        assertFalse(permissions.needsRefresh("member"))
+        assertTrue(permissions.canShow("other"))
+        permissions.invalidate("other")
+        assertFalse(permissions.canShow("other"))
+        assertTrue(permissions.needsRefresh("other"))
+    }
+
     private fun json(value: String) = JsonParser.parseString(value).asJsonObject
 
     @Test fun `group scope and message limits do not accept C2C or whitespace aliases`() {
