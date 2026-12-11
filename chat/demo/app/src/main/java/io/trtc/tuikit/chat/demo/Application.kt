@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.bumptech.glide.Glide
@@ -50,7 +51,8 @@ class Application : Application() {
     private var startedActivityCount = 0
     private var hasObservedFirstForeground = false
 
-    private var servicesInitialized = false
+    var servicesInitialized = false
+        private set
     private val loginListener by lazy {
         object : LoginListener() {
             override fun onKickedOffline() {
@@ -70,9 +72,21 @@ class Application : Application() {
         }
     }
 
-    fun initializeAfterPrivacyConsent() {
-        check(XingDunPrivacyConsentStore(noBackupFilesDir).hasConsent())
-        if (servicesInitialized) return
+    fun initializeAfterPrivacyConsent(): Boolean {
+        if (servicesInitialized) return true
+        return try {
+            check(XingDunPrivacyConsentStore(noBackupFilesDir).hasConsent())
+            initializeServices()
+            servicesInitialized = true
+            Log.i("XingDunConsent", "stage=services outcome=ready")
+            true
+        } catch (error: Exception) {
+            Log.e("XingDunConsent", "stage=services outcome=failed error=${error.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun initializeServices() {
         Glide.get(this).registry.replace(GlideUrl::class.java, InputStream::class.java, XingDunAvatarGlideLoader.Factory)
         MMKV.initialize(this)
         XingDunDeferredSdkInitializers.initialize(this)
@@ -115,7 +129,6 @@ class Application : Application() {
 
         LoginStore.shared.addLoginListener(loginListener)
         registerEnterpriseForegroundRefresh()
-        servicesInitialized = true
     }
 
     private fun applyLanguageFromSettings() {

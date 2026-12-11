@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,6 +33,7 @@ import io.trtc.tuikit.atomicxcore.api.call.CallStore
 import io.trtc.tuikit.atomicxcore.api.call.CallParticipantStatus
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
+import io.trtc.tuikit.chat.demo.Application
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.legal.XingDunPrivacyConsentStore
 import io.trtc.tuikit.chat.demo.xingdun.legal.XingDunLegalActivity
@@ -47,6 +49,7 @@ import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryCoordin
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -54,6 +57,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -96,7 +100,8 @@ class XingDunStartupActivity : AppCompatActivity() {
             intent = Intent(entry).apply { data = null }
         }
         val hasConsent = XingDunPrivacyConsentStore(noBackupFilesDir).hasConsent()
-        val queuedNotification = hasConsent && intent?.data == null &&
+        val servicesReady = (application as Application).servicesInitialized
+        val queuedNotification = hasConsent && servicesReady && intent?.data == null &&
             XingDunNotificationIntentReader.readAndStage(intent, "startup")
         if (queuedNotification &&
             XingDunSessionManager.currentSession()?.let(::hasIncomingCall) != true
@@ -121,16 +126,24 @@ class XingDunStartupActivity : AppCompatActivity() {
         }
         splashScreen.setKeepOnScreenCondition { false }
 
-        if (!hasConsent) {
-            showFirstLaunchPrivacyDialog()
-            return
+        when {
+            !hasConsent -> showFirstLaunchPrivacyDialog()
+            servicesReady -> continueStartup(readNotification = false)
+            else -> startAfterConsent()
         }
-        continueStartup(readNotification = false)
     }
 
     private fun showFirstLaunchPrivacyDialog() {
         startupStatusView.setText(R.string.xingdun_first_privacy_title)
         findViewById<View>(R.id.xingdun_startup_progress).visibility = View.GONE
+        val agreement = Button(this).apply {
+            setText(R.string.xingdun_user_agreement_link)
+            setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, false) }
+        }
+        val privacy = Button(this).apply {
+            setText(R.string.xingdun_privacy_policy_link)
+            setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, true) }
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (24 * resources.displayMetrics.density).toInt()
@@ -139,14 +152,8 @@ class XingDunStartupActivity : AppCompatActivity() {
                 setText(R.string.ta_first_privacy_body)
                 textSize = 12f
             })
-            addView(Button(context).apply {
-                setText(R.string.xingdun_user_agreement_link)
-                setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, false) }
-            })
-            addView(Button(context).apply {
-                setText(R.string.xingdun_privacy_policy_link)
-                setOnClickListener { XingDunLegalActivity.openFromConsent(this@XingDunStartupActivity, true) }
-            })
+            addView(agreement)
+            addView(privacy)
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.xingdun_first_privacy_title)
@@ -156,21 +163,52 @@ class XingDunStartupActivity : AppCompatActivity() {
             .setPositiveButton(R.string.xingdun_first_privacy_accept, null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try {
-                    XingDunPrivacyConsentStore(noBackupFilesDir).accept()
-                } catch (_: Exception) {
-                    Toast.makeText(this, R.string.xingdun_first_privacy_save_failed, Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
+            val accept = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val actions = listOf(accept, dialog.getButton(AlertDialog.BUTTON_NEGATIVE), agreement, privacy)
+            accept.setOnClickListener {
+                actions.forEach { it.isEnabled = false }
+                accept.setText(R.string.xingdun_first_privacy_saving)
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { XingDunPrivacyConsentStore(noBackupFilesDir).accept() }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Log.w("XingDunConsent", "stage=save outcome=failed error=${error.javaClass.simpleName}")
+                        accept.setText(R.string.xingdun_first_privacy_accept)
+                        actions.forEach { it.isEnabled = true }
+                        Toast.makeText(this@XingDunStartupActivity, R.string.xingdun_first_privacy_save_failed, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    Log.i("XingDunConsent", "stage=save outcome=saved")
+                    dialog.dismiss()
+                    startAfterConsent()
                 }
-                (application as io.trtc.tuikit.chat.demo.Application).initializeAfterPrivacyConsent()
-                dialog.dismiss()
-                findViewById<View>(R.id.xingdun_startup_progress).visibility = View.VISIBLE
-                startupStatusView.setText(R.string.xingdun_startup_checking_account)
-                continueStartup()
             }
         }
         dialog.show()
+    }
+
+    private fun startAfterConsent() {
+        val progress = findViewById<View>(R.id.xingdun_startup_progress)
+        progress.visibility = View.VISIBLE
+        retryButton.visibility = View.GONE
+        startupStatusView.setText(R.string.xingdun_first_privacy_starting)
+        startupStatusView.doOnPreDraw {
+            // Some SDK setup runs on the main thread. Draw the status before starting it.
+            startupStatusView.post {
+                if (isFinishing || isDestroyed) return@post
+                if ((application as Application).initializeAfterPrivacyConsent()) {
+                    retryButton.setOnClickListener { retrySignals.trySend(Unit) }
+                    continueStartup()
+                } else {
+                    progress.visibility = View.GONE
+                    startupStatusView.setText(R.string.xingdun_first_privacy_start_failed)
+                    retryButton.setOnClickListener { startAfterConsent() }
+                    retryButton.visibility = View.VISIBLE
+                }
+            }
+        }
     }
 
     private fun continueStartup(readNotification: Boolean = true) {

@@ -13,8 +13,11 @@ object XingDunDeferredSdkInitializers {
 
     fun initialize(context: Context) {
         check(XingDunPrivacyConsentStore(context.noBackupFilesDir).hasConsent())
-        initializers.values.forEach { it() }
-        initializers.clear()
+        val pending = initializers.values.iterator()
+        while (pending.hasNext()) {
+            pending.next().invoke()
+            pending.remove()
+        }
     }
 }
 

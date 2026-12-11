@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity
+import java.util.UUID
 
 /** Read the versioned copy of the public Android documents even before network access. */
 class XingDunLegalActivity : AppCompatActivity() {
@@ -37,6 +38,11 @@ class XingDunLegalActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getStringExtra(EXTRA_READING_PROCESS) != readingProcess) {
+            // A task restored by Android can still contain a document from the previous process.
+            closeDocument()
+            return
+        }
         privacy = savedInstanceState?.getBoolean(EXTRA_PRIVACY)
             ?: intent.getBooleanExtra(EXTRA_PRIVACY, true)
         if (intent.hasExtra(EXTRA_STARTUP_ARGUMENTS)) {
@@ -184,17 +190,26 @@ class XingDunLegalActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isFinishing) finish()
+    }
+
     override fun onDestroy() {
-        webView.removeCallbacks(timeout)
-        webView.stopLoading()
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.destroy()
+        if (::webView.isInitialized) {
+            webView.removeCallbacks(timeout)
+            webView.stopLoading()
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
         super.onDestroy()
     }
 
     companion object {
         private const val EXTRA_PRIVACY = "privacy"
         private const val EXTRA_STARTUP_ARGUMENTS = "first_launch_arguments"
+        private const val EXTRA_READING_PROCESS = "legal_reading_process"
+        private val readingProcess = UUID.randomUUID().toString()
 
         fun openFromConsent(startup: XingDunStartupActivity, privacy: Boolean) {
             val entry = startup.intent
@@ -202,6 +217,7 @@ class XingDunLegalActivity : AppCompatActivity() {
                 action = entry.action
                 setDataAndType(entry.data, entry.type)
                 putExtra(EXTRA_PRIVACY, privacy)
+                putExtra(EXTRA_READING_PROCESS, readingProcess)
                 putExtra(EXTRA_STARTUP_ARGUMENTS, entry.extras ?: Bundle())
             })
         }
@@ -209,6 +225,7 @@ class XingDunLegalActivity : AppCompatActivity() {
         fun open(context: Context, privacy: Boolean) {
             context.startActivity(Intent(context, XingDunLegalActivity::class.java).apply {
                 putExtra(EXTRA_PRIVACY, privacy)
+                putExtra(EXTRA_READING_PROCESS, readingProcess)
             })
         }
     }
