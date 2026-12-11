@@ -42,7 +42,10 @@ internal object XingDunAuthenticationErrorPresenter {
             apiError.businessCode == 40911 -> R.string.xingdun_error_company_mismatch
             message.contains("未注册") -> R.string.xingdun_login_account_not_registered
             message.contains("禁用") || message.contains("停用") -> R.string.xingdun_login_account_disabled
-            message.contains("密码错误") || message.contains("账号或者密码错误") || message.contains("用户名或密码错误") ->
+            // The password login endpoint verifies the account before returning this legacy message.
+            message.trimEnd('。', '.') in setOf("账号或者密码错误", "密码错误", "密码不正确") ->
+                R.string.xingdun_login_wrong_password
+            message.contains("密码错误") ->
                 R.string.xingdun_login_invalid_credentials
             else -> R.string.xingdun_authentication_failed
         }

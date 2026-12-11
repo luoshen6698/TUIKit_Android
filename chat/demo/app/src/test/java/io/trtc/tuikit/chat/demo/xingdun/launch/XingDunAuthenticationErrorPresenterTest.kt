@@ -42,16 +42,28 @@ class XingDunAuthenticationErrorPresenterTest {
             )
         )
         assertEquals(
-            R.string.xingdun_login_invalid_credentials,
-            XingDunAuthenticationErrorPresenter.login(
-                XingDunApiException(422, 200, "账号或者密码错误")
-            )
-        )
-        assertEquals(
             R.string.xingdun_authentication_failed,
             XingDunAuthenticationErrorPresenter.login(
                 XingDunApiException(50001, 200, "SQLSTATE internal table name")
             )
+        )
+    }
+
+    @Test
+    fun loginExplainsWrongPasswordOnTheFirstServerRejection() {
+        for (message in listOf("账号或者密码错误", "密码错误", "密码不正确。")) {
+            assertEquals(
+                R.string.xingdun_login_wrong_password,
+                XingDunAuthenticationErrorPresenter.login(XingDunApiException(400, 200, message))
+            )
+        }
+        assertEquals(
+            R.string.xingdun_login_invalid_credentials,
+            XingDunAuthenticationErrorPresenter.login(XingDunApiException(400, 200, "用户名或密码错误"))
+        )
+        assertEquals(
+            R.string.xingdun_login_account_not_registered,
+            XingDunAuthenticationErrorPresenter.login(XingDunApiException(400, 200, "账号未注册"))
         )
     }
 
