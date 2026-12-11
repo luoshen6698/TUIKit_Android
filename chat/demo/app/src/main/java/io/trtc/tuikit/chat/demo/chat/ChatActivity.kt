@@ -5,6 +5,10 @@ import android.content.Intent
 import android.util.Log
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import com.tencent.imsdk.v2.V2TIMAdvancedMsgListener
 import com.tencent.imsdk.v2.V2TIMImageElem
@@ -138,6 +142,23 @@ class ChatActivity : BaseActivity() {
     private var groupDeletionController: XingDunGroupDeletionController? = null
     private var groupPermissionJob: Job? = null
     private var groupPermissionRevision = 0L
+    private var permissionNetworkCallbackRegistered = false
+    private var permissionNetwork: Network? = null
+    private val groupPermissionNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+            runOnUiThread {
+                if (permissionNetworkCallbackRegistered && network != permissionNetwork) {
+                    permissionNetwork = network
+                    loadGroupRuntimePermissions()
+                }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            runOnUiThread { if (network == permissionNetwork) permissionNetwork = null }
+        }
+    }
     private val groupPermissionListener = object : V2TIMAdvancedMsgListener() {
         override fun onRecvNewMessage(message: V2TIMMessage?) {
             message ?: return
@@ -998,22 +1019,12 @@ class ChatActivity : BaseActivity() {
                     mapOf("team_id" to groupID),
                     XingDunGroupDetail::class.java,
                 )
-                val members = runCatching {
-                    XingDunGroupMemberPager.loadAll(
-                        XingDunSessionManager.apiClient(),
-                        session,
-                        groupID,
-                        getString(R.string.xingdun_group_members_pagination_failed),
-                    )
-                }.getOrNull()
-                detail to members
+                detail to session
             }
             if (revision != groupPermissionRevision) return@launch
-            result.onSuccess { (detail, members) ->
+            result.onSuccess { (detail, session) ->
                 messageInputConfig.canMentionAll = detail.canMentionAll
-                groupMessageRecallAuthorization = members?.let {
-                    XingDunGroupMessageRecallAuthorization.from(detail, it)
-                }
+                groupMessageRecallAuthorization = null
                 if (messagePinEnabled) {
                     canManagePinnedMessages = XingDunPinnedMessagePolicy.canManage(
                         detail.currentUserRole,
@@ -1024,6 +1035,20 @@ class ChatActivity : BaseActivity() {
                 chatPageView.setComposerRestriction(
                     getString(R.string.xingdun_group_sending_disabled).takeUnless { detail.canSendMessages },
                 )
+                val members = runCatching {
+                    XingDunGroupMemberPager.loadAll(
+                        XingDunSessionManager.apiClient(),
+                        session,
+                        groupID,
+                        getString(R.string.xingdun_group_members_pagination_failed),
+                    )
+                }.getOrElse {
+                    if (it is CancellationException) throw it
+                    null
+                }
+                if (revision == groupPermissionRevision && members != null) {
+                    groupMessageRecallAuthorization = XingDunGroupMessageRecallAuthorization.from(detail, members)
+                }
             }.onFailure {
                 if (it is CancellationException) throw it
                 groupMessageRecallAuthorization = null
@@ -1371,11 +1396,31 @@ class ChatActivity : BaseActivity() {
         autoDeleteController?.start()
         intent?.getStringExtra(EXTRA_CONVERSATION_ID)?.let(XingDunForegroundNotificationManager::enterConversation)
         if (::conversationID.isInitialized && ::chatPageView.isInitialized) {
+            if (conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
+                val manager = getSystemService(ConnectivityManager::class.java)
+                permissionNetwork = manager.activeNetwork?.takeIf {
+                    manager.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                }
+                permissionNetworkCallbackRegistered = runCatching {
+                    manager.registerNetworkCallback(
+                        NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+                        groupPermissionNetworkCallback,
+                    )
+                    true
+                }.getOrDefault(false)
+            }
             loadGroupRuntimePermissions()
         }
     }
 
     override fun onPause() {
+        if (permissionNetworkCallbackRegistered) {
+            permissionNetworkCallbackRegistered = false
+            runCatching {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(groupPermissionNetworkCallback)
+            }
+            permissionNetwork = null
+        }
         if (::chatPageView.isInitialized) chatPageView.stopTyping()
         io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.release(this)
         c2cDeletionController?.stop()

@@ -21,6 +21,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -208,6 +209,7 @@ class MainActivity : BaseActivity() {
     private var currentTabId = defaultTabId
     private val tabPageCache = mutableMapOf<Int, View>()
     private var isDraggingMessageBadge = false
+    private var hasMessageBadgeDragMoved = false
     private var messageBadgeDragStartRawX = 0f
     private var messageBadgeDragStartRawY = 0f
     private var messageBadgeAnchorLayoutListener: View.OnLayoutChangeListener? = null
@@ -638,6 +640,9 @@ class MainActivity : BaseActivity() {
         messageUnreadBadge.translationZ = badgeElevationPx
         messageUnreadBadge.isClickable = true
         messageUnreadBadge.isFocusable = true
+        messageUnreadBadge.setOnClickListener {
+            bottomTabs.firstOrNull { it.tabId == R.id.demo_tab_messages }?.root?.performClick()
+        }
         bottomNavContainer.clipChildren = false
         bottomNavContainer.clipToPadding = false
         mainContainer.clipChildren = false
@@ -669,25 +674,29 @@ class MainActivity : BaseActivity() {
                     return false
                 }
                 isDraggingMessageBadge = true
+                hasMessageBadgeDragMoved = false
                 messageBadgeDragStartRawX = event.rawX
                 messageBadgeDragStartRawY = event.rawY
                 badgeView.parent?.requestDisallowInterceptTouchEvent(true)
-                badgeView.animate().cancel()
-                badgeView.animate().scaleX(1.08f).scaleY(1.08f).setDuration(120L).start()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!isDraggingMessageBadge) {
                     return false
                 }
-                updateDraggingMessageBadge(badgeView, event.rawX, event.rawY)
+                if (hasMessageBadgeDragMoved || hasMovedOutsideMessageBadgeTap(event)) {
+                    if (!hasMessageBadgeDragMoved) badgeView.animate().cancel()
+                    hasMessageBadgeDragMoved = true
+                    updateDraggingMessageBadge(badgeView, event.rawX, event.rawY)
+                }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 if (!isDraggingMessageBadge) {
                     return false
                 }
-                val shouldClear = BadgeDragPolicy.shouldClearUnread(
+                val isDrag = hasMessageBadgeDragMoved || hasMovedOutsideMessageBadgeTap(event)
+                val shouldClear = isDrag && BadgeDragPolicy.shouldClearUnread(
                     messageBadgeDragStartRawY,
                     event.rawY,
                     BADGE_CLEAR_DRAG_THRESHOLD_DP.dpToPx()
@@ -698,10 +707,11 @@ class MainActivity : BaseActivity() {
                     clearAllUnreadByBadgeDrag(badgeView)
                 } else {
                     resetMessageBadgeDrag(badgeView)
+                    if (!isDrag) badgeView.performClick()
                 }
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (!isDraggingMessageBadge) {
                     return false
                 }
@@ -712,6 +722,13 @@ class MainActivity : BaseActivity() {
             }
         }
         return false
+    }
+
+    private fun hasMovedOutsideMessageBadgeTap(event: MotionEvent): Boolean {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val dx = event.rawX - messageBadgeDragStartRawX
+        val dy = event.rawY - messageBadgeDragStartRawY
+        return dx * dx + dy * dy > slop * slop
     }
 
     private fun updateDraggingMessageBadge(badgeView: View, rawX: Float, rawY: Float) {

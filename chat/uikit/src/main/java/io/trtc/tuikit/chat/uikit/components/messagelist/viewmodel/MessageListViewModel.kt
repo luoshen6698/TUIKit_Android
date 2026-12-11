@@ -314,6 +314,30 @@ class MessageListViewModel(
         )
     }
 
+    internal suspend fun fetchMissingRecentGroupMessages(): List<MessageInfo>? {
+        val probe = MessageListStore.create(conversationID)
+        return suspendCancellableCoroutine { continuation ->
+            probe.loadMessages(MessageLoadOption(direction = MessageLoadDirection.OLDER), object : CompletionHandler {
+                override fun onSuccess() {
+                    val displayed = messageList.value
+                    val loadedIDs = displayed.mapTo(HashSet()) { it.msgID }
+                    val oldest = displayed.lastOrNull { (it.sequence ?: 0L) > 0L }
+                    val recent = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
+                        .mapForDisplay(conversationID, probe.state.messageList.value, displayMapper::map)
+                    val missing = recent.filter { message ->
+                        message.msgID !in loadedIDs && (oldest == null ||
+                            (message.sequence ?: 0L) > (oldest.sequence ?: 0L))
+                    }
+                    if (continuation.isActive) continuation.resume(missing)
+                }
+
+                override fun onFailure(code: Int, desc: String) {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            })
+        }
+    }
+
     fun fetchConversationInfo(onResult: (ConversationInfo?) -> Unit) {
         conversationListStore.getConversationInfo(
             conversationID,

@@ -81,7 +81,8 @@ internal object MessageListFloatingEntryPolicy {
 
 internal class MessageListFloatingEntryStateController {
     private var firstNewMessage: MessageInfo? = null
-    private var newMessageCount: Int = 0
+    private val newMessageIDs = mutableSetOf<String>()
+    private var hasRecoveredMessages = false
     private var mentionTarget: MessageListMentionTarget? = null
     private var mentionTargetVisibility = MessageListMentionTargetVisibility.UNKNOWN
     private var shouldShowBackToLatest: Boolean = false
@@ -90,8 +91,7 @@ internal class MessageListFloatingEntryStateController {
     private var showBackToQuote: Boolean = false
 
     fun reset() {
-        firstNewMessage = null
-        newMessageCount = 0
+        clearNewMessages()
         mentionTarget = null
         mentionTargetVisibility = MessageListMentionTargetVisibility.UNKNOWN
         shouldShowBackToLatest = false
@@ -153,7 +153,19 @@ internal class MessageListFloatingEntryStateController {
         if (firstNewMessage == null) {
             firstNewMessage = message
         }
-        newMessageCount += 1
+        newMessageIDs.add(message.msgID)
+    }
+
+    fun onRecoveredMessages(messages: List<MessageInfo>) {
+        for (message in messages) {
+            onNewMessage(message, isLatestCompletelyVisible = false)
+            val firstSequence = firstNewMessage?.sequence
+            val sequence = message.sequence
+            if (firstSequence != null && sequence != null && sequence < firstSequence) {
+                firstNewMessage = message
+            }
+        }
+        hasRecoveredMessages = messages.isNotEmpty()
     }
 
     fun onScroll(
@@ -194,8 +206,8 @@ internal class MessageListFloatingEntryStateController {
         }
 
         val newMessage = firstNewMessage
-        if (isBeyondDisplayThreshold && newMessageCount > 0 && newMessage?.msgID?.isNotBlank() == true) {
-            return MessageListFloatingEntry.NewMessages(count = newMessageCount, firstMessage = newMessage)
+        if ((isBeyondDisplayThreshold || hasRecoveredMessages) && newMessageIDs.isNotEmpty() && newMessage != null) {
+            return MessageListFloatingEntry.NewMessages(count = newMessageIDs.size, firstMessage = newMessage)
         }
 
         if (!isBeyondDisplayThreshold) {
@@ -223,6 +235,7 @@ internal class MessageListFloatingEntryStateController {
 
     private fun clearNewMessages() {
         firstNewMessage = null
-        newMessageCount = 0
+        newMessageIDs.clear()
+        hasRecoveredMessages = false
     }
 }

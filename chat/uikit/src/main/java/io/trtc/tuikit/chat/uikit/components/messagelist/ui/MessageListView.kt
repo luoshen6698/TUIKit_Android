@@ -18,6 +18,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.recyclerview.widget.RecyclerView
+import com.tencent.imsdk.v2.V2TIMConversation
+import com.tencent.imsdk.v2.V2TIMConversationListener
+import com.tencent.imsdk.v2.V2TIMManager
+import com.tencent.imsdk.v2.V2TIMSDKListener
 import io.trtc.tuikit.chat.uikit.R
 import io.trtc.tuikit.chat.uikit.components.messagelist.utils.shouldShowReadReceiptIndicator
 import io.trtc.tuikit.chat.uikit.components.common.ConversationIDUtil
@@ -65,6 +69,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -81,6 +87,9 @@ class MessageListView @JvmOverloads constructor(
         const val MENTION_LOCATE_MAX_LOAD_COUNT = 20
         const val PINNED_MESSAGE_LOCATE_TIMEOUT_MS = 3_000L
         const val UNREAD_CLEAR_DEBOUNCE_MS = 300L
+        const val GROUP_RECOVERY_DEBOUNCE_MS = 450L
+        const val GROUP_RECOVERY_RETRY_MS = 1_000L
+        const val GROUP_RECOVERY_TIMEOUT_MS = 10_000L
     }
 
     private val backgroundView: MessageListBackgroundView
@@ -336,6 +345,7 @@ class MessageListView @JvmOverloads constructor(
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var isHostResumed = false
     private var isResumedAndShown = false
+    private var requestGroupRecovery: (() -> Unit)? = null
     private var hasPendingDebouncedUnreadClear = false
     private val debounceClearUnreadRunnable = Runnable {
         hasPendingDebouncedUnreadClear = false
@@ -618,6 +628,7 @@ class MessageListView @JvmOverloads constructor(
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         viewScope = scope
+        bindGroupRecovery(scope)
         readReceiptController.scheduleRefresh()
         var previousProcessingAuxiliaryTextMessageIds = viewModel.processingAuxiliaryTextMessageIds.value
         var previousHiddenAuxiliaryTextMessageIds = viewModel.hiddenAuxiliaryTextMessageIds.value
@@ -866,6 +877,65 @@ class MessageListView @JvmOverloads constructor(
         }
     }
 
+    private fun bindGroupRecovery(scope: CoroutineScope) {
+        val groupID = currentConversationID?.let(ConversationIDUtil::groupIdOrNull) ?: return
+        val model = viewModel
+        val requests = Channel<String?>(Channel.CONFLATED)
+        val sdk = V2TIMManager.getInstance()
+        val connectionListener = object : V2TIMSDKListener() {
+            override fun onConnectSuccess() {
+                requests.trySend(null)
+            }
+        }
+        val conversationListener = object : V2TIMConversationListener() {
+            override fun onSyncServerFinish() {
+                requests.trySend(null)
+            }
+
+            override fun onConversationChanged(conversations: MutableList<V2TIMConversation>?) {
+                val latestID = conversations?.firstOrNull { it.groupID == groupID }?.lastMessage?.msgID
+                if (!latestID.isNullOrBlank()) requests.trySend(latestID)
+            }
+        }
+        val requestRecovery: () -> Unit = { requests.trySend(null) }
+        requestGroupRecovery = requestRecovery
+        if (isResumedAndShown && model.initialMessageLoadResult.value != null) requestRecovery()
+        scope.launch {
+            sdk.addIMSDKListener(connectionListener)
+            val conversationManager = V2TIMManager.getConversationManager()
+            conversationManager.addConversationListener(conversationListener)
+            try {
+                for (expectedID in requests) {
+                    delay(GROUP_RECOVERY_DEBOUNCE_MS)
+                    if (!isResumedAndShown) continue
+                    if (expectedID != null && model.messageList.value.any { it.msgID == expectedID }) continue
+                    if (model.initialMessageLoadResult.value == null) continue
+                    val firstAttempt = withTimeoutOrNull(GROUP_RECOVERY_TIMEOUT_MS) { model.fetchMissingRecentGroupMessages() }
+                    if (firstAttempt == null && isResumedAndShown) delay(GROUP_RECOVERY_RETRY_MS)
+                    if (!isResumedAndShown) continue
+                    val missing = firstAttempt ?: withTimeoutOrNull(GROUP_RECOVERY_TIMEOUT_MS) {
+                        model.fetchMissingRecentGroupMessages()
+                    }.orEmpty()
+                    if (!isResumedAndShown || missing.isEmpty()) continue
+
+                    val viewingLatest = !model.hasMoreNewerMessage.value &&
+                        (adapter.currentList.isEmpty() || locateCoordinator.isLatestMessageCompletelyVisible())
+                    if (viewingLatest) {
+                        model.reloadLatestMessages()
+                    } else {
+                        floatingEntryStateController.onRecoveredMessages(missing.asReversed())
+                        refreshFloatingEntry()
+                    }
+                }
+            } finally {
+                if (requestGroupRecovery === requestRecovery) requestGroupRecovery = null
+                requests.close()
+                conversationManager.removeConversationListener(conversationListener)
+                sdk.removeIMSDKListener(connectionListener)
+            }
+        }
+    }
+
     private fun cleanupBinding() {
         unbindHostLifecycle()
         readReceiptController.cancel()
@@ -932,6 +1002,7 @@ class MessageListView @JvmOverloads constructor(
             if (::viewModel.isInitialized) {
                 viewModel.syncConversationAsRead()
             }
+            requestGroupRecovery?.invoke()
         } else {
             flushDebouncedUnreadClear()
         }
@@ -1029,13 +1100,17 @@ class MessageListView @JvmOverloads constructor(
     }
 
     private fun updateFloatingEntryForScroll() {
+        val atLatest = !viewModel.hasMoreNewerMessage.value && locateCoordinator.isLatestMessageCompletelyVisible()
+        if (atLatest && floatingEntryStateController.currentEntry() is MessageListFloatingEntry.NewMessages) {
+            requestGroupRecovery?.invoke()
+        }
         floatingEntryStateController.onMentionTargetVisibilityChanged(
             visibility = currentMentionTargetVisibility()
         )
         floatingEntryStateController.onScroll(
             distanceFromLatestPx = distanceFromLatestMessagePx(),
             viewportHeightPx = recyclerView.height,
-            isLatestCompletelyVisible = locateCoordinator.isLatestMessageCompletelyVisible(),
+            isLatestCompletelyVisible = atLatest,
             isReturnMessageCompletelyVisible = isBackToQuoteReturnMessageCompletelyVisible()
         )
         refreshFloatingEntry()
