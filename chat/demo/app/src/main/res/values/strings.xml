@@ -3,7 +3,7 @@
     <string name="demo_app_name">Xuyinfang</string>
     <string name="xingdun_close_symbol" translatable="false">×</string>
     <string name="xingdun_success_symbol" translatable="false">✓</string>
-    <string name="demo_tab_messages">On the way</string>
+    <string name="demo_tab_messages">Messages</string>
     <string name="demo_tab_lushu">Routebook</string>
     <string name="demo_tab_contacts">Directory</string>
     <string name="demo_tab_me">Me</string>
