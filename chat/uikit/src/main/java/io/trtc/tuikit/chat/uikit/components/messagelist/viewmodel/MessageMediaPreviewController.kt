@@ -195,7 +195,7 @@ internal class MessageMediaPreviewController(
         }
     }
 
-    private fun handleImageViewerDownloadVideo(
+    internal fun handleImageViewerDownloadVideo(
         imagePath: String?,
         stableId: String?,
         callback: (Any?) -> Unit
@@ -222,13 +222,7 @@ internal class MessageMediaPreviewController(
             MessageMediaFileType.VIDEO,
             object : CompletionHandler {
                 override fun onSuccess() {
-                    if (!deletionGate.isCurrent(token) || isDeleted(target.msgID)) { callback(null); return }
-                    val resolvedPath = resolveDownloadedVideoPath(target, imagePath, stableId)
-                    if (resolvedPath != null) {
-                        callback(resolvedPath)
-                    } else {
-                        callback(null)
-                    }
+                    resolveDownloadedVideo(target, token, callback)
                 }
 
                 override fun onFailure(code: Int, desc: String) {
@@ -238,12 +232,26 @@ internal class MessageMediaPreviewController(
         )
     }
 
-    private fun resolveDownloadedVideoPath(target: MessageInfo, imagePath: String?, stableId: String?): String? {
-        val refreshedTarget = findMediaMessage(path = imagePath, stableId = stableId, mediaType = IMAGE_VIEWER_VIDEO_TYPE)
-            ?: target
-        return (refreshedTarget.messagePayload as? VideoMessagePayload)
-            ?.videoPath
-            ?.takeIf { it.isNotBlank() }
+    private fun resolveDownloadedVideo(target: MessageInfo, token: Long, callback: (Any?) -> Unit) {
+        val id = target.msgID
+        fun authorized() = deletionGate.isCurrent(token) && !isDeleted(id)
+        fun localPath(messages: List<MessageInfo>): String? {
+            val video = messages.firstOrNull { it.msgID == id && it.messageType == MessageType.VIDEO }
+            return (video?.messagePayload as? VideoMessagePayload)?.videoPath?.takeIf(canPlayDirectlyByPath)
+        }
+        if (id.isNullOrBlank() || !authorized()) {
+            callback(null)
+            return
+        }
+        val path = localPath(messageSource.currentMediaMessages())
+        if (path != null) {
+            callback(path)
+            return
+        }
+        // The SDK can finish the download before it publishes the updated video payload.
+        messageSource.loadInitialMediaMessages(target) { refreshed ->
+            callback(if (authorized()) localPath(refreshed) else null)
+        }
     }
 
     private fun handleImageViewerSaveMedia(
@@ -272,7 +280,11 @@ internal class MessageMediaPreviewController(
             object : CompletionHandler {
                 override fun onSuccess() {
                     if (!deletionGate.isCurrent(token) || isDeleted(target.msgID)) { callback(null); return }
-                    callback(resolveLocalSavePath(target))
+                    if (fileType == MessageMediaFileType.VIDEO) {
+                        resolveDownloadedVideo(target, token, callback)
+                    } else {
+                        callback(resolveLocalSavePath(target))
+                    }
                 }
 
                 override fun onFailure(code: Int, desc: String) {
