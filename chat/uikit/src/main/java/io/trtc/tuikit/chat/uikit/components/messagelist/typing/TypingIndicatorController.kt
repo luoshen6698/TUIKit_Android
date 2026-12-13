@@ -204,6 +204,7 @@ internal class TypingIndicatorController private constructor(
     val typingState: StateFlow<Boolean> = _typingState.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private var pendingStart: Job? = null
     private var typingTimeoutJob: Job? = null
 
     @Volatile
@@ -258,12 +259,24 @@ internal class TypingIndicatorController private constructor(
     }
 
     fun sendTypingStatus(isTyping: Boolean) {
+        if (!isTyping) { pendingStart?.cancel(); pendingStart = null }
         if (destroyed) return
         if (peerUserID == null) return
         if (!receiveGate.isCurrent(currentLoginIdentity(), isLoggedIn())) return
         if (isTyping) {
             val now = nowMillis()
-            if (now - lastTypingSendTimeMs < TYPING_SEND_INTERVAL_MS) return
+            val remaining = TYPING_SEND_INTERVAL_MS - (now - lastTypingSendTimeMs)
+            if (remaining > 0) {
+                if (!hasSentTypingStart && pendingStart == null) {
+                    pendingStart = scope.launch {
+                        delay(remaining)
+                        pendingStart = null
+                        sendTypingStatus(true)
+                    }
+                }
+                return
+            }
+            pendingStart?.cancel(); pendingStart = null
             lastTypingSendTimeMs = now
         } else if (!hasSentTypingStart) {
             return

@@ -19,6 +19,8 @@ class UserPresenceControllerTest {
         val listeners = mutableListOf<UserPresenceController.Events>()
         val calls = mutableListOf<Pair<String, Long>>()
         var unsubscribedListeners = 0
+        var subscriptionError = 60020
+        var friendQueries = 0
         var subscribeSucceeds = true
         var unsubscribeSucceeds = true
         var holdSubscribe = false
@@ -37,15 +39,19 @@ class UserPresenceControllerTest {
             listeners.add(events)
             return { unsubscribedListeners++ }
         }
-        override fun subscribe(ids: List<String>, done: (Boolean) -> Unit) {
+        override fun subscribe(ids: List<String>, done: (Int?) -> Unit) {
             subscriptions.add(ids); calls.add("subscribe" to now)
-            val finish = { if (subscribeSucceeds) leases.addAll(ids); done(subscribeSucceeds) }
+            val finish = { if (subscribeSucceeds) leases.addAll(ids); done(if (subscribeSucceeds) null else subscriptionError) }
             if (holdSubscribe) pendingSubscribe.add(finish) else finish()
         }
         override fun unsubscribe(ids: List<String>, done: (Boolean) -> Unit) {
             removals.add(ids); calls.add("unsubscribe" to now)
             val finish = { if (unsubscribeSucceeds) leases.removeAll(ids.toSet()); done(unsubscribeSucceeds) }
             if (holdUnsubscribe) pendingUnsubscribe.add(finish) else finish()
+        }
+        override fun queryFriends(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit) {
+            friendQueries++
+            query(ids, done)
         }
         override fun query(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit) {
             queries.add(ids to done); calls.add("query" to now)
@@ -92,6 +98,18 @@ class UserPresenceControllerTest {
         runtime.subscribeSucceeds = true; observe(); settled(); runtime.reply(value = UserPresence.ONLINE)
         assertEquals(2, runtime.subscriptions.size); assertEquals(UserPresence.ONLINE, values.last())
     }
+    @Test fun `feature unavailable reads permitted friends without acquiring sdk leases`() {
+        runtime.subscribeSucceeds = false; runtime.subscriptionError = 72001
+        observe(); settled(); runtime.reply(value = UserPresence.ONLINE)
+        assertEquals(UserPresence.ONLINE, values.last())
+        controller.refresh(); settled()
+        assertEquals(UserPresence.ONLINE, values.last())
+        runtime.queries.last().second(emptyList()); runtime.advance()
+        assertEquals(UserPresence.UNKNOWN, values.last())
+        assertEquals(2, runtime.friendQueries); assertTrue(runtime.leases.isEmpty())
+        assertEquals(1, runtime.subscriptions.size)
+    }
+
     @Test fun `failed release does not spend new subscription slots`() {
         observe("a"); settled(); runtime.unsubscribeSucceeds = false; observe("b"); settled()
         assertEquals(setOf("a"), runtime.leases); assertEquals(1, runtime.subscriptions.size)

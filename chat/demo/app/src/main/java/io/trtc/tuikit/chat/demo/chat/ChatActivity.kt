@@ -1355,15 +1355,14 @@ class ChatActivity : BaseActivity() {
     private fun renderPresenceTitle() {
         if (!::tvChatTitle.isInitialized || !::tvChatPresence.isInitialized) return
         tvChatTitle.text = if (isPeerTyping) getString(R.string.demo_chat_typing_indicator) else latestChatTitle
-        val showPresence = !isPeerTyping && ::conversationID.isInitialized && getUserID(conversationID) != null
+        val label = when (peerPresence) {
+            io.trtc.tuikit.chat.uikit.components.presence.UserPresence.ONLINE -> R.string.xingdun_presence_online
+            io.trtc.tuikit.chat.uikit.components.presence.UserPresence.OFFLINE -> R.string.xingdun_presence_offline
+            else -> null
+        }
+        val showPresence = label != null && !isPeerTyping && ::conversationID.isInitialized && getUserID(conversationID) != null
         tvChatPresence.visibility = if (showPresence) View.VISIBLE else View.GONE
-        tvChatPresence.text = if (showPresence) {
-            getString(when (peerPresence) {
-                io.trtc.tuikit.chat.uikit.components.presence.UserPresence.ONLINE -> R.string.xingdun_presence_online
-                io.trtc.tuikit.chat.uikit.components.presence.UserPresence.OFFLINE -> R.string.xingdun_presence_offline
-                else -> R.string.xingdun_presence_unknown
-            })
-        } else ""
+        tvChatPresence.text = label?.let { getString(it) }.orEmpty()
     }
 
     override fun onBackPressed() {

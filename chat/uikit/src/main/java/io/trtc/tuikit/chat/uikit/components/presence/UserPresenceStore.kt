@@ -14,6 +14,7 @@ enum class UserPresence { UNKNOWN, ONLINE, OFFLINE }
 /** Visible consumers share one account-scoped controller. Main-thread only. */
 object UserPresenceStore {
     private val main = Handler(Looper.getMainLooper())
+    var queryFriends: (List<String>, (List<Pair<String, UserPresence>>?) -> Unit) -> Unit = { _, done -> done(null) }
     private var accountScope: () -> String = { "" }
     private val controller = UserPresenceController(object : UserPresenceController.Runtime {
         override fun sdkIdentity() = "${LoginStore.shared.sdkAppID}:${selfUserID()}"
@@ -38,16 +39,23 @@ object UserPresenceStore {
             V2TIMManager.getInstance().addIMSDKListener(listener)
             return { V2TIMManager.getInstance().removeIMSDKListener(listener) }
         }
-        override fun subscribe(ids: List<String>, done: (Boolean) -> Unit) {
-            V2TIMManager.getInstance().subscribeUserStatus(ids, callback(done))
+        override fun subscribe(ids: List<String>, done: (Int?) -> Unit) {
+            V2TIMManager.getInstance().subscribeUserStatus(ids, object : V2TIMCallback {
+                override fun onSuccess() = done(null)
+                override fun onError(code: Int, desc: String?) = done(code)
+            })
         }
         override fun unsubscribe(ids: List<String>, done: (Boolean) -> Unit) {
             V2TIMManager.getInstance().unsubscribeUserStatus(ids, callback(done))
         }
+        override fun queryFriends(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit) =
+            UserPresenceStore.queryFriends(ids, done)
         override fun query(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit) {
             V2TIMManager.getInstance().getUserStatus(ids, object : V2TIMValueCallback<List<V2TIMUserStatus>> {
                 override fun onSuccess(values: List<V2TIMUserStatus>?) = done(values.orEmpty().map { it.userID to presence(it) })
-                override fun onError(code: Int, desc: String?) = done(null)
+                override fun onError(code: Int, desc: String?) {
+                    if (code == 72001) queryFriends(ids, done) else done(null)
+                }
             })
         }
     })

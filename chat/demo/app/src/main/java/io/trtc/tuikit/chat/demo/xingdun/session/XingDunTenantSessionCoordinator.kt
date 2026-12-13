@@ -1,5 +1,8 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
+import com.google.gson.JsonObject
+import io.trtc.tuikit.chat.uikit.components.presence.UserPresence
+import io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -34,7 +37,26 @@ internal object XingDunTenantSessionCoordinator {
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
-        io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.configureAccountScope {
+        UserPresenceStore.queryFriends = { ids, done ->
+            val session = XingDunSessionManager.currentSession()
+            if (session == null) done(null) else logoutScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    val response = XingDunSessionManager.apiClient().get<JsonObject>(session, "friend/presence",
+                        mapOf("user_ids" to ids.joinToString(",")), JsonObject::class.java)
+                    response.getAsJsonArray("statuses").mapNotNull { entry ->
+                        val row = entry.asJsonObject
+                        val value = when (row.get("status")?.asString) {
+                            "online" -> UserPresence.ONLINE
+                            "offline" -> UserPresence.OFFLINE
+                            else -> return@mapNotNull null
+                        }
+                        row.get("user_id")?.asString?.let { it to value }
+                    }
+                }
+                done(result.getOrNull())
+            }
+        }
+        UserPresenceStore.configureAccountScope {
             val session = XingDunSessionManager.currentSession()
             "${session?.companyCode.orEmpty()}:${XingDunSessionManager.currentAuthenticationGeneration()}"
         }

@@ -15,11 +15,11 @@ class PresenceAvatarBinding(private val avatar: Avatar) : View.OnAttachStateChan
     }
     private fun observe() {
         userID?.takeIf(String::isNotBlank)?.let { user -> UserPresenceStore.observe(this, user) { status ->
-            avatar.contentDescription = avatar.context.getString(when (status) {
+            avatar.contentDescription = when (status) {
                 UserPresence.ONLINE -> io.trtc.tuikit.chat.uikit.R.string.uikit_presence_online
                 UserPresence.OFFLINE -> io.trtc.tuikit.chat.uikit.R.string.uikit_presence_offline
-                UserPresence.UNKNOWN -> io.trtc.tuikit.chat.uikit.R.string.uikit_presence_unknown
-            })
+                UserPresence.UNKNOWN -> null
+            }?.let { avatar.context.getString(it) }
             avatar.setStatus(when (status) {
                 UserPresence.ONLINE -> Avatar.AvatarStatus.Online
                 UserPresence.OFFLINE -> Avatar.AvatarStatus.Offline

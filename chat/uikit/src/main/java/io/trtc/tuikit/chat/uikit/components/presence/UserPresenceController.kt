@@ -14,8 +14,9 @@ internal class UserPresenceController(private val runtime: Runtime) {
         fun dispatch(action: () -> Unit)
         fun later(delayMillis: Long, action: () -> Unit): () -> Unit
         fun listen(events: Events): () -> Unit
-        fun subscribe(ids: List<String>, done: (Boolean) -> Unit)
+        fun subscribe(ids: List<String>, done: (Int?) -> Unit)
         fun unsubscribe(ids: List<String>, done: (Boolean) -> Unit)
+        fun queryFriends(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit)
         fun query(ids: List<String>, done: (List<Pair<String, UserPresence>>?) -> Unit)
     }
 
@@ -37,6 +38,7 @@ internal class UserPresenceController(private val runtime: Runtime) {
     private var busy = false
     private var suspended = false
     private var terminal = false
+    private var useFriendPresence = false
     private var needsQuery = false
 
     fun observe(owner: Any, userID: String, callback: (UserPresence) -> Unit) {
@@ -53,7 +55,6 @@ internal class UserPresenceController(private val runtime: Runtime) {
 
     fun refresh() {
         if (identity != runtime.identity()) { reset(); return }
-        clearValues()
         needsQuery = true
         schedule()
     }
@@ -64,6 +65,7 @@ internal class UserPresenceController(private val runtime: Runtime) {
         listenerEpoch++
         unlisten?.invoke(); unlisten = null
         identity = ""
+        useFriendPresence = false
         suspended = false; terminal = false; needsQuery = false
         syncSdk()
         // Retire old credential leases before a new scope can add any, even for the same SDK account.
@@ -157,16 +159,20 @@ internal class UserPresenceController(private val runtime: Runtime) {
             return
         }
         val adding = (wanted - subscribed).toList()
-        if (adding.isNotEmpty()) {
+        if (!useFriendPresence && adding.isNotEmpty()) {
             busy = true
             val scope = identity
-            runtime.subscribe(adding) { success -> runtime.dispatch {
+            runtime.subscribe(adding) { error -> runtime.dispatch {
                 if (!currentSdk()) return@dispatch
                 busy = false
-                if (success) {
+                if (error == null) {
                     subscribed.addAll(adding)
                     if (scope != identity || identity.isEmpty()) retiring.addAll(adding)
                     needsQuery = true; schedule()
+                } else if (scope == identity && identity == runtime.identity() && error == 72001) {
+                    useFriendPresence = true
+                    needsQuery = true
+                    schedule()
                 } else {
                     adding.forEach { statuses.remove(it) }; publish()
                 }
@@ -184,11 +190,12 @@ internal class UserPresenceController(private val runtime: Runtime) {
         val generation = queryEpoch
         // Each request and each newer event advances the same per-peer ordering fence.
         val requested = wanted.associateWith { user -> (++revisionSequence).also { revisions[user] = it } }
-        runtime.query(wanted.toList()) { values -> runtime.dispatch {
+        val query = if (useFriendPresence) runtime::queryFriends else runtime::query
+        query(wanted.toList()) { values -> runtime.dispatch {
             if (!currentSdk() || scope != identity || identity != runtime.identity() || generation != queryEpoch || terminal || suspended) return@dispatch
             val returned = values.orEmpty().toMap()
             requested.forEach { (user, revision) ->
-                if (user in wanted() && user in subscribed && revisions[user] == revision) {
+                if (user in wanted() && (useFriendPresence || user in subscribed) && revisions[user] == revision) {
                     statuses[user] = returned[user] ?: UserPresence.UNKNOWN
                 }
             }
