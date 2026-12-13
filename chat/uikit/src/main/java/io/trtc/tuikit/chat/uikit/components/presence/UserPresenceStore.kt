@@ -69,17 +69,31 @@ object UserPresenceStore {
         else -> UserPresence.UNKNOWN
     }
     fun configureAccountScope(provider: () -> String) { reset(); accountScope = provider }
+    internal fun profileScope(): String {
+        val id = V2TIMManager.getInstance().loginUser
+        return if (id.isNullOrEmpty()) "" else "${accountScope()}:${LoginStore.shared.sdkAppID}:$id"
+    }
     fun observe(owner: Any, userID: String, callback: (UserPresence) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        controller.observe(owner, userID, callback)
+        var raw = UserPresence.UNKNOWN
+        var hidden: Boolean? = null
+        fun publish() = callback(when (hidden) {
+            null -> UserPresence.UNKNOWN
+            true -> UserPresence.OFFLINE
+            false -> raw
+        })
+        StealthProfiles.observe(owner, userID) { hidden = it; publish() }
+        controller.observe(owner, userID) { raw = it; publish() }
     }
-    fun release(owner: Any) { controller.release(owner) }
+    fun release(owner: Any) { controller.release(owner); StealthProfiles.release(owner) }
     fun refresh() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { refresh() }; return }
+        StealthProfiles.retry()
         controller.refresh()
     }
     fun reset() {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { reset() }; return }
+        StealthProfiles.reset()
         controller.reset()
     }
 }

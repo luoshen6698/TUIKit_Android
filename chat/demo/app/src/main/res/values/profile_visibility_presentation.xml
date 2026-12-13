@@ -1,4 +1,6 @@
 <resources>
+    <string name="pv_stealth">Invisible</string>
+    <string name="pv_stealth_loading">Invisible · Loading</string>
     <string name="pv_intro">Choose what you share</string>
     <string name="pv_basic">Basic information</string>
     <string name="pv_contact">Contact information</string>

@@ -1,5 +1,8 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.presence.StealthProfiles
+import com.tencent.imsdk.v2.V2TIMManager
+import android.widget.Toast
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -33,6 +36,9 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
     private lateinit var stateIcon: ImageView
     private lateinit var statePanel: LinearLayout
     private val switches = linkedMapOf<String, SwitchCompat>()
+    private lateinit var stealth: SwitchCompat
+    private var stealthValue: Boolean? = null
+    private var savingStealth = false
     private var busy = false
     private var rendering = false
     private var syncRetry: Pair<String, Boolean>? = null
@@ -91,6 +97,24 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
             })
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 14.dp() })
         content.addView(intro)
+        stealth = SwitchCompat(this).apply {
+            setText(R.string.pv_stealth_loading)
+            isEnabled = false
+            setOnClickListener {
+                val requested = isChecked
+                isChecked = stealthValue ?: false
+                savingStealth = true
+                isEnabled = false
+                StealthProfiles.save(requested) { ok ->
+                    if (isDestroyed || isFinishing) return@save
+                    savingStealth = false
+                    isEnabled = stealthValue != null
+                    if (!ok) Toast.makeText(this@XingDunProfilePrivacyActivity,
+                        R.string.xingdun_privacy_write_failed_read_back, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        content.addView(stealth)
         addGroup(content, R.string.pv_basic, listOf(
             Triple("account", R.string.xingdun_privacy_account, R.drawable.xingdun_ic_settings_account),
             Triple("signature", R.string.xingdun_privacy_signature, R.drawable.xingdun_ic_mine_feedback),
@@ -235,10 +259,25 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::stealth.isInitialized) {
+            val id = V2TIMManager.getInstance().loginUser.orEmpty()
+            StealthProfiles.observe(this, id) { flag ->
+                stealthValue = flag
+                stealth.setText(if (flag == null) R.string.pv_stealth_loading else R.string.pv_stealth)
+                stealth.isChecked = flag == true
+                stealth.isEnabled = flag != null && !savingStealth
+            }
+        }
         if (::status.isInitialized) read()
     }
 
+    override fun onPause() {
+        StealthProfiles.release(this)
+        super.onPause()
+    }
+
     private fun read(field: String? = null, visible: Boolean = false) {
+        StealthProfiles.retry()
         if (busy) return
         val session = XingDunSessionManager.currentSession() ?: return
         val generation = XingDunSessionManager.currentAuthenticationGeneration()
