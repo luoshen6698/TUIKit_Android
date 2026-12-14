@@ -14,5 +14,6 @@
     <item name="pv_signature" type="id" />
     <item name="pv_birthday" type="id" />
     <item name="pv_phone" type="id" />
+    <item name="pv_stealth" type="id"/>
     <item name="pv_email" type="id" />
 </resources>

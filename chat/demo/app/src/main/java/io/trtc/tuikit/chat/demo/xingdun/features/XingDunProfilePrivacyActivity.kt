@@ -37,6 +37,7 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
     private lateinit var statePanel: LinearLayout
     private val switches = linkedMapOf<String, SwitchCompat>()
     private lateinit var stealth: SwitchCompat
+    private lateinit var stealthLabel: TextView
     private var stealthValue: Boolean? = null
     private var savingStealth = false
     private var busy = false
@@ -97,28 +98,11 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
             })
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 14.dp() })
         content.addView(intro)
-        stealth = SwitchCompat(this).apply {
-            setText(R.string.pv_stealth_loading)
-            isEnabled = false
-            setOnClickListener {
-                val requested = isChecked
-                isChecked = stealthValue ?: false
-                savingStealth = true
-                isEnabled = false
-                StealthProfiles.save(requested) { ok ->
-                    if (isDestroyed || isFinishing) return@save
-                    savingStealth = false
-                    isEnabled = stealthValue != null
-                    if (!ok) Toast.makeText(this@XingDunProfilePrivacyActivity,
-                        R.string.xingdun_privacy_write_failed_read_back, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        content.addView(stealth)
         addGroup(content, R.string.pv_basic, listOf(
             Triple("account", R.string.xingdun_privacy_account, R.drawable.xingdun_ic_settings_account),
             Triple("signature", R.string.xingdun_privacy_signature, R.drawable.xingdun_ic_mine_feedback),
             Triple("birthday", R.string.xingdun_privacy_birthday, R.drawable.pv_calendar),
+            Triple("stealth", R.string.pv_stealth, R.drawable.xingdun_ic_mine_privacy),
         ))
         addGroup(content, R.string.pv_contact, listOf(
             Triple("phone", R.string.xingdun_privacy_phone, R.drawable.xingdun_ic_account_phone),
@@ -218,12 +202,17 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
             }, LinearLayout.LayoutParams(22.dp(), 22.dp()))
             row.addView(label(titleRes, 15f, TravelUi.INK).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                if (field == "stealth") {
+                    stealthLabel = this
+                    setText(R.string.pv_stealth_loading)
+                }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 14.dp(); marginEnd = 8.dp() })
             val control = SwitchCompat(this).apply {
                 id = when (field) {
                     "account" -> R.id.pv_account
                     "signature" -> R.id.pv_signature
                     "birthday" -> R.id.pv_birthday
+                    "stealth" -> R.id.pv_stealth
                     "phone" -> R.id.pv_phone
                     else -> R.id.pv_email
                 }
@@ -235,12 +224,17 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
                 thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.WHITE))
                 trackTintList = ColorStateList(states, intArrayOf(TravelUi.ACCENT, 0xFFB7C2C7.toInt()))
                 isEnabled = false
-                setOnCheckedChangeListener { _, visible -> if (!rendering) update(field, visible) }
             }
-            switches[field] = control
+            if (field == "stealth") {
+                stealth = control
+                control.setOnClickListener { saveStealth(control.isChecked) }
+            } else {
+                switches[field] = control
+                control.setOnCheckedChangeListener { _, visible -> if (!rendering) update(field, visible) }
+            }
             row.addView(control, LinearLayout.LayoutParams(-2, -2))
             row.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            row.setOnClickListener { if (control.isEnabled) control.toggle() }
+            row.setOnClickListener { if (control.isEnabled) control.performClick() }
             card.addView(row)
         }
         parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 22.dp() })
@@ -257,13 +251,26 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
         retry.visibility = if (attention) View.VISIBLE else View.GONE
     }
 
+    private fun saveStealth(requested: Boolean) {
+        stealth.isChecked = stealthValue == true
+        savingStealth = true
+        stealth.isEnabled = false
+        StealthProfiles.save(requested) { ok ->
+            if (isDestroyed || isFinishing) return@save
+            savingStealth = false
+            stealth.isEnabled = stealthValue != null
+            if (!ok) Toast.makeText(this, R.string.xingdun_privacy_write_failed_read_back, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::stealth.isInitialized) {
             val id = V2TIMManager.getInstance().loginUser.orEmpty()
             StealthProfiles.observe(this, id) { flag ->
                 stealthValue = flag
-                stealth.setText(if (flag == null) R.string.pv_stealth_loading else R.string.pv_stealth)
+                stealthLabel.setText(if (flag == null) R.string.pv_stealth_loading else R.string.pv_stealth)
+                stealth.contentDescription = stealthLabel.text
                 stealth.isChecked = flag == true
                 stealth.isEnabled = flag != null && !savingStealth
             }
