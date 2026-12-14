@@ -6,8 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class XingDunAutoDeletePolicyTest {
-    private val effective = "2026-09-05T18:00:00+08:00"
-    private val start = requireNotNull(XingDunAutoDeletePolicy.effectiveTimeMillis(effective))
 
     @Test
     fun `remote deletion accepts only explicit message IDs and deduplicates them`() {
@@ -15,26 +13,6 @@ class XingDunAutoDeletePolicyTest {
         assertTrue(XingDunAutoDeletePolicy.remoteDeletedIDs("invalid").isEmpty())
         assertTrue(XingDunAutoDeletePolicy.remoteDeletedIDs(null).isEmpty())
     }
-
-    @Test
-    fun `expires at TTL boundary but protects messages before activation`() {
-        assertFalse(XingDunAutoDeletePolicy.isExpired(start / 1000 - 1, 120, true, effective, start + 500_000))
-        assertFalse(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, true, effective, start + 119_999))
-        assertTrue(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, true, effective, start + 120_000))
-        assertTrue(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, true, effective, start + 600_000))
-    }
-
-    @Test
-    fun `disabled or invalid metadata never deletes messages`() {
-        assertFalse(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, false, effective, start + 500_000))
-        assertFalse(XingDunAutoDeletePolicy.isExpired(start / 1000, 0, true, effective, start + 500_000))
-        for (date in listOf(null, "", "invalid", effective + "junk")) {
-            assertFalse(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, true, date, start + 500_000))
-        }
-        assertFalse(XingDunAutoDeletePolicy.isExpired(null, 120, true, effective, start + 500_000))
-        assertEquals(start, XingDunAutoDeletePolicy.effectiveTimeMillis("2026-09-05T10:00:00Z"))
-    }
-
 
     @Test
     fun `server option order is retained and unsupported values are removed`() {
@@ -56,14 +34,16 @@ class XingDunAutoDeletePolicyTest {
         assertFalse(XingDunAutoDeletePolicy.shouldApplyRemote(0, 0))
     }
     @Test
-    fun `typing envelopes never enter expiry tracking but business messages keep ordinary TTL behavior`() {
-        val control = requireNotNull(XingDunCustomMessageParser.parse(
-            """{"businessID":"user_typing_status","typingStatus":2}"""))
-        assertTrue(XingDunAutoDeletePolicy.protectsControlFromExpiry(control.type))
-        for (type in listOf("contact_card", "redpacket", "remote_delete", null)) {
-            assertFalse(XingDunAutoDeletePolicy.protectsControlFromExpiry(type))
+    fun `configuration and ordinary messages are excluded from local control cleanup`() {
+        val controls = listOf(
+            """{"xd_type":"auto_delete_config","payload":{"ttl_seconds":120,"version":1}}""",
+            """{"xd_type":"auto_delete_config","payload":{"ttl_seconds":0,"version":2}}""",
+            """{"xd_type":"contact_card","payload":{"nickname":"QA"}}""",
+        )
+        for (raw in controls) {
+            val custom = requireNotNull(XingDunCustomMessageParser.parse(raw))
+            assertFalse(XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(custom))
         }
-        assertTrue(XingDunAutoDeletePolicy.isExpired(start / 1000, 120, true, effective, start + 600_000))
+        assertFalse(XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(null))
     }
-
 }

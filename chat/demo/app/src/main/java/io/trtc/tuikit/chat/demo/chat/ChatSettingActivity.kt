@@ -37,7 +37,6 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupManagementActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupMembersActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupTransferOwnerActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupNicknameActivity
-import io.trtc.tuikit.chat.demo.xingdun.features.XingDunAutoDeleteActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagesActivity
 import io.trtc.tuikit.chat.demo.search.ConversationSearchActivity
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
@@ -138,7 +137,6 @@ open class ChatSettingActivity : BaseActivity() {
         val userID = intent.getStringExtra(EXTRA_USER_ID)
         val groupID = intent.getStringExtra(EXTRA_GROUP_ID)
         val needNavigateToChat = intent.getBooleanExtra(EXTRA_NEED_NAVIGATE_TO_CHAT, false)
-        val autoDeleteEnabled = XingDunSessionManager.currentSession()?.features?.autoDelete == true
         val messagePinEnabled = XingDunSessionManager.currentSession()?.features?.messagePin == true
 
         val rootContainer = findViewById<LinearLayout>(R.id.demo_chatSettingRootContainer)
@@ -174,12 +172,6 @@ open class ChatSettingActivity : BaseActivity() {
                         ChatActivity.start(this, "c2c_$userID")
                     }
                     finish()
-                },
-                autoDeleteTitle = getString(R.string.xingdun_auto_delete_title).takeIf { autoDeleteEnabled },
-                onAutoDeleteClick = if (autoDeleteEnabled) {
-                    { XingDunAutoDeleteActivity.start(this, "c2c_$userID", canUpdate = true) }
-                } else {
-                    null
                 },
                 searchMessagesTitle = getString(R.string.xingdun_search_chat_content),
                 onSearchMessagesClick = {
@@ -242,12 +234,6 @@ open class ChatSettingActivity : BaseActivity() {
                 onGroupNicknameClick = {
                     XingDunGroupNicknameActivity.start(this, groupID)
                 },
-                autoDeleteTitle = getString(R.string.xingdun_auto_delete_title).takeIf { autoDeleteEnabled },
-                onAutoDeleteClick = if (autoDeleteEnabled) {
-                    { XingDunAutoDeleteActivity.start(this, "group_$groupID", canUpdate = true) }
-                } else {
-                    null
-                },
                 pinnedMessagesTitle = getString(R.string.xingdun_pinned_messages_entry).takeIf { messagePinEnabled },
                 onPinnedMessagesClick = if (messagePinEnabled) {
                     { XingDunPinnedMessagesActivity.start(this, "group_$groupID") }
@@ -295,9 +281,6 @@ open class ChatSettingActivity : BaseActivity() {
                 }.onSuccess { detail ->
                     groupSettingView?.setDisplayGroupID(detail.publicGroupId)
                     groupSettingView?.setCanInviteMembersOverride(XingDunGroupMemberPolicy.canInvite(detail))
-                    if (autoDeleteEnabled) {
-                        groupSettingView?.setAssignedCustomerService(detail.currentUserIsAssignedCs)
-                    }
                 }
             }
         }

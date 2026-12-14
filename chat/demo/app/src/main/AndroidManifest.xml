@@ -260,12 +260,6 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
-            android:name="io.trtc.tuikit.chat.demo.xingdun.features.XingDunAutoDeleteActivity"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@style/Chat_UIKit_Theme" />
-
-        <activity
             android:name="io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagesActivity"
             android:exported="false"
             android:screenOrientation="portrait"

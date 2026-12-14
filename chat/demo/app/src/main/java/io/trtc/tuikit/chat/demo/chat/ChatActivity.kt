@@ -136,7 +136,6 @@ import kotlin.coroutines.resume
 class ChatActivity : BaseActivity() {
 
     private var activityScope: CoroutineScope? = null
-    private var autoDeleteController: io.trtc.tuikit.chat.demo.xingdun.features.XingDunAutoDeleteController? = null
     private var c2cDeletionController: XingDunC2CDeletionController? = null
     private var c2cDeletionActions: XingDunC2CDeletionActions? = null
     private var groupDeletionActions: XingDunGroupDeletionActions? = null
@@ -464,11 +463,6 @@ class ChatActivity : BaseActivity() {
                 this, conversationID, requireNotNull(activityScope), requireNotNull(chatPageView.messageStore()),
                 requireNotNull(groupDeletionActions),
             ) { failed -> retryStatus.visibility = if (failed) View.VISIBLE else View.GONE }
-        }
-        if (XingDunSessionManager.currentUiSession()?.features?.autoDelete == true) {
-            autoDeleteController = io.trtc.tuikit.chat.demo.xingdun.features.XingDunAutoDeleteController(
-                this, conversationID, requireNotNull(activityScope), requireNotNull(chatPageView.messageStore()),
-            )
         }
         V2TIMManager.getMessageManager().addAdvancedMsgListener(groupPermissionListener)
 
@@ -1398,7 +1392,6 @@ class ChatActivity : BaseActivity() {
         }
         c2cDeletionController?.start()
         groupDeletionController?.start()
-        autoDeleteController?.start()
         intent?.getStringExtra(EXTRA_CONVERSATION_ID)?.let(XingDunForegroundNotificationManager::enterConversation)
         if (::conversationID.isInitialized && ::chatPageView.isInitialized) {
             if (conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
@@ -1430,7 +1423,6 @@ class ChatActivity : BaseActivity() {
         io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.release(this)
         c2cDeletionController?.stop()
         groupDeletionController?.stop()
-        autoDeleteController?.stop()
         intent?.getStringExtra(EXTRA_CONVERSATION_ID)?.let(XingDunForegroundNotificationManager::leaveConversation)
         super.onPause()
     }

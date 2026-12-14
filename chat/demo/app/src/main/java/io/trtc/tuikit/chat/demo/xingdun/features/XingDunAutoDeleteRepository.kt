@@ -1,7 +1,5 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
-import android.content.Context
-
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAutoDeleteConfiguration
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import java.util.concurrent.ConcurrentHashMap
@@ -9,32 +7,6 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 /** Small tenant-bound cache around the existing shared auto-delete contract. */
 internal object XingDunAutoDeleteRepository {
-    private fun deletionKey(conversationID: String): String? {
-        val session = XingDunSessionManager.currentUiSession() ?: return null
-        return "${session.conversationCacheKey(conversationID)}:${session.timUserId}"
-    }
-
-    fun deletedIDs(context: Context, conversationID: String): Set<String> {
-        val key = deletionKey(conversationID) ?: return emptySet()
-        return context.getSharedPreferences("xingdun_deleted_messages", Context.MODE_PRIVATE)
-            .getStringSet(key, emptySet()).orEmpty().toSet()
-    }
-
-    @Synchronized
-    fun rememberDeleted(context: Context, conversationID: String, ids: Set<String>) {
-        val key = deletionKey(conversationID) ?: return
-        val current = deletedIDs(context, conversationID)
-        val merged = current + ids.filter(String::isNotBlank)
-        if (merged == current) return
-        context.getSharedPreferences("xingdun_deleted_messages", Context.MODE_PRIVATE)
-            .edit().putStringSet(key, merged).apply()
-    }
-
-    fun applyRemoteDeletion(context: Context, conversationID: String, values: Map<String, String>) {
-        val ids = XingDunAutoDeletePolicy.remoteDeletedIDs(values["message_ids"])
-        rememberDeleted(context, conversationID, ids)
-    }
-
     private const val CACHE_MILLIS = 5 * 60 * 1000L
 
     private data class CacheEntry(

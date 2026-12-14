@@ -40,7 +40,7 @@ internal class XingDunAutoDeleteController(
                         nextRefresh = now + 5_000
                     }
                 }
-                removeDueMessages()
+                removeHiddenControls()
                 delay(1_000)
             }
         }
@@ -55,7 +55,7 @@ internal class XingDunAutoDeleteController(
         "${it.sdkAppId}:${it.companyId}:${it.timUserId}"
     }
 
-    private fun removeDueMessages() {
+    private fun removeHiddenControls() {
         if (deleting || !sameAccount()) return
         val messages = store.state.messageList.value
         // Control messages may be delivered before this page opens, or arrive through history loading.
@@ -69,35 +69,16 @@ internal class XingDunAutoDeleteController(
                 }
             }
         }
-        val configuration = XingDunAutoDeleteRepository.cached(conversationID)
-        val deletedIDs = if (conversationID.startsWith("group_")) XingDunGroupDeletionRepository.deletedIDs(context, conversationID)
-            else XingDunAutoDeleteRepository.deletedIDs(context, conversationID)
-        val due = messages.filter { message ->
-            val custom = XingDunCustomMessageParser.parse(message)
-            val removableControl = XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(custom)
-            val protectedControl = XingDunAutoDeletePolicy.protectsControlFromExpiry(custom?.type)
-            removableControl || (!protectedControl && (message.msgID in deletedIDs ||
-                (configuration != null && message.status.name == "SEND_SUCCESS" && XingDunAutoDeletePolicy.isExpired(
-                    message.timestamp, configuration.ttlSeconds, configuration.enabled,
-                    configuration.updatedAt, System.currentTimeMillis(),
-                ))))
+        val hiddenControls = messages.filter { message ->
+            XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(XingDunCustomMessageParser.parse(message))
         }
-        if (due.isEmpty()) return
-        XingDunAutoDeleteRepository.rememberDeleted(
-            context,
-            conversationID,
-            due.filterNot { message ->
-                XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(
-                    XingDunCustomMessageParser.parse(message),
-                )
-            }.map { it.msgID }.toSet(),
-        )
+        if (hiddenControls.isEmpty()) return
         deleting = true
-        store.deleteMessages(due, object : CompletionHandler {
+        store.deleteMessages(hiddenControls, object : CompletionHandler {
             override fun onSuccess() { deleting = false }
             override fun onFailure(code: Int, desc: String) {
                 deleting = false
-                Log.w("XingDunAutoDelete", "Local deletion failed; will retry, code=$code")
+                Log.w("XingDunAutoDelete", "Hidden control cleanup failed; will retry, code=$code")
             }
         })
     }

@@ -17,6 +17,11 @@ internal class MessageListVisibilityPolicy(
     )
 
     fun shouldDisplay(message: MessageInfo): Boolean {
+        if (message.status == MessageStatus.REVOKED &&
+            message.revokeReason == "XingDun auto-delete expiry"
+        ) {
+            return false
+        }
         if (!config.isShowSystemMessage &&
             (message.messageType == MessageType.TIPS || message.status == MessageStatus.REVOKED)
         ) {

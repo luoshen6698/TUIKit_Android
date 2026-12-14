@@ -218,6 +218,18 @@ class SearchMessageVisibilityTest {
         SearchMessageVisibility.setDisplayProvider(null)
         assertEquals(listOf("safe"), SearchMessageVisibility.mapForDisplay("group_g", rows) { it }.map { it.msgID })
     }
+    @Test fun `expiry recall is omitted but manual recall remains visible`() {
+        val policy = io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.MessageListVisibilityPolicy(
+            io.trtc.tuikit.chat.uikit.components.messagelist.config.ChatMessageListConfig()
+        )
+        val expired = MessageInfo(msgID = "expired",
+            status = io.trtc.tuikit.atomicxcore.api.message.MessageStatus.REVOKED,
+            revokeReason = "XingDun auto-delete expiry")
+        assertFalse(policy.shouldDisplay(expired))
+        assertTrue(policy.shouldDisplay(expired.copy(revokeReason = "")))
+        assertTrue(policy.shouldDisplay(expired.copy(status = io.trtc.tuikit.atomicxcore.api.message.MessageStatus.SEND_SUCCESS)))
+    }
+
     @Test fun `batch display still executes configured custom exclusions through real mapper policy`() {
         val config = io.trtc.tuikit.chat.uikit.components.messagelist.config.ChatMessageListConfig()
         config.addMessageExclusion(io.trtc.tuikit.chat.uikit.components.messagelist.ui.MessageMatcher { it.msgID == "custom-hidden" })
