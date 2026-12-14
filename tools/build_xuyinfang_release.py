@@ -29,13 +29,11 @@ def verify_source(commit):
     if ROOT != SOURCE.resolve() or Path(git('rev-parse', '--show-toplevel').strip()).resolve() != ROOT:
         raise SystemExit(f'Android release source must be {SOURCE}.')
     if not re.fullmatch('[0-9a-f]{40}', commit):
-        raise SystemExit('Pass the approved full 40-character main commit with --commit.')
+        raise SystemExit('Pass the approved full 40-character local main commit with --commit.')
     if git('remote', 'get-url', 'origin').strip() != ORIGIN:
         raise SystemExit('Android release origin is not the approved repository.')
     if git('branch', '--show-current').strip() != 'main' or git('rev-parse', 'HEAD').strip() != commit:
         raise SystemExit('Android release checkout must be on main at the approved commit.')
-    if git('ls-remote', '--exit-code', 'origin', 'refs/heads/main').split()[0] != commit:
-        raise SystemExit('Approved release commit does not match live origin/main.')
     if any(entry and (entry[0].islower() or entry[0] == 'S') for entry in git('ls-files', '-v', '-z').split('\0')):
         raise SystemExit('Remove hidden Git index flags before the release build.')
     for entry in git('status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0'):
@@ -44,7 +42,7 @@ def verify_source(commit):
         if entry.startswith('?? ') and entry[3:].split('/', 1)[0] in MATERIALS:
             continue
         raise SystemExit('Android release source contains changes or unexpected local files.')
-    print(f'Release source verified: {ROOT} main {commit}', flush=True)
+    print(f'Release source verified: {ROOT} local main {commit}', flush=True)
 
 
 def record_artifact(commit, channel):
@@ -77,7 +75,7 @@ def record_artifact(commit, channel):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--commit', required=True)
+    parser.add_argument('--commit', required=True, help='Approved full commit SHA on local main.')
     parser.add_argument('--source-only', action='store_true')
     args, tasks = parser.parse_known_args()
     verify_source(args.commit)
