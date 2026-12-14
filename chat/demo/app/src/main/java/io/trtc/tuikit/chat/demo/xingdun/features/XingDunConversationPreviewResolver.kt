@@ -34,6 +34,9 @@ internal object XingDunConversationPreviewResolver {
         ConversationPreviewMessageRegistry.setProvider(
             object : ConversationPreviewMessageProvider {
                 override fun shouldOverride(conversation: ConversationInfo): Boolean =
+                    conversation.lastMessage?.let {
+                        XingDunGroupNoticeVisibility.hides(XingDunSessionManager.currentUiSession()?.companyCode, conversation.conversationID, it)
+                    } == true ||
                     XingDunMessageDeletionVisibility.isDeleted(conversation.conversationID, conversation.lastMessage?.msgID.orEmpty()) ||
                     (conversation.conversationID.startsWith("group_") && conversation.lastMessage?.let {
                         !XingDunGroupDeletionRepository.canDisplay(conversation.conversationID, it)
@@ -105,7 +108,9 @@ internal object XingDunConversationPreviewResolver {
                                 val visible = XingDunGroupDeletionRepository.mapReadScope(storeContext(), source, conversation.conversationID, checked)
                                 if (!current()) { synchronized(lock) { pending.remove(key) }; return@launch }
                                 val preview = visible.asSequence().filterNot { message ->
-                                    XingDunCustomMessageParser.parse(message).let { custom ->
+                                    XingDunGroupNoticeVisibility.hides(
+                                        XingDunSessionManager.currentUiSession()?.companyCode, conversation.conversationID, message
+                                    ) || XingDunCustomMessageParser.parse(message).let { custom ->
                                         XingDunConversationPreviewPolicy.shouldSkipInConversationList(custom) ||
                                             XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(custom)
                                     }

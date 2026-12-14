@@ -75,6 +75,7 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupDeletionActions
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupDeletionController
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupDeletionRepository
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupNoticeVisibility
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunMessageDeletionVisibility
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunContactDetailActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunContactForwardPickerActivity
@@ -1008,6 +1009,8 @@ class ChatActivity : BaseActivity() {
             messageInputConfig.canMentionAll = false
         }
         val revision = ++groupPermissionRevision
+        val noticeScope = XingDunSessionManager.currentUiSession()?.scopeKey
+        XingDunGroupNoticeVisibility.updateRole(conversationID, noticeScope, null)
         groupPermissionJob?.cancel()
         groupPermissionJob = activityScope?.launch {
             val groupID = conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX)
@@ -1023,6 +1026,9 @@ class ChatActivity : BaseActivity() {
             }
             if (revision != groupPermissionRevision) return@launch
             result.onSuccess { (detail, session) ->
+                if (detail.groupId == groupID) {
+                    XingDunGroupNoticeVisibility.updateRole(conversationID, noticeScope, detail.currentUserRole)
+                }
                 messageInputConfig.canMentionAll = detail.canMentionAll
                 groupMessageRecallAuthorization = null
                 if (messagePinEnabled) {
