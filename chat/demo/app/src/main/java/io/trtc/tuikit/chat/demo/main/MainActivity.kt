@@ -183,6 +183,7 @@ class MainActivity : BaseActivity() {
     private lateinit var bottomNav: LinearLayout
     private lateinit var bottomNavContainer: FrameLayout
     private lateinit var bottomNavDivider: View
+    private lateinit var homeVerificationBadge: AvatarBadgeView
     private lateinit var messageUnreadBadge: AvatarBadgeView
     private lateinit var contactsUnreadBadge: AvatarBadgeView
     private lateinit var mainContainer: LinearLayout
@@ -284,6 +285,7 @@ class MainActivity : BaseActivity() {
         bottomNavContainer = findViewById(R.id.demo_bottomNavContainer)
         bottomNav = findViewById(R.id.demo_bottomNav)
         bottomNavDivider = findViewById(R.id.demo_bottomNavDivider)
+        homeVerificationBadge = findViewById(R.id.demo_homeVerificationBadge)
         messageUnreadBadge = findViewById(R.id.demo_messageUnreadBadge)
         contactsUnreadBadge = findViewById(R.id.demo_contactsUnreadBadge)
         allBottomTabs = listOf(
@@ -417,7 +419,8 @@ class MainActivity : BaseActivity() {
                     FriendRequestBadgePolicy.total(groups.toLong()+serverGroups.forOwner(owner),friends))
             }.collectLatest { counts ->
                 friendRequestUnreadCount=counts.second
-                verificationUnreadCount.value=counts.third
+                verificationUnreadCount.value = counts.third
+                updateHomeVerificationBadge(counts.third)
                 updateTabBadge(R.id.demo_tab_messages,counts.first)
                 updateFriendRequestEntry()
             }
@@ -488,6 +491,7 @@ class MainActivity : BaseActivity() {
         contactsAddButton?.setColorFilter(colors.textColorPrimary)
 
         updateSelectedTabColors(colors)
+        if (::homeVerificationBadge.isInitialized) homeVerificationBadge.updateColors()
         if (::messageUnreadBadge.isInitialized) {
             messageUnreadBadge.updateColors()
         }
@@ -519,7 +523,7 @@ class MainActivity : BaseActivity() {
         return tabPageCache.getOrPut(tabId) {
             when (tabId) {
                 R.id.demo_tab_home -> XingDunHomePageView(this, verificationUnreadCount) {
-                    serverGroupInvitationUnread.value.forOwner(XingDunSessionManager.currentUiSession()?.scopeKey) > 0
+                    friendRequestUnreadCount == 0 && verificationUnreadCount.value > 0
                 }
                 R.id.demo_tab_lushu -> LushuPageView(this) { lushuPublisher.launch(TravelActivity.intent(this, "intent")) }.apply { restoreState(lushuState) }
                 R.id.demo_tab_contacts -> createContactsPage()
@@ -828,6 +832,13 @@ class MainActivity : BaseActivity() {
         if (tabId == R.id.demo_tab_contacts) {
             updateContactsTabBadge(unreadCount)
         }
+    }
+
+    private fun updateHomeVerificationBadge(count: Int) {
+        val tab = bottomTabs.firstOrNull { it.tabId == R.id.demo_tab_home } ?: return
+        homeVerificationBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
+        homeVerificationBadge.setText(if (count > 99) "99+" else count.toString())
+        ViewCompat.setStateDescription(tab.root, if (count > 0) getString(R.string.home_verification_unread, count) else null)
     }
 
     private fun updateMessageTabBadge(unreadCount: Int) {
