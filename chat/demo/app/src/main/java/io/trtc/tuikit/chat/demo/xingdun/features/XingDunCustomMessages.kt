@@ -177,6 +177,7 @@ internal object XingDunGroupConfigurationNoticeFormatter {
         "at_all_mode" to R.string.xingdun_group_notice_field_at_all_mode,
         "be_invite_mode" to R.string.xingdun_group_notice_field_be_invite_mode,
         "view_member_card_mode" to R.string.xingdun_group_notice_field_view_member_card_mode,
+        "group_notice_visibility" to R.string.xingdun_group_notice_visibility,
         "pin_message_mode" to R.string.xingdun_group_notice_field_pin_message_mode,
         "mute_all" to R.string.xingdun_group_notice_field_mute_all,
     )

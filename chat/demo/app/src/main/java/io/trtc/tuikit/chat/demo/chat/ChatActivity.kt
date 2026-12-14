@@ -1010,7 +1010,7 @@ class ChatActivity : BaseActivity() {
         }
         val revision = ++groupPermissionRevision
         val noticeScope = XingDunSessionManager.currentUiSession()?.scopeKey
-        XingDunGroupNoticeVisibility.updateRole(conversationID, noticeScope, null)
+        XingDunGroupNoticeVisibility.updateAccess(conversationID, noticeScope, null)
         groupPermissionJob?.cancel()
         groupPermissionJob = activityScope?.launch {
             val groupID = conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX)
@@ -1027,7 +1027,7 @@ class ChatActivity : BaseActivity() {
             if (revision != groupPermissionRevision) return@launch
             result.onSuccess { (detail, session) ->
                 if (detail.groupId == groupID) {
-                    XingDunGroupNoticeVisibility.updateRole(conversationID, noticeScope, detail.currentUserRole)
+                    XingDunGroupNoticeVisibility.updateAccess(conversationID, noticeScope, detail.currentUserRole, detail.groupNoticeVisibility)
                 }
                 messageInputConfig.canMentionAll = detail.canMentionAll
                 groupMessageRecallAuthorization = null

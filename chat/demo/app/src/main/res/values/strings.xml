@@ -937,6 +937,7 @@
     <string name="xingdun_group_notice_field_update_team_mode">Group editing permission</string>
     <string name="xingdun_group_notice_field_at_all_mode">@all permission</string>
     <string name="xingdun_group_notice_field_be_invite_mode">Invitee confirmation</string>
+    <string name="xingdun_group_notice_visibility">Group notice visibility</string>
     <string name="xingdun_group_notice_field_view_member_card_mode">Member profile permission</string>
     <string name="xingdun_group_notice_field_pin_message_mode">Message pin permission</string>
     <string name="xingdun_group_notice_field_mute_all">Mute all</string>

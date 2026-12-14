@@ -15,7 +15,17 @@ class XingDunGroupNoticeVisibilityTest {
     private val row = MessageInfo(msgID = "m", from = MessageSenderInfo(userID = "peer"), status = MessageStatus.SEND_SUCCESS)
     private val member = GroupMember(userID = "peer")
 
-    @Test fun `666888 group members see neither membership events nor recall placeholders`() {
+    @Test fun `explicit group visibility overrides the tenant default`() {
+        assertFalse(XingDunGroupNoticeVisibility.allows("666888", "member", null))
+        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "member", null))
+        assertTrue(XingDunGroupNoticeVisibility.allows("666888", "member", 1))
+        assertFalse(XingDunGroupNoticeVisibility.allows("xyf888", "member", 2))
+        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "administrator", 2))
+        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "owner", 2))
+        assertFalse(XingDunGroupNoticeVisibility.allows("xyf888", null, 1))
+    }
+
+    @Test fun `group policy controls membership events and recall placeholders`() {
         val notices = listOf(
             GroupTipsInfo.JoinGroup(member),
             GroupTipsInfo.InviteToGroup(member, listOf(member)),
@@ -23,12 +33,11 @@ class XingDunGroupNoticeVisibilityTest {
         ).map { row.copy(messageType = MessageType.TIPS, messagePayload = TipsMessagePayload(listOf(it))) } +
             row.copy(status = MessageStatus.REVOKED)
         for (message in notices) {
-            assertTrue(XingDunGroupNoticeVisibility.hides("666888", "group_g", message))
-            assertFalse(XingDunGroupNoticeVisibility.hides("666888", "group_g", message, canView = true))
-            assertFalse(XingDunGroupNoticeVisibility.hides("xyf888", "group_g", message))
-            assertFalse(XingDunGroupNoticeVisibility.hides("666888", "c2c_peer", message))
+            assertTrue(XingDunGroupNoticeVisibility.hides("group_g", message))
+            assertFalse(XingDunGroupNoticeVisibility.hides("group_g", message, canView = true))
+            assertFalse(XingDunGroupNoticeVisibility.hides("c2c_peer", message))
         }
-        assertFalse(XingDunGroupNoticeVisibility.hides("666888", "group_g", row))
-        assertFalse(XingDunGroupNoticeVisibility.hides("666888", "group_g", row.copy(status = MessageStatus.DELETED)))
+        assertFalse(XingDunGroupNoticeVisibility.hides("group_g", row))
+        assertFalse(XingDunGroupNoticeVisibility.hides("group_g", row.copy(status = MessageStatus.DELETED)))
     }
 }

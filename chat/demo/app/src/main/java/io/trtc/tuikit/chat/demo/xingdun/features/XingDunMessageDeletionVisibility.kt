@@ -2,7 +2,6 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 
 import android.content.Context
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
-import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 
 /** The shared UI routes each conversation to its own protocol and durable namespace. */
@@ -13,10 +12,9 @@ internal object XingDunMessageDeletionVisibility {
         XingDunGroupDeletionRepository.initialize(context)
         val displayFilter = XingDunGroupDeletionRepository.displayFilter(context.applicationContext)
         SearchMessageVisibility.setDisplayProvider { conversation, messages, mapper ->
-            val companyCode = XingDunSessionManager.currentUiSession()?.companyCode
             val canView = XingDunGroupNoticeVisibility.canView(conversation)
             displayFilter.map(conversation, messages) { visible ->
-                mapper(visible.filterNot { XingDunGroupNoticeVisibility.hides(companyCode, conversation, it, canView) })
+                mapper(visible.filterNot { XingDunGroupNoticeVisibility.hides(conversation, it, canView) })
             }
         }
         SearchMessageVisibility.setDeletedProvider(::isDeleted)

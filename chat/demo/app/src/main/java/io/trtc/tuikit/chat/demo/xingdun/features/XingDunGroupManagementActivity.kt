@@ -279,6 +279,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
             Triple("member_private_chat", R.string.xingdun_group_private_chat_setting, value.memberPrivateChat),
             Triple("history_query_mode", R.string.xingdun_group_history_setting, value.historyQueryMode),
             Triple("delete_message_mode", R.string.xingdun_group_recall_setting, value.deleteMessageMode),
+            Triple("group_notice_visibility", R.string.xingdun_group_notice_visibility, value.groupNoticeVisibility),
         ).forEachIndexed { index, (field, title, mode) ->
             if (index > 0) access.addView(rowDivider(current))
             access.addView(navigateRow(getString(title), getString(when {
@@ -667,6 +668,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         "member_private_chat" -> copy(memberPrivateChat = value)
         "history_query_mode" -> copy(historyQueryMode = value)
         "delete_message_mode" -> copy(deleteMessageMode = value)
+        "group_notice_visibility" -> copy(groupNoticeVisibility = value)
         "join_mode" -> copy(joinMode = value)
         "invite_mode" -> copy(inviteMode = value)
         "update_team_mode" -> copy(updateTeamMode = value)
@@ -681,6 +683,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         "member_private_chat" -> memberPrivateChat
         "history_query_mode" -> historyQueryMode
         "delete_message_mode" -> deleteMessageMode
+        "group_notice_visibility" -> groupNoticeVisibility
         "update_team_mode" -> updateTeamMode
         "invite_mode" -> inviteMode
         "at_all_mode" -> atAllMode
@@ -705,6 +708,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         beInviteMode = BE_INVITE_CONFIRM,
         viewMemberCardMode = MODE_ALL,
         pinMessageMode = MODE_ADMINISTRATORS,
+        groupNoticeVisibility = MODE_ADMINISTRATORS,
         muteAll = false,
         muteAllLevel = MUTE_LEVEL_NONE,
     )
