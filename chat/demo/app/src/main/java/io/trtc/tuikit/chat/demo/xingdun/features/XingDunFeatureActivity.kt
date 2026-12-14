@@ -653,7 +653,10 @@ open class XingDunFeatureActivity : BaseActivity() {
     private fun showFriendSearch() {
         applyCustomerServiceChrome()
         val brandColor = ContextCompat.getColor(this, R.color.xingdun_brand_accent)
-        val query = input(R.string.xingdun_friend_search_hint).apply {
+        val query = input(
+            if (XingDunSessionManager.currentSession()?.companyCode == "666888") R.string.xingdun_friend_search_profile_hint
+            else R.string.xingdun_friend_search_hint,
+        ).apply {
             setText(targetID)
             inputType = InputType.TYPE_CLASS_TEXT
             maxLines = 1
@@ -1003,7 +1006,10 @@ open class XingDunFeatureActivity : BaseActivity() {
             setTextColor(0xFF1C1C1E.toInt())
         })
         addView(TextView(context).apply {
-            setText(R.string.xingdun_friend_not_found_detail)
+            setText(
+                if (XingDunSessionManager.currentSession()?.companyCode == "666888") R.string.xingdun_friend_search_profile_not_found_detail
+                else R.string.xingdun_friend_not_found_detail,
+            )
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(0xFF8A8A8F.toInt())
