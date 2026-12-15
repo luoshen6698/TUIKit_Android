@@ -113,7 +113,7 @@ class XingDunContactDetailActivity : BaseActivity() {
             loadRelationship = { keyword ->
                 XingDunSessionManager.apiClient().getNullable(
                     checkNotNull(XingDunSessionManager.currentSession()), "user/searchForFriend",
-                    mapOf("keyword" to keyword), JsonObject::class.java,
+                    mapOf("keyword" to keyword, "team_id" to checkNotNull(sourceGroupID)), JsonObject::class.java,
                 )
             },
             publish = ::applyGroupSourceState,
@@ -629,6 +629,10 @@ class XingDunContactDetailActivity : BaseActivity() {
     }
 
     private fun openFriendSearchAuthorized() {
+        sourceGroupID?.let { group ->
+            XingDunFeatureActivity.start(this, XingDunFeatureActivity.MODE_FRIEND_SEARCH, timUserID, MainActivity.TAB_CONTACTS, group)
+            return
+        }
         val keyword = detail?.customId.normalized() ?: timUserID
         XingDunFeatureActivity.start(this, XingDunFeatureActivity.MODE_FRIEND_SEARCH, keyword, MainActivity.TAB_CONTACTS)
     }

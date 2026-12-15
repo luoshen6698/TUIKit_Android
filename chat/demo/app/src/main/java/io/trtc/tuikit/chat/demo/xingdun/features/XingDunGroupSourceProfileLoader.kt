@@ -94,11 +94,11 @@ internal class XingDunGroupSourceProfileLoader(
             addProperty("tim_user_id", scope.userID)
             addProperty("is_self", true)
             addProperty("relationship_status", "self")
-        } else loadRelationship(profile.customId?.trim()?.takeIf(String::isNotEmpty) ?: targetUserID)
+        } else loadRelationship(targetUserID)
         currentCoroutineContext().ensureActive()
         if (!currentOrConceal(ticket, scope, retaining)) return false
         val relationshipTarget = relationship?.get("tim_user_id")?.takeUnless { it.isJsonNull }?.asString?.trim()
-        check(relationshipTarget.isNullOrEmpty() || relationshipTarget == targetUserID)
+        check(relationshipTarget == targetUserID)
         emit(XingDunGroupSourceProfileState.Loaded(profile, relationship))
         if (!currentOrConceal(ticket, scope, retaining)) return false
         // A periodic response never turns a retained view into a new send authorization.
