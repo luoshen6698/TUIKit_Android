@@ -3176,15 +3176,28 @@ open class XingDunFeatureActivity : BaseActivity() {
             setSingleLine(true)
         }
         val sendCode = Button(this).apply { setText(R.string.xingdun_get_verification_code) }
+        var coolingDown = false
+        fun bindingError(failure: Throwable): String = getString(when (failure.message) {
+            "验证码不正确或已过期" -> R.string.xingdun_binding_invalid
+            "验证码发送过于频繁，请稍后再试" -> R.string.xingdun_binding_limit
+            "验证码发送失败，请稍后重试", "验证码服务暂时不可用，请重新获取验证码" -> R.string.xingdun_binding_retry
+            "手机号已被绑定", "邮箱已被绑定" -> R.string.xingdun_binding_used
+            else -> R.string.xingdun_action_failed
+        })
         field.doAfterTextChanged { code.text?.clear(); errorView.visibility = View.GONE }
         sendCode.setOnClickListener {
             val target = field.text.toString().trim().let { if (isPhone) it else it.lowercase(Locale.ROOT) }
             val invalid = if (isPhone) XingDunAccountInputValidator.phone(target) else XingDunAccountInputValidator.email(target)
-            if (invalid != null) {
+            if (invalid != null || target.length > 128) {
                 field.setError(getString(if (isPhone) R.string.xingdun_phone_format_incorrect else R.string.xingdun_email_format_incorrect))
                 return@setOnClickListener
             }
-            if (!confirm.isEnabled) return@setOnClickListener
+            if (!confirm.isEnabled || coolingDown) return@setOnClickListener
+            code.text?.clear()
+            errorView.visibility = View.GONE
+            field.isEnabled = false
+            code.isEnabled = false
+            sendCode.setText(R.string.xingdun_sending_verification_code)
             sendCode.isEnabled = false
             confirm.isEnabled = false
             lifecycleScope.launch {
@@ -3193,16 +3206,26 @@ open class XingDunFeatureActivity : BaseActivity() {
                     if (field.text.toString().trim().equals(target, ignoreCase = !isPhone)) {
                         Toast.makeText(this@XingDunFeatureActivity, getString(R.string.xingdun_verification_code_sent, 5), Toast.LENGTH_SHORT).show()
                     }
+                    field.isEnabled = true
+                    code.isEnabled = true
                     confirm.isEnabled = true
-                    kotlinx.coroutines.delay(60_000)
+                    coolingDown = true
+                    for (seconds in 60 downTo 1) {
+                        sendCode.text = getString(R.string.xingdun_resend_seconds, seconds)
+                        kotlinx.coroutines.delay(1_000)
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
                     confirm.isEnabled = true
-                    errorView.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    field.isEnabled = true
+                    code.isEnabled = true
+                    errorView.text = bindingError(failure)
                     errorView.visibility = View.VISIBLE
                 } finally {
-                    sendCode.isEnabled = true
+                    coolingDown = false
+                    sendCode.setText(R.string.xingdun_get_verification_code)
+                    sendCode.isEnabled = confirm.isEnabled
                 }
             }
         }
@@ -3215,37 +3238,50 @@ open class XingDunFeatureActivity : BaseActivity() {
             } else {
                 XingDunAccountInputValidator.email(target)
             }
-            if (validation != null) {
+            if (validation != null || target.length > 128) {
                 errorView.setText(if (isPhone) R.string.xingdun_phone_format_incorrect else R.string.xingdun_email_format_incorrect)
                 errorView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
             val enteredCode = code.text.toString()
-            if (!Regex("[0-9]{6}").matches(enteredCode)) {
+            if (!XingDunAccountInputValidator.bindingCode(enteredCode)) {
                 code.setError(getString(R.string.xingdun_code_invalid))
                 return@setOnClickListener
             }
             code.isEnabled = false
             confirm.isEnabled = false
+            sendCode.isEnabled = false
             confirm.alpha = 0.55f
             field.isEnabled = false
             errorView.visibility = View.GONE
             lifecycleScope.launch {
+                var accepted = false
                 runCatching {
+                    val session = requireSession()
                     XingDunSessionManager.apiClient().postEmpty(
-                        requireSession(),
+                        session,
                         if (isPhone) "auth/bindPhone" else "auth/bindEmail",
                         mapOf(kind to target, "code" to enteredCode),
                     )
+                    accepted = true
+                    val updated = XingDunSessionManager.apiClient().get<JsonObject>(
+                        session, "user/profile", emptyMap(), JsonObject::class.java
+                    )
+                    check(requireSession().timUserId == session.timUserId && requireSession().companyCode == session.companyCode)
+                    check(updated.string("tim_user_id") == session.timUserId &&
+                        updated.string("company_code").equals(session.companyCode, ignoreCase = true) &&
+                        XingDunAccountInputValidator.matchesBinding(kind, target, updated.string(kind)))
                 }.onSuccess {
                     setResult(RESULT_OK)
                     finish()
                 }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     code.isEnabled = true
+                    sendCode.isEnabled = !coolingDown
                     confirm.isEnabled = true
                     confirm.alpha = 1f
                     field.isEnabled = true
-                    errorView.text = error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    errorView.text = if (accepted || error !is XingDunApiException) getString(R.string.xingdun_binding_unknown) else bindingError(error)
                     errorView.visibility = View.VISIBLE
                 }
             }

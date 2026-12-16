@@ -100,6 +100,11 @@
     <string name="xingdun_confirm_reset">确认重置</string>
     <string name="xingdun_sending_verification_code">正在发送验证码…</string>
     <string name="xingdun_verification_code_sent">验证码已发送，请在%1$d分钟内完成验证。</string>
+    <string name="xingdun_binding_invalid">验证码不正确或已过期，请重新获取。</string>
+    <string name="xingdun_binding_limit">验证码发送过于频繁，请稍后再试。</string>
+    <string name="xingdun_binding_retry">验证服务暂不可用，请稍后重新获取验证码。</string>
+    <string name="xingdun_binding_used">该联系方式已被绑定。</string>
+    <string name="xingdun_binding_unknown">绑定结果未确认，请刷新资料后核对。</string>
     <string name="xingdun_resend_seconds">重新获取(%1$d秒)</string>
     <string name="xingdun_resetting_password">正在重置密码…</string>
     <string name="xingdun_password_reset_success_title">密码已重置</string>

@@ -29,6 +29,12 @@ internal object XingDunAccountInputValidator {
         ) null else XingDunAccountInputError.EMAIL
     }
 
+    fun bindingCode(value: String): Boolean = value.length == 6 && value.all { it in '0'..'9' }
+
+    fun matchesBinding(kind: String, expected: String, actual: String?): Boolean =
+        actual != null && expected.isNotBlank() && expected == expected.trim() &&
+            expected.equals(actual.trim(), ignoreCase = kind == "email")
+
     fun username(value: String): XingDunAccountInputError? =
         if (value.matches(Regex("^[A-Za-z0-9_]{3,20}$")) && !value.startsWith("dev_")) null
         else XingDunAccountInputError.USERNAME

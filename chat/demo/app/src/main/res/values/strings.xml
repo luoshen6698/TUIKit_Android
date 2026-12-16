@@ -103,6 +103,11 @@
     <string name="xingdun_confirm_reset">Reset password</string>
     <string name="xingdun_sending_verification_code">Sending verification code…</string>
     <string name="xingdun_verification_code_sent">Verification code sent. Complete verification within %1$d minutes.</string>
+    <string name="xingdun_binding_invalid">Incorrect or expired code. Request a new one.</string>
+    <string name="xingdun_binding_limit">Too many requests. Try again later.</string>
+    <string name="xingdun_binding_retry">Verification is unavailable. Request a new code later.</string>
+    <string name="xingdun_binding_used">This contact is already in use.</string>
+    <string name="xingdun_binding_unknown">Binding could not be confirmed. Refresh your profile to check.</string>
     <string name="xingdun_resend_seconds">Retry (%1$ds)</string>
     <string name="xingdun_resetting_password">Resetting password…</string>
     <string name="xingdun_password_reset_success_title">Password reset</string>

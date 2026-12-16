@@ -6,6 +6,17 @@ import org.junit.Test
 
 class XingDunAccountInputValidatorTest {
     @Test
+    fun bindingRequiresSixAsciiDigitsAndExactContactReadback() {
+        assertEquals(true, XingDunAccountInputValidator.bindingCode("012345"))
+        for (bad in listOf("", "12345", "1234567", "１２３４５６", "12345x")) {
+            assertEquals(false, XingDunAccountInputValidator.bindingCode(bad))
+        }
+        assertEquals(true, XingDunAccountInputValidator.matchesBinding("email", "TEST@example.test", "test@example.test"))
+        assertEquals(false, XingDunAccountInputValidator.matchesBinding("phone", "13900000000", "13900000001"))
+        assertEquals(false, XingDunAccountInputValidator.matchesBinding("phone", "13900000000", null))
+    }
+
+    @Test
     fun validatesContactAndUsernameContracts() {
         assertNull(XingDunAccountInputValidator.phone("13800138000"))
         assertEquals(XingDunAccountInputError.PHONE, XingDunAccountInputValidator.phone("123"))
