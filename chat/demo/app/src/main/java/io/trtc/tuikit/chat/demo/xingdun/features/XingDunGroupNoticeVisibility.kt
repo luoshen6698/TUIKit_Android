@@ -35,10 +35,20 @@ internal object XingDunGroupNoticeVisibility {
         if (message.status == MessageStatus.REVOKED) return true
         val tips = (message.messagePayload as? TipsMessagePayload)?.groupTips
         if (!tips.isNullOrEmpty() && tips.all {
-                it is GroupTipsInfo.JoinGroup || it is GroupTipsInfo.InviteToGroup || it is GroupTipsInfo.QuitGroup
+                it is GroupTipsInfo.JoinGroup || it is GroupTipsInfo.InviteToGroup || it is GroupTipsInfo.QuitGroup ||
+                    it is GroupTipsInfo.KickedFromGroup || it is GroupTipsInfo.ChangeGroupName ||
+                    it is GroupTipsInfo.ChangeGroupAvatar || it is GroupTipsInfo.ChangeGroupNotification ||
+                    it is GroupTipsInfo.ChangeGroupIntroduction || it is GroupTipsInfo.ChangeGroupOwner ||
+                    it is GroupTipsInfo.ChangeGroupMuteAll || it is GroupTipsInfo.ChangeJoinGroupApproval ||
+                    it is GroupTipsInfo.ChangeInviteToGroupApproval
             }) return true
         return XingDunCustomMessageParser.parse(message)?.let {
-            it.type == "config_refresh" && it.values["event"] == "members_invited"
+            it.requiresGroupPermissionRefresh() && when (XingDunGroupConfigurationNoticeFormatter.resolve(it.values).kind) {
+                XingDunGroupConfigurationNotice.Kind.MEMBERS_INVITED,
+                XingDunGroupConfigurationNotice.Kind.GROUP_FIELDS_UPDATED,
+                XingDunGroupConfigurationNotice.Kind.GENERIC -> true
+                else -> false
+            }
         } == true
     }
 }

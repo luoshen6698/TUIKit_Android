@@ -30,6 +30,8 @@ class XingDunGroupNoticeVisibilityTest {
             GroupTipsInfo.JoinGroup(member),
             GroupTipsInfo.InviteToGroup(member, listOf(member)),
             GroupTipsInfo.QuitGroup(member),
+            GroupTipsInfo.KickedFromGroup(member, listOf(member)),
+            GroupTipsInfo.ChangeGroupName(member, "updated"),
         ).map { row.copy(messageType = MessageType.TIPS, messagePayload = TipsMessagePayload(listOf(it))) } +
             row.copy(status = MessageStatus.REVOKED)
         for (message in notices) {
