@@ -8,6 +8,19 @@ import org.junit.Test
 
 class XingDunReadReceiptFeaturePolicyTest {
     @Test
+    fun groupReceiptViewerRequiresMembershipAndCurrentPermission() {
+        for (role in listOf("owner", "administrator", "member")) {
+            assertTrue(XingDunReadReceiptFeaturePolicy.canView(role, 1))
+            assertFalse(XingDunReadReceiptFeaturePolicy.canView(role, 3))
+            assertFalse(XingDunReadReceiptFeaturePolicy.canView(role, null))
+        }
+        assertTrue(XingDunReadReceiptFeaturePolicy.canView("owner", 2))
+        assertTrue(XingDunReadReceiptFeaturePolicy.canView("administrator", 2))
+        assertFalse(XingDunReadReceiptFeaturePolicy.canView("member", 2))
+        assertFalse(XingDunReadReceiptFeaturePolicy.canView(null, 1))
+    }
+
+    @Test
     fun `enterprise feature overrides a stale disabled preference`() {
         val configuration = XingDunBootstrapConfiguration(
             features = XingDunFeatures(readReceipt = true)

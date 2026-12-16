@@ -234,6 +234,7 @@ data class XingDunGroupDetail(
     val historyQueryMode: Int? = null,
     val deleteMessageMode: Int? = null,
     val groupNoticeVisibility: Int? = null,
+    val groupReceiptVisibility: Int? = null,
     val muteAll: Boolean = false,
     val muteAllLevel: Int = 0,
     val isOfficial: Boolean = false,

@@ -3,11 +3,15 @@ package io.trtc.tuikit.chat.demo.xingdun.session
 import com.tencent.mmkv.MMKV
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
-import io.trtc.tuikit.chat.demo.xingdun.network.XingDunUserProfile
-import kotlinx.coroutines.CancellationException
 import io.trtc.tuikit.chat.uikit.components.config.AppBuilderConfig
 
 internal object XingDunReadReceiptFeaturePolicy {
+    fun canView(role: String?, mode: Int?): Boolean = when (mode) {
+            1 -> role in listOf("owner", "administrator", "member")
+            2 -> role == "owner" || role == "administrator"
+            else -> false
+        }
+
     fun resolve(
         configuration: XingDunBootstrapConfiguration?,
         persistedFallback: Boolean
@@ -15,25 +19,12 @@ internal object XingDunReadReceiptFeaturePolicy {
 }
 
 internal object XingDunReadReceiptFeatureSynchronizer {
-    private var internalAccountScope: String? = null
+    private val viewers = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    suspend fun refreshGroupViewer() {
-        val owner = XingDunSessionManager.currentUiSession() ?: return
-        val session = XingDunSessionManager.currentSession()?.takeIf { it.timUserId == owner.timUserId } ?: return
-        val profile = try {
-            XingDunSessionManager.apiClient().get<XingDunUserProfile>(
-                session, "user/profile", emptyMap(), XingDunUserProfile::class.java
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        if (XingDunSessionManager.currentUiSession()?.scopeKey == owner.scopeKey) {
-            internalAccountScope = owner.scopeKey.takeIf {
-                profile?.timUserId == owner.timUserId && profile?.accountType == "internal"
-            }
-        }
+    fun updateGroupViewer(conversationID: String, scope: String?, role: String?, mode: Int?) {
+        if (scope == null || scope != XingDunSessionManager.currentUiSession()?.scopeKey) return
+        val allowed = XingDunReadReceiptFeaturePolicy.canView(role, mode)
+        if (allowed) viewers[conversationID] = scope else viewers.remove(conversationID, scope)
     }
 
     fun apply(configuration: XingDunBootstrapConfiguration?) {
@@ -42,17 +33,16 @@ internal object XingDunReadReceiptFeatureSynchronizer {
             configuration = configuration,
             persistedFallback = preferences.decodeBool(AppConstants.KEY_ENABLE_READ_RECEIPT, false)
         )
-        AppBuilderConfig.enableReadReceipt = enabled
-        AppBuilderConfig.canViewGroupReadReceipts = {
-            val scope = XingDunSessionManager.currentUiSession()
-            internalAccountScope != null && internalAccountScope == scope?.scopeKey
-                && scope?.features?.readReceipt == true
+        AppBuilderConfig.enableReadReceipt = true
+        AppBuilderConfig.canViewGroupReadReceipts = { id ->
+            val current = XingDunSessionManager.currentUiSession()
+            enabled && current != null && current.features.readReceipt == true && viewers[id] == current.scopeKey
         }
         preferences.encode(AppConstants.KEY_ENABLE_READ_RECEIPT, enabled)
     }
 
     fun reset() {
-        internalAccountScope = null
+        viewers.clear()
         AppBuilderConfig.enableReadReceipt = false
         MMKV.defaultMMKV().encode(AppConstants.KEY_ENABLE_READ_RECEIPT, false)
     }

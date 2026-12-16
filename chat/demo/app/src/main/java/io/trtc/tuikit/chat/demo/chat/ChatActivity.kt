@@ -1004,6 +1004,8 @@ class ChatActivity : BaseActivity() {
         }
         val revision = ++groupPermissionRevision
         val noticeScope = XingDunSessionManager.currentUiSession()?.scopeKey
+        XingDunReadReceiptFeatureSynchronizer.updateGroupViewer(conversationID, noticeScope, null, null)
+        if (::chatPageView.isInitialized) chatPageView.refreshReadReceiptPresentation()
         XingDunGroupNoticeVisibility.updateAccess(conversationID, noticeScope, null)
         groupPermissionJob?.cancel()
         groupPermissionJob = activityScope?.launch {
@@ -1021,6 +1023,8 @@ class ChatActivity : BaseActivity() {
             if (revision != groupPermissionRevision) return@launch
             result.onSuccess { (detail, session) ->
                 if (detail.groupId == groupID) {
+                    XingDunReadReceiptFeatureSynchronizer.updateGroupViewer(conversationID, noticeScope, detail.currentUserRole, detail.groupReceiptVisibility)
+                    if (::chatPageView.isInitialized) chatPageView.refreshReadReceiptPresentation()
                     XingDunGroupNoticeVisibility.updateAccess(conversationID, noticeScope, detail.currentUserRole, detail.groupNoticeVisibility)
                 }
                 messageInputConfig.canMentionAll = detail.canMentionAll
@@ -1378,10 +1382,7 @@ class ChatActivity : BaseActivity() {
         super.onResume()
         if (::conversationID.isInitialized && conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)
             && ::chatPageView.isInitialized) {
-            lifecycleScope.launch {
-                XingDunReadReceiptFeatureSynchronizer.refreshGroupViewer()
-                chatPageView.refreshReadReceiptPresentation()
-            }
+            loadGroupRuntimePermissions()
         }
         if (::conversationID.isInitialized) getUserID(conversationID)?.let { peer ->
             io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.observe(this, peer) {

@@ -31,7 +31,7 @@ fun MessageInfo.shouldShowReadReceiptIndicator(
     isContainerAllowed: Boolean = true
 ): Boolean {
     return isContainerAllowed && isShowReadReceipt &&
-        (conversationType != ConversationType.GROUP || AppBuilderConfig.canViewGroupReadReceipts())
+        (conversationType != ConversationType.GROUP || AppBuilderConfig.canViewGroupReadReceipts("group_$to"))
 }
 
 val MessageInfo.readReceiptDisplayState: MessageReadReceiptDisplayState

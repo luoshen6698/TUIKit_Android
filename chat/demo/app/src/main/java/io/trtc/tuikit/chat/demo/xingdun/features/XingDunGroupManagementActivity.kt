@@ -279,18 +279,21 @@ open class XingDunGroupManagementActivity : BaseActivity() {
             Triple("member_private_chat", R.string.xingdun_group_private_chat_setting, value.memberPrivateChat),
             Triple("history_query_mode", R.string.xingdun_group_history_setting, value.historyQueryMode),
             Triple("delete_message_mode", R.string.xingdun_group_recall_setting, value.deleteMessageMode),
+            Triple("group_receipt_visibility", R.string.xingdun_group_receipt_visibility, value.groupReceiptVisibility),
             Triple("group_notice_visibility", R.string.xingdun_group_notice_visibility, value.groupNoticeVisibility),
         ).forEachIndexed { index, (field, title, mode) ->
             if (index > 0) access.addView(rowDivider(current))
             access.addView(navigateRow(getString(title), getString(when {
+                field == "group_receipt_visibility" && mode == 3 -> R.string.xingdun_receipts_off
                 mode !in listOf(1, 2) -> R.string.xingdun_group_policy_unknown
                 field == "member_private_chat" && mode == 1 -> R.string.xingdun_group_policy_allowed
                 field == "member_private_chat" -> R.string.xingdun_group_policy_forbidden
                 mode == 1 -> R.string.xingdun_group_permission_everyone
                 else -> R.string.xingdun_group_permission_administrators
-            }), current, enabled = mode in listOf(1, 2) && value.canManagePolicies && !isOperating) {
+            }), current, enabled = (mode in listOf(1, 2) || field == "group_receipt_visibility" && mode == 3) && value.canManagePolicies && !isOperating) {
                 val labels = if (field == "member_private_chat") arrayOf(
                     getString(R.string.xingdun_group_policy_allowed), getString(R.string.xingdun_group_policy_forbidden))
+                else if (field == "group_receipt_visibility") arrayOf(getString(R.string.xingdun_group_permission_everyone), getString(R.string.xingdun_group_permission_administrators), getString(R.string.xingdun_receipts_off))
                 else arrayOf(getString(R.string.xingdun_group_permission_everyone), getString(R.string.xingdun_group_permission_administrators))
                 var selected = mode ?: return@navigateRow
                 AlertDialog.Builder(this).setTitle(title)
@@ -669,6 +672,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         "history_query_mode" -> copy(historyQueryMode = value)
         "delete_message_mode" -> copy(deleteMessageMode = value)
         "group_notice_visibility" -> copy(groupNoticeVisibility = value)
+        "group_receipt_visibility" -> copy(groupReceiptVisibility = value)
         "join_mode" -> copy(joinMode = value)
         "invite_mode" -> copy(inviteMode = value)
         "update_team_mode" -> copy(updateTeamMode = value)
@@ -684,6 +688,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         "history_query_mode" -> historyQueryMode
         "delete_message_mode" -> deleteMessageMode
         "group_notice_visibility" -> groupNoticeVisibility
+        "group_receipt_visibility" -> groupReceiptVisibility
         "update_team_mode" -> updateTeamMode
         "invite_mode" -> inviteMode
         "at_all_mode" -> atAllMode
@@ -709,6 +714,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
         viewMemberCardMode = MODE_ALL,
         pinMessageMode = MODE_ADMINISTRATORS,
         groupNoticeVisibility = MODE_ADMINISTRATORS,
+        groupReceiptVisibility = MODE_ADMINISTRATORS,
         muteAll = false,
         muteAllLevel = MUTE_LEVEL_NONE,
     )

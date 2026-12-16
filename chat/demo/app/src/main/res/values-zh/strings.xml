@@ -928,6 +928,8 @@
     <string name="xingdun_group_notice_field_update_team_mode">修改群信息权限</string>
     <string name="xingdun_group_notice_field_at_all_mode">@所有人权限</string>
     <string name="xingdun_group_notice_field_be_invite_mode">被邀请人确认</string>
+    <string name="xingdun_group_receipt_visibility">群消息已读回执可见范围</string>
+    <string name="xingdun_receipts_off">关闭</string>
     <string name="xingdun_group_notice_visibility">群系统提示可见范围</string>
     <string name="xingdun_group_notice_field_view_member_card_mode">查看群成员名片权限</string>
     <string name="xingdun_group_notice_field_pin_message_mode">置顶消息权限</string>

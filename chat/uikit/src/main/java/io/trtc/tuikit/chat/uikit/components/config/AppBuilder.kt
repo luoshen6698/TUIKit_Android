@@ -38,10 +38,10 @@ object AppBuilderConfig {
 
     var messageAlignment: MessageAlignment = MessageAlignment.TWO_SIDED
     var enableReadReceipt: Boolean = false
-    var canViewGroupReadReceipts: () -> Boolean = { true }
+    var canViewGroupReadReceipts: (String) -> Boolean = { false }
 
     fun shouldRequestReadReceipt(conversationID: String): Boolean =
-        enableReadReceipt && (!conversationID.startsWith("group_") || canViewGroupReadReceipts())
+        enableReadReceipt && (!conversationID.startsWith("group_") || canViewGroupReadReceipts(conversationID))
     var messageActionList: List<MessageAction> = listOf(
         MessageAction.COPY,
         MessageAction.RECALL,
