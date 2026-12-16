@@ -78,7 +78,7 @@ internal class MessageStatusController(
                                 init {
                                     content = context.getString(R.string.message_list_resend_tips)
                                     confirmButton(context.getString(R.string.uikit_confirm)) { _ ->
-                                        viewModel.retrySendMessage(context, message)
+                                        viewModel.retrySendMessage(message)
                                     }
                                     cancelButton(context.getString(R.string.uikit_cancel))
                                 }

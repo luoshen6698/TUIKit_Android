@@ -3153,7 +3153,43 @@ open class XingDunFeatureActivity : BaseActivity() {
             background = roundedDrawable(Color.WHITE, 22f)
             stateListAnimator = null
         }
-        field.doAfterTextChanged { errorView.visibility = View.GONE }
+        val code = EditText(this).apply {
+            setHint(R.string.xingdun_verification_code)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+            setSingleLine(true)
+        }
+        val sendCode = Button(this).apply { setText(R.string.xingdun_get_verification_code) }
+        field.doAfterTextChanged { code.text?.clear(); errorView.visibility = View.GONE }
+        sendCode.setOnClickListener {
+            val target = field.text.toString().trim().let { if (isPhone) it else it.lowercase(Locale.ROOT) }
+            val invalid = if (isPhone) XingDunAccountInputValidator.phone(target) else XingDunAccountInputValidator.email(target)
+            if (invalid != null) {
+                field.setError(getString(if (isPhone) R.string.xingdun_phone_format_incorrect else R.string.xingdun_email_format_incorrect))
+                return@setOnClickListener
+            }
+            if (!confirm.isEnabled) return@setOnClickListener
+            sendCode.isEnabled = false
+            confirm.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    XingDunSessionManager.apiClient().postEmpty(requireSession(), "auth/sendBindCode", mapOf("bind_type" to kind, "target" to target))
+                    if (field.text.toString().trim().equals(target, ignoreCase = !isPhone)) {
+                        Toast.makeText(this@XingDunFeatureActivity, getString(R.string.xingdun_verification_code_sent, 5), Toast.LENGTH_SHORT).show()
+                    }
+                    confirm.isEnabled = true
+                    kotlinx.coroutines.delay(60_000)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    confirm.isEnabled = true
+                    errorView.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    errorView.visibility = View.VISIBLE
+                } finally {
+                    sendCode.isEnabled = true
+                }
+            }
+        }
         confirm.setOnClickListener {
             val target = field.text.toString().trim().let { value ->
                 if (isPhone) value else value.lowercase(Locale.ROOT)
@@ -3168,6 +3204,12 @@ open class XingDunFeatureActivity : BaseActivity() {
                 errorView.visibility = View.VISIBLE
                 return@setOnClickListener
             }
+            val enteredCode = code.text.toString()
+            if (!Regex("[0-9]{6}").matches(enteredCode)) {
+                code.setError(getString(R.string.xingdun_code_invalid))
+                return@setOnClickListener
+            }
+            code.isEnabled = false
             confirm.isEnabled = false
             confirm.alpha = 0.55f
             field.isEnabled = false
@@ -3177,12 +3219,13 @@ open class XingDunFeatureActivity : BaseActivity() {
                     XingDunSessionManager.apiClient().postEmpty(
                         requireSession(),
                         if (isPhone) "auth/bindPhone" else "auth/bindEmail",
-                        mapOf(kind to target),
+                        mapOf(kind to target, "code" to enteredCode),
                     )
                 }.onSuccess {
                     setResult(RESULT_OK)
                     finish()
                 }.onFailure { error ->
+                    code.isEnabled = true
                     confirm.isEnabled = true
                     confirm.alpha = 1f
                     field.isEnabled = true
@@ -3194,6 +3237,8 @@ open class XingDunFeatureActivity : BaseActivity() {
         content.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 48.dp()).apply {
             topMargin = 10.dp()
         })
+        content.addView(sendCode)
+        content.addView(code)
         content.addView(errorView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(confirm, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 44.dp()).apply {
             topMargin = 26.dp()

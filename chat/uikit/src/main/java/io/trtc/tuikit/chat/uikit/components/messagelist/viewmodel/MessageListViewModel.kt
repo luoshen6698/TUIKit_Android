@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tencent.imsdk.v2.V2TIMManager
+import com.tencent.imsdk.v2.V2TIMMessage
+import com.tencent.imsdk.v2.V2TIMMessageListGetOption
+import com.tencent.imsdk.v2.V2TIMSendCallback
+import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
 import com.tencent.imsdk.v2.V2TIMUserFullInfo
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import com.tencent.cloud.tuikit.engine.common.ContextProvider
@@ -42,11 +46,7 @@ import io.trtc.tuikit.atomicxcore.api.conversation.ConversationMarkType
 import io.trtc.tuikit.atomicxcore.api.conversation.GetConversationInfoCompletionHandler
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.atomicxcore.api.message.AudioMessagePayload
-import io.trtc.tuikit.atomicxcore.api.message.CustomMessagePayload
-import io.trtc.tuikit.atomicxcore.api.message.FaceMessagePayload
-import io.trtc.tuikit.atomicxcore.api.message.FileMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.ForwardMessageOption
-import io.trtc.tuikit.atomicxcore.api.message.ImageMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.MediaQuality
 import io.trtc.tuikit.atomicxcore.api.message.MergedForwardInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageActionStore
@@ -63,7 +63,6 @@ import io.trtc.tuikit.atomicxcore.api.message.OfflinePushInfo
 import io.trtc.tuikit.atomicxcore.api.message.SendMessageOption
 import io.trtc.tuikit.atomicxcore.api.message.SendMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.TextMessagePayload
-import io.trtc.tuikit.atomicxcore.api.message.VideoMessagePayload
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -99,6 +98,7 @@ class MessageListViewModel(
 ) : ViewModel() {
     companion object {
         private const val TAG = "MessageListViewModel"
+        private val retries = MessageRetryCoordinator()
     }
     private val conversationListStore = ConversationListStore.create()
     val conversationListState = conversationListStore.state
@@ -108,7 +108,6 @@ class MessageListViewModel(
             is MessageEvent.OnReceiveNewMessage -> !TypingMessageProtocol.isTypingMessage(event.message)
         }
     }
-    private val messageInputStore = MessageInputStore.create(conversationID)
     private val messageSummaryFormatter = MessageListMessageSummaryFormatter(messageListConfig)
     private val visibilityPolicy = MessageListVisibilityPolicy(messageListConfig)
     private val displayMapper = MessageListDisplayMapper(shouldDisplayMessage = ::shouldDisplayMessage)
@@ -149,23 +148,23 @@ class MessageListViewModel(
             }
         )
     }
-    private val hiddenResendingMessageIds = MutableStateFlow<Set<String>>(emptySet())
 
     private val _initialMessageLoadResult = MutableStateFlow<Boolean?>(null)
     internal val initialMessageLoadResult: StateFlow<Boolean?> = _initialMessageLoadResult.asStateFlow()
 
+    // Atomic can keep the failed snapshot after a direct V2TIM retry succeeds.
+    // Only override the status of that outgoing row for this view's lifetime.
+    private val confirmedRetries = MutableStateFlow<Set<String>>(emptySet())
     val messageList: StateFlow<List<MessageInfo>> = combine(
         messageListState.messageList,
         AlbumPickerProcessingMessageStore.messagesByConversation,
-        hiddenResendingMessageIds,
         io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.revision,
-    ) { list, processingMessagesByConversation, hiddenMessageIds, _ ->
+        confirmedRetries,
+    ) { list, processingMessagesByConversation, _, confirmed ->
         val processingMessages = processingMessagesByConversation[conversationID].orEmpty()
-        val visibleMessages = AlbumPickerProcessingMessageStore.mergeWithMessages(list, processingMessages).filterNot { message ->
-            message.msgID in hiddenMessageIds
-        }
+        val visibleMessages = AlbumPickerProcessingMessageStore.mergeWithMessages(list, processingMessages)
         io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.mapForDisplay(
-            conversationID, visibleMessages, displayMapper::map
+            conversationID, visibleMessages, { displayMapper.map(it, confirmed) }
         )
     }
         .stateIn(
@@ -551,105 +550,90 @@ class MessageListViewModel(
         messageListStore.deleteMessages(selectedMessages.value.toList())
     }
 
-    fun retrySendMessage(context: Context?, message: MessageInfo) {
-        if (message.offlinePushInfo == null) {
-            message.offlinePushInfo = createOfflinePushInfoForConversation(conversationID, message)
+    fun retrySendMessage(message: MessageInfo) {
+        if (!message.isSentBySelf || message.status != MessageStatus.SEND_FAIL) return
+        val account = V2TIMManager.getInstance().loginUser ?: return
+        val receiver = ConversationIDUtil.userIdOrNull(conversationID)
+        val group = ConversationIDUtil.groupIdOrNull(conversationID)
+        if (receiver == null && group == null) return
+        val manager = V2TIMManager.getMessageManager()
+        val key = MessageRetryCoordinator.Key(account, conversationID, message.msgID)
+        fun confirmSent() {
+            viewModelScope.launch {
+                if (V2TIMManager.getInstance().loginUser == account) {
+                    confirmedRetries.value = confirmedRetries.value + key.id
+                }
+            }
         }
-        val payload = buildSendMessagePayload(message) ?: return
-        val option = buildSendMessageOption(message)
-        hideResendingMessage(message)
-        messageListStore.deleteMessages(listOf(message), object : CompletionHandler {
-            override fun onSuccess() {}
-
-            override fun onFailure(code: Int, desc: String) {
-                Log.e(TAG, "delete failed message before resend failed, code: $code, desc: $desc")
+        if (key.id in confirmedRetries.value) return
+        retries.retry<V2TIMMessage>(
+            key,
+            lookup = { target, complete ->
+                manager.findMessages(listOf(target.id), object : V2TIMValueCallback<List<V2TIMMessage>> {
+                    override fun onSuccess(value: List<V2TIMMessage>?) {
+                        val found = value?.singleOrNull { it.msgID == target.id }
+                        if (found != null && found.isSelf && found.sender == account &&
+                            found.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_SUCC) confirmSent()
+                        complete(found)
+                    }
+                    override fun onError(code: Int, desc: String?) { complete(null) }
+                })
+            },
+            stillFailed = { original ->
+                V2TIMManager.getInstance().loginUser == account &&
+                    original.isSelf && original.sender == account &&
+                    original.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL &&
+                    (if (group != null) original.groupID == group
+                     else original.groupID.isNullOrEmpty() && original.userID == receiver) &&
+                    messageListState.messageList.value.any {
+                        it.msgID == key.id && it.isSentBySelf && it.status == MessageStatus.SEND_FAIL
+                    }
+            },
+            verifyHistory = { original, complete ->
+                // findMessages only reads the local SDK database. A lost ACK can
+                // leave a failed row even after the server accepted the message.
+                val options = V2TIMMessageListGetOption().apply {
+                    setGetType(V2TIMMessageListGetOption.V2TIM_GET_CLOUD_OLDER_MSG)
+                    if (group != null) setGroupID(group) else setUserID(receiver)
+                    setCount(20)
+                    if (original.timestamp > 0) {
+                        setGetTimeBegin(original.timestamp + 30)
+                        setGetTimePeriod(60)
+                    }
+                }
+                manager.getHistoryMessageList(options, object : V2TIMValueCallback<List<V2TIMMessage>> {
+                    override fun onSuccess(value: List<V2TIMMessage>?) {
+                        // Never match on text: intentionally repeated messages are valid.
+                        if (value?.any { it.msgID == key.id && it.isSelf && it.sender == account &&
+                                it.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_SUCC } == true) confirmSent()
+                        complete(value != null && value.none {
+                            it.msgID == key.id && it.status != V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL
+                        })
+                    }
+                    override fun onError(code: Int, desc: String?) { complete(false) }
+                })
+            },
+            submit = { original, finish ->
+                // Retry the SDK record itself. Rebuilding its payload loses the original
+                // ID, quote and delivery state, and can create a second failed row.
+                manager.sendMessage(original, receiver, group, original.priority, false, original.offlinePushInfo,
+                    object : V2TIMSendCallback<V2TIMMessage> {
+                        override fun onProgress(progress: Int) = Unit
+                        override fun onSuccess(value: V2TIMMessage?) {
+                            confirmSent()
+                            finish()
+                        }
+                        override fun onError(code: Int, desc: String?) = finish()
+                    })
+            },
+            refresh = {
+                viewModelScope.launch {
+                    if (V2TIMManager.getInstance().loginUser == account && key.id !in confirmedRetries.value &&
+                        messageListState.messageList.value.any { it.msgID == key.id }) {
+                        loadMessagesAroundMessage(message)
+                    }
+                }
             }
-        })
-        messageInputStore.sendMessage(payload, option, object : CompletionHandler {
-            override fun onSuccess() {}
-            override fun onFailure(code: Int, desc: String) {}
-        })
-    }
-
-    private fun hideResendingMessage(message: MessageInfo) {
-        val messageId = message.msgID.takeIf { it.isNotEmpty() } ?: return
-        hiddenResendingMessageIds.value = hiddenResendingMessageIds.value + messageId
-    }
-
-    private fun buildSendMessagePayload(message: MessageInfo): SendMessagePayload? {
-        return when (val payload = message.messagePayload) {
-            is TextMessagePayload -> {
-                val text = payload.text.takeIf { it.isNotEmpty() } ?: return null
-                SendMessagePayload.TextSendMessagePayload(text = text)
-            }
-
-            is ImageMessagePayload -> {
-                val imagePath = payload.originalImagePath?.takeIf { it.isNotBlank() } ?: return null
-                SendMessagePayload.ImageSendMessagePayload(
-                    imagePath = imagePath,
-                    imageWidth = payload.originalImageWidth,
-                    imageHeight = payload.originalImageHeight
-                )
-            }
-
-            is VideoMessagePayload -> {
-                val videoPath = payload.videoPath?.takeIf { it.isNotBlank() } ?: return null
-                val snapshotPath = payload.videoSnapshotPath.orEmpty()
-                SendMessagePayload.VideoSendMessagePayload(
-                    videoFilePath = videoPath,
-                    videoType = payload.videoType.orEmpty(),
-                    duration = payload.videoDuration,
-                    snapshotPath = snapshotPath,
-                    snapshotWidth = payload.videoSnapshotWidth,
-                    snapshotHeight = payload.videoSnapshotHeight
-                )
-            }
-
-            is AudioMessagePayload -> {
-                val audioPath = payload.audioPath?.takeIf { it.isNotBlank() } ?: return null
-                SendMessagePayload.AudioSendMessagePayload(
-                    audioFilePath = audioPath,
-                    duration = payload.audioDuration
-                )
-            }
-
-            is FileMessagePayload -> {
-                val filePath = payload.filePath?.takeIf { it.isNotBlank() } ?: return null
-                SendMessagePayload.FileSendMessagePayload(
-                    filePath = filePath,
-                    fileName = payload.fileName.orEmpty(),
-                    fileSize = payload.fileSize
-                )
-            }
-
-            is FaceMessagePayload -> {
-                SendMessagePayload.FaceSendMessagePayload(
-                    index = payload.faceIndex,
-                    data = payload.faceData.orEmpty()
-                )
-            }
-
-            is CustomMessagePayload -> {
-                val customData = payload.customData?.takeIf { it.isNotEmpty() } ?: return null
-                SendMessagePayload.CustomSendMessagePayload(
-                    customData = customData,
-                    description = payload.description.orEmpty(),
-                    extensionInfo = payload.extensionInfo.orEmpty()
-                )
-            }
-
-            else -> null
-        }
-    }
-
-    private fun buildSendMessageOption(message: MessageInfo): SendMessageOption {
-        return SendMessageOption(
-            atUserList = message.atUserList.takeIf { it.isNotEmpty() },
-            quotedMessage = null,
-            needReadReceipt = message.needReadReceipt && (!conversationID.startsWith("group_") || AppBuilderConfig.canViewGroupReadReceipts()),
-            isExtensionEnabled = message.isExtensionEnabled,
-            onlineUserOnly = false,
-            offlinePushInfo = message.offlinePushInfo
         )
     }
 

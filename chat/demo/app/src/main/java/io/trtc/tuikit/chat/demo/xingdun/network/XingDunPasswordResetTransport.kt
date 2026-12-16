@@ -15,7 +15,7 @@ internal class XingDunPasswordResetTransport(private val base: OkHttpClient) {
 
     fun newCall(request: Request): Call {
         if (request.method != "POST" || !listOf("/auth/sendResetCode", "/auth/resetPassword", "/auth/sendPhoneCode",
-                "/auth/register", "/auth/registerByPhone")
+                "/auth/register", "/auth/registerByPhone", "/auth/sendBindCode", "/auth/bindPhone", "/auth/bindEmail")
                 .any { request.url.encodedPath.endsWith(it) }) return base.newCall(request)
         val body = request.body ?: return singleAttempt.newCall(request)
         val protected = request.newBuilder().post(object : RequestBody() {

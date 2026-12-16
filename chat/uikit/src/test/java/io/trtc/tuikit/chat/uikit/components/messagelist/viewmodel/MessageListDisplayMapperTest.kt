@@ -29,4 +29,16 @@ class MessageListDisplayMapperTest {
         assertEquals(1, after.single().readReceiptInfo!!.readCount)
         assertNotEquals(before, after)
     }
+
+    @Test fun confirmedRetryUpdatesOnlyTheOriginalOutgoingBubble() {
+        val failed = MessageInfo(msgID = "retry", isSentBySelf = true, status = MessageStatus.SEND_FAIL)
+        val other = failed.copy(msgID = "other")
+        val mapper = MessageListDisplayMapper(reverseSource = false)
+        val stale = listOf(failed, other)
+        val after = mapper.map(stale, setOf("retry"))
+        assertEquals(listOf(MessageStatus.SEND_SUCCESS, MessageStatus.SEND_FAIL), after.map { it.status })
+        assertEquals(MessageStatus.SEND_FAIL, failed.status)
+        assertEquals(MessageStatus.SEND_FAIL, mapper.map(listOf(failed.copy(isSentBySelf = false)), setOf("retry")).single().status)
+        assertTrue(mapper.map(emptyList(), setOf("retry")).isEmpty())
+    }
 }
