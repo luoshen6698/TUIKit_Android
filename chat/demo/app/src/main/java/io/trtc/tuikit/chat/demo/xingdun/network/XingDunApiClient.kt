@@ -74,6 +74,9 @@ class XingDunApiClient(
             }
         }
         .build()
+    private val directoryClient = httpClient.newBuilder()
+        .followRedirects(false).followSslRedirects(false)
+        .callTimeout(3, TimeUnit.SECONDS).build()
     private val groupDeleteHttpClient = XingDunGroupDeleteRequestPolicy.client(httpClient)
     private val passwordResetTransport = XingDunPasswordResetTransport(httpClient)
     private val authenticatedRequestExecutor = XingDunAuthenticatedRequestExecutor()
@@ -102,7 +105,21 @@ class XingDunApiClient(
             .header("Cache-Control", "no-cache")
             .get()
             .build()
-        return fetchEnterprise(request) { execute(it, XingDunBootstrapConfiguration::class.java) }
+        val result = fetchEnterprise(request, sessionStore.centralRoutes(), ::readDirectory)
+        if (request.url.isHttps && request.url.host == CENTRAL_HOST && request.url.port == 443) {
+            result.centralBackupDomains?.let { routes ->
+                // A temporarily locked Keystore must not turn a valid directory response into a network failure.
+                runCatching { sessionStore.saveCentralRoutes(routes) }
+            }
+        }
+        return result
+    }
+
+    private suspend fun readDirectory(request: Request): XingDunBootstrapConfiguration =
+        executeOnce(request, XingDunBootstrapConfiguration::class.java, directoryClient.newCall(request))
+
+    internal suspend fun authenticationBaseUrl(primary: String, enterprise: XingDunBootstrapConfiguration): String {
+        return authenticationBase(primary, enterprise, ::readDirectory)
     }
 
     suspend fun login(
@@ -354,8 +371,10 @@ class XingDunApiClient(
                 data
             }
 
-    private suspend fun <T> executeOnce(request: Request, responseType: Type): T =
-        passwordResetTransport.newCall(request).executeCancellable { response ->
+    private suspend fun <T> executeOnce(
+        request: Request, responseType: Type, call: Call = passwordResetTransport.newCall(request)
+    ): T =
+        call.executeCancellable { response ->
             val payload = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw apiException(payload, response.code)

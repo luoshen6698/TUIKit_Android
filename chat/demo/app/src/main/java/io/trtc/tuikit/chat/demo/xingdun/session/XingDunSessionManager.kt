@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.annotation.StringRes
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
+import io.trtc.tuikit.chat.demo.xingdun.network.retainedSessionRoute
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAccountDeletionStatus
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiClient
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
@@ -234,7 +235,7 @@ object XingDunSessionManager {
         store.save(
             session.copy(
                 companyName = bootstrap.company?.name?.takeIf(String::isNotBlank) ?: session.companyName,
-                apiBaseUrl = resolveApiBaseUrl(bootstrap),
+                apiBaseUrl = retainedSessionRoute(resolveApiBaseUrl(bootstrap), session.apiBaseUrl, bootstrap.backupDomains),
                 companyId = bootstrap.company?.id,
                 push = bootstrap.push,
                 features = bootstrap.features,
@@ -245,12 +246,12 @@ object XingDunSessionManager {
 
     suspend fun login(companyCode: String, username: String, password: String): XingDunStoredSession {
         val ticket = authenticationCommitGate.begin()
-        val bootstrap = authenticationBootstrap(companyCode, ticket)
+        val (bootstrap, route) = authenticationBootstrap(companyCode, ticket)
         val response = client.login(
-            resolveApiBaseUrl(bootstrap),
+            route,
             XingDunLoginRequest(username.trim(), password, normalizedCompanyCode(companyCode))
         )
-        return persistAuthentication(ticket, bootstrap, response, username, password)
+        return persistAuthentication(ticket, bootstrap, route, response, username, password)
     }
 
     suspend fun register(
@@ -264,9 +265,9 @@ object XingDunSessionManager {
         code: String? = null
     ): XingDunStoredSession {
         val ticket = authenticationCommitGate.begin()
-        val bootstrap = authenticationBootstrap(companyCode, ticket)
+        val (bootstrap, route) = authenticationBootstrap(companyCode, ticket)
         val response = client.register(
-            resolveApiBaseUrl(bootstrap),
+            route,
             XingDunRegisterRequest(
                 username = username.trim(),
                 phone = phone?.trim()?.takeIf(String::isNotEmpty),
@@ -283,7 +284,7 @@ object XingDunSessionManager {
                 consentEvidenceId = "android:${store.deviceId()}:${UUID.randomUUID()}".take(64)
             )
         )
-        return persistAuthentication(ticket, bootstrap, response, username, password)
+        return persistAuthentication(ticket, bootstrap, route, response, username, password)
     }
 
     suspend fun registerByPhone(
@@ -296,9 +297,9 @@ object XingDunSessionManager {
         inviteCode: String?
     ): XingDunStoredSession {
         val ticket = authenticationCommitGate.begin()
-        val bootstrap = authenticationBootstrap(companyCode, ticket)
+        val (bootstrap, route) = authenticationBootstrap(companyCode, ticket)
         val response = client.registerByPhone(
-            resolveApiBaseUrl(bootstrap),
+            route,
             XingDunPhoneRegisterRequest(
                 phone = phone.trim(),
                 code = code.trim(),
@@ -314,25 +315,27 @@ object XingDunSessionManager {
                 consentEvidenceId = "android:${store.deviceId()}:${UUID.randomUUID()}".take(64)
             )
         )
-        return persistAuthentication(ticket, bootstrap, response, phone, password)
+        return persistAuthentication(ticket, bootstrap, route, response, phone, password)
     }
 
-    private suspend fun authenticationBootstrap(companyCode: String, ticket: Long): XingDunBootstrapConfiguration {
+    private suspend fun authenticationBootstrap(companyCode: String, ticket: Long): Pair<XingDunBootstrapConfiguration, String> {
         val code = normalizedCompanyCode(companyCode)
         // Discovery for an old attempt must not change the enterprise before its commit is checked.
         val bootstrap = store.loadEnterprise()?.takeIf { it.companyCode.equals(code, ignoreCase = true) }
             ?: discoverEnterprise(code, null)
+        validateBootstrap(bootstrap, code)
+        val route = client.authenticationBaseUrl(resolveApiBaseUrl(bootstrap), bootstrap)
         val coroutineContext = currentCoroutineContext()
         return authenticationCommitGate.commit(ticket) {
             coroutineContext.ensureActive()
-            validateBootstrap(bootstrap, code)
-            bootstrap
+            bootstrap to route
         }
     }
 
     private suspend fun persistAuthentication(
         ticket: Long,
         bootstrap: XingDunBootstrapConfiguration,
+        route: String,
         response: XingDunAuthResponse,
         account: String,
         password: String,
@@ -340,11 +343,11 @@ object XingDunSessionManager {
         val coroutineContext = currentCoroutineContext()
         return authenticationCommitGate.commit(ticket) {
             coroutineContext.ensureActive()
-            persist(bootstrap, response).also { session ->
+            persist(bootstrap, route, response).also { session ->
                 // Same ownership gate as the session: failed/replaced attempts cannot overwrite this cache.
                 // Remembering is optional; an unavailable local cache must not fail a valid login.
                 runCatching {
-                    val scope = rememberedLoginScope(XingDunTenantBoundary.identity(session)?.key, session.apiBaseUrl)
+                    val scope = rememberedScopeFor(bootstrap)
                     if (scope != null && password.isNotEmpty()) {
                         // Successful authentication always remembers credentials, including old opt-outs.
                         store.setRememberLoginEnabled(true)
@@ -365,7 +368,8 @@ object XingDunSessionManager {
 
     suspend fun sendRegistrationCode(companyCode: String, phone: String): XingDunResetCodeResponse {
         val enterprise = bootstrap(companyCode)
-        return client.sendRegistrationCode(resolveApiBaseUrl(enterprise), normalizedCompanyCode(companyCode), phone)
+        val route = client.authenticationBaseUrl(resolveApiBaseUrl(enterprise), enterprise)
+        return client.sendRegistrationCode(route, normalizedCompanyCode(companyCode), phone)
     }
 
     suspend fun sendResetCode(
@@ -375,7 +379,7 @@ object XingDunSessionManager {
     ): XingDunResetCodeResponse {
         val bootstrap = bootstrap(companyCode)
         return client.sendResetCode(
-            resolveApiBaseUrl(bootstrap),
+            client.authenticationBaseUrl(resolveApiBaseUrl(bootstrap), bootstrap),
             XingDunSendResetCodeRequest(
                 verifyType = verifyType,
                 target = target.trim(),
@@ -394,7 +398,7 @@ object XingDunSessionManager {
     ) {
         val bootstrap = bootstrap(companyCode)
         client.resetPassword(
-            resolveApiBaseUrl(bootstrap),
+            client.authenticationBaseUrl(resolveApiBaseUrl(bootstrap), bootstrap),
             XingDunResetPasswordRequest(
                 verifyType = verifyType,
                 target = target.trim(),
@@ -501,7 +505,7 @@ object XingDunSessionManager {
                 // Existing installations have no saved password. Preserve their known account only.
                 runCatching {
                     store.loadBoundSession()?.let { session ->
-                        val scope = rememberedLoginScope(XingDunTenantBoundary.identity(session)?.key, session.apiBaseUrl)
+                        val scope = rememberedScopeFor(store.loadEnterprise()?.takeIf { XingDunTenantBoundary.matches(session, it) })
                         val account = session.username?.takeIf(String::isNotBlank)
                         if (scope != null && account != null && store.rememberedLogin(scope) == null) {
                             store.rememberLogin(XingDunRememberedLogin(scope, account, "", ""))
@@ -525,6 +529,7 @@ object XingDunSessionManager {
 
     private fun persist(
         bootstrap: XingDunBootstrapConfiguration,
+        route: String,
         response: XingDunAuthResponse
     ): XingDunStoredSession {
         val companyCode = normalizedCompanyCode(bootstrap.companyCode)
@@ -556,7 +561,7 @@ object XingDunSessionManager {
             companyName = response.company?.name?.takeIf(String::isNotBlank)
                 ?: bootstrap.company?.name?.takeIf(String::isNotBlank)
                 ?: companyCode,
-            apiBaseUrl = resolveApiBaseUrl(bootstrap),
+            apiBaseUrl = route,
             sdkAppId = bootstrap.sdkAppId,
             timUserId = credential.userId,
             userSig = credential.userSig,

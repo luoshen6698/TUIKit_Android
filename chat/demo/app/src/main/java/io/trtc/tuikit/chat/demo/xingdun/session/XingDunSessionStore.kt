@@ -57,6 +57,13 @@ class XingDunSessionStore(context: Context) {
     fun isBoundToCurrentEnterprise(session: XingDunStoredSession): Boolean =
         runCatching { XingDunTenantBoundary.matches(session, loadEnterprise()) }.getOrDefault(false)
 
+    internal fun centralRoutes(): List<String?>? =
+        loadEncrypted("central_routes_iv", "central_routes", Array<String?>::class.java)?.toList()
+
+    internal fun saveCentralRoutes(routes: List<String?>) {
+        if (centralRoutes() != routes) saveEncrypted("central_routes_iv", "central_routes", routes)
+    }
+
     fun saveEnterprise(configuration: XingDunBootstrapConfiguration) {
         saveEncrypted(KEY_ENTERPRISE_IV, KEY_ENTERPRISE_DATA, configuration)
     }

@@ -17,7 +17,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class XingDunPasswordResetTransportTest {
-    private val paths = listOf("auth/sendResetCode", "auth/resetPassword", "auth/sendPhoneCode",
+    private val paths = listOf("auth/login", "auth/sendResetCode", "auth/resetPassword", "auth/sendPhoneCode",
         "auth/register", "auth/registerByPhone", "auth/sendBindCode", "auth/bindPhone", "auth/bindEmail")
     private fun request(url: String) = Request.Builder().url(url)
         .header("X-Test-Context", "synthetic")
@@ -49,7 +49,7 @@ class XingDunPasswordResetTransportTest {
         val base = base()
         try {
             val transport = XingDunPasswordResetTransport(base)
-            for (path in listOf("auth/login", "auth/registerExtra", "auth/registerByPhoneExtra",
+            for (path in listOf("auth/check", "auth/registerExtra", "auth/registerByPhoneExtra",
                     "auth/sendResetCodeExtra", "auth/resetPasswordExtra")) {
                 val original = request("http://127.0.0.1/api/$path")
                 assertSame(original, transport.newCall(original).request())
@@ -90,7 +90,7 @@ class XingDunPasswordResetTransportTest {
         LocalServer(response(503, "Retry-After: 0\r\n")).use { server ->
             val base = base()
             try {
-                XingDunPasswordResetTransport(base).newCall(request(server.url("auth/login"))).execute().use {
+                XingDunPasswordResetTransport(base).newCall(request(server.url("auth/check"))).execute().use {
                     assertEquals(200, it.code)
                 }
                 assertEquals(2, server.requests.get())

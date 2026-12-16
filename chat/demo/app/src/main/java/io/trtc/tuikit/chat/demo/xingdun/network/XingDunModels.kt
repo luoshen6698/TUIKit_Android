@@ -20,6 +20,8 @@ data class XingDunBootstrapConfiguration(
     val companyCode: String = "",
     val sdkAppId: Int = 0,
     val apiBaseUrl: String? = null,
+    val backupDomains: List<String?>? = null,
+    val centralBackupDomains: List<String?>? = null,
     val company: XingDunCompany? = null,
     val platform: XingDunPlatformConfiguration? = null,
     val push: XingDunPushConfiguration = XingDunPushConfiguration(),
