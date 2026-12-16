@@ -102,7 +102,7 @@ class XingDunApiClient(
             .header("Cache-Control", "no-cache")
             .get()
             .build()
-        return execute(request, XingDunBootstrapConfiguration::class.java)
+        return fetchEnterprise(request) { execute(it, XingDunBootstrapConfiguration::class.java) }
     }
 
     suspend fun login(
