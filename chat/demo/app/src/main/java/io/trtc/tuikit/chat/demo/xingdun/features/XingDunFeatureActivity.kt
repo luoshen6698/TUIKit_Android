@@ -168,6 +168,7 @@ open class XingDunFeatureActivity : BaseActivity() {
     private val mode: String by lazy { intent.getStringExtra(EXTRA_MODE).orEmpty() }
     private val itemId: Int by lazy { intent.getIntExtra(EXTRA_ITEM_ID, 0) }
     private val targetID: String by lazy { intent.getStringExtra(EXTRA_TARGET_ID).orEmpty() }
+    private val friendSearchGroupID: String? by lazy { intent.getStringExtra(EXTRA_FRIEND_SEARCH_GROUP_ID)?.takeIf(String::isNotBlank) }
     private val targetType: String by lazy { intent.getStringExtra(EXTRA_TARGET_TYPE).orEmpty() }
     private val targetDisplayName: String by lazy { intent.getStringExtra(EXTRA_TARGET_DISPLAY_NAME).orEmpty() }
     private val targetDisplayID: String by lazy { intent.getStringExtra(EXTRA_TARGET_DISPLAY_ID).orEmpty() }
@@ -652,6 +653,12 @@ open class XingDunFeatureActivity : BaseActivity() {
 
     private fun showFriendSearch() {
         applyCustomerServiceChrome()
+        val resultContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (friendSearchGroupID != null) {
+            content.addView(resultContainer)
+            searchFriend(targetID, resultContainer)
+            return
+        }
         val brandColor = ContextCompat.getColor(this, R.color.xingdun_brand_accent)
         val query = input(
             if (XingDunSessionManager.currentSession()?.companyCode == "666888") R.string.xingdun_friend_search_profile_hint
@@ -665,7 +672,6 @@ open class XingDunFeatureActivity : BaseActivity() {
             background = ColorDrawable(Color.TRANSPARENT)
             setPadding(4.dp(), 0, 8.dp(), 0)
         }
-        val resultContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val searchButton = ImageButton(this).apply {
             setImageResource(R.drawable.xingdun_ic_search)
             imageTintList = ColorStateList.valueOf(Color.WHITE)
@@ -735,11 +741,16 @@ open class XingDunFeatureActivity : BaseActivity() {
                 val payload = XingDunSessionManager.apiClient().getNullable<JsonElement>(
                     requireSession(),
                     "user/searchForFriend",
-                    mapOf("keyword" to keyword),
+                    buildMap {
+                        put("keyword", keyword)
+                        friendSearchGroupID?.let { put("team_id", it) }
+                    },
                     JsonElement::class.java,
                 )
                 try {
-                    XingDunFriendSearchPayloadPolicy.profile(payload)
+                    XingDunFriendSearchPayloadPolicy.profile(payload)?.takeIf { profile ->
+                        friendSearchGroupID == null || profile.string("tim_user_id") == targetID
+                    }
                 } catch (_: IllegalArgumentException) {
                     throw IllegalStateException(getString(R.string.xingdun_error_response_format))
                 }
@@ -747,7 +758,8 @@ open class XingDunFeatureActivity : BaseActivity() {
                 onSearchingChanged(false)
                 setBusy(false)
                 if (profile == null) {
-                    resultContainer.addView(friendSearchEmptyState())
+                    if (friendSearchGroupID != null) status.setText(R.string.xingdun_group_member_card_restricted)
+                    else resultContainer.addView(friendSearchEmptyState())
                 } else {
                     renderFriendSearchProfile(resultContainer, profile)
                 }
@@ -917,7 +929,11 @@ open class XingDunFeatureActivity : BaseActivity() {
                         XingDunSessionManager.apiClient().post<JsonObject>(
                             requireSession(),
                             "friend/apply",
-                            mapOf("to_user_id" to localUserID, "message" to normalized),
+                            buildMap<String, Any> {
+                                put("to_user_id", localUserID)
+                                put("message", normalized)
+                                friendSearchGroupID?.let { put("team_id", it) }
+                            },
                             JsonObject::class.java,
                         )
                     }.onSuccess { response ->
@@ -6575,6 +6591,7 @@ open class XingDunFeatureActivity : BaseActivity() {
         private const val EXTRA_INITIAL_REPORT_JSON = "initial_report_json"
         private const val EXTRA_ITEM_ID = "item_id"
         private const val EXTRA_TARGET_ID = "target_id"
+        private const val EXTRA_FRIEND_SEARCH_GROUP_ID = "friend_search_group_id"
         private const val EXTRA_TARGET_TYPE = "target_type"
         private const val EXTRA_TARGET_DISPLAY_NAME = "target_display_name"
         private const val EXTRA_TARGET_DISPLAY_ID = "target_display_id"
@@ -6634,10 +6651,11 @@ open class XingDunFeatureActivity : BaseActivity() {
             })
         }
 
-        fun start(context: Context, mode: String, targetID: String, selectedTab: String? = null) {
+        fun start(context: Context, mode: String, targetID: String, selectedTab: String? = null, friendSearchGroupID: String? = null) {
             context.startActivity(Intent(context, XingDunFeatureActivity::class.java).apply {
                 putExtra(EXTRA_MODE, mode)
                 putExtra(EXTRA_TARGET_ID, targetID)
+                friendSearchGroupID?.let { putExtra(EXTRA_FRIEND_SEARCH_GROUP_ID, it) }
                 selectedTab?.let { putExtra(EXTRA_SELECTED_TAB, it) }
                 if (BuildConfig.DEBUG && context is XingDunFeatureActivity &&
                     context.intent.getBooleanExtra(EXTRA_DEBUG_BYPASS_LOGIN, false)
