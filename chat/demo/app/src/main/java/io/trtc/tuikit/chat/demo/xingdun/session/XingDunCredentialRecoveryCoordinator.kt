@@ -3,7 +3,13 @@ package io.trtc.tuikit.chat.demo.xingdun.session
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.widget.Toast
 import android.os.SystemClock
+import com.tencent.imsdk.v2.V2TIMUserStatus
+import com.tencent.imsdk.v2.V2TIMValueCallback
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.util.Log
 import androidx.annotation.StringRes
 import com.tencent.mmkv.MMKV
@@ -11,6 +17,7 @@ import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.qcloud.tuicore.TUILogin
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.atomicxcore.api.login.LoginListener
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
@@ -55,23 +62,132 @@ internal object XingDunCredentialRecoveryCoordinator {
     private var scheduledRefreshJob: Job? = null
     private var recoveryJob: Job? = null
 
+    private val mutableConnection = MutableStateFlow(XingDunIMConnection.OFFLINE)
+    val connection = mutableConnection.asStateFlow()
+    private var loginListener: LoginListener? = null
     private var transportListener: V2TIMSDKListener? = null
-    private var transportDisconnected = false
+    private var owner: XingDunUiSession? = null
+    private var health = XingDunIMConnectionHealth()
     private var transportRetry: Job? = null
+    private var watchdog: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun ownsSession(): Boolean {
+        val expected = owner ?: return false
+        val current = XingDunSessionManager.currentUiSession() ?: return false
+        return current.scopeKey == expected.scopeKey && current.tenantKey == expected.tenantKey &&
+            current.sdkAppId == expected.sdkAppId
+    }
+
+    private fun nativeReady(): Boolean {
+        val expected = owner ?: return false
+        val sdk = V2TIMManager.getInstance()
+        return ownsSession() && sdk.loginStatus == V2TIMManager.V2TIM_STATUS_LOGINED &&
+            sdk.loginUser == expected.timUserId && LoginStore.shared.sdkAppID == expected.sdkAppId &&
+            TUILogin.getLoginUser() == expected.timUserId
+    }
+
+    private fun disconnected(authentication: Boolean = false, connecting: Boolean = false) {
+        health.lost(authentication)
+        mutableConnection.value = if (connecting) XingDunIMConnection.CONNECTING else XingDunIMConnection.OFFLINE
+        scheduleTransportRetry()
+    }
+
+    private fun checkConnection(): Boolean {
+        if (gate.current() != XingDunCredentialRecoveryState.NORMAL || !ownsSession()) return false
+        if (!nativeReady() && !health.disconnected) disconnected()
+        if (!health.disconnected) mutableConnection.value = XingDunIMConnection.ONLINE
+        return !health.disconnected
+    }
+
+    private fun requireLogin(reason: String) {
+        if (owner == null || XingDunTenantSessionCoordinator.isLeaving()) return
+        disconnected(authentication = true)
+        beginRefresh(reason)
+    }
+
+    private fun startWatchdog() {
+        if (!foreground || owner == null || watchdog?.isActive == true) return
+        watchdog = scope.launch {
+            while (foreground) {
+                delay(30_000)
+                if (checkConnection()) IMSendQueue.current?.resume()
+            }
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val sender = this
+                scope.launch {
+                    if (networkCallback !== sender || !foreground) return@launch
+                    if (checkConnection()) IMSendQueue.current?.resume()
+                    else if (health.disconnected && ownsSession()) beginRefresh(TRANSPORT_DISCONNECTED)
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { manager.registerDefaultNetworkCallback(callback) }.onFailure { networkCallback = null }
+    }
+
+    private fun stopWatchdog() {
+        watchdog?.cancel()
+        watchdog = null
+        networkCallback?.let { callback ->
+            runCatching { appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
+    }
+
+    private fun observeLogin() {
+        val login = object : LoginListener() {
+            override fun onKickedOffline() = dispatch { XingDunCredentialRecoveryCoordinator.onKickedOffline() }
+            override fun onLoginExpired() = dispatch { requireLogin("expired_callback") }
+            private fun dispatch(action: () -> Unit) {
+                val sender = this
+                scope.launch {
+                    if (loginListener === sender) action()
+                }
+            }
+        }
+        loginListener = login
+        LoginStore.shared.addLoginListener(login)
+    }
 
     private fun observeTransport() {
         stopObservingTransport()
+        owner = XingDunSessionManager.currentUiSession() ?: return
+        health = XingDunIMConnectionHealth()
+        IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
+            if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
+        }, onWaiting = {
+            Toast.makeText(appContext, R.string.xingdun_im_disconnected_notice, Toast.LENGTH_SHORT).show()
+        }))
+        observeLogin()
         val listener = object : V2TIMSDKListener() {
-            override fun onConnecting() = update(false)
-            override fun onConnectFailed(code: Int, error: String?) = update(false)
+            override fun onUserSigExpired() = dispatch { requireLogin("usersig_callback") }
+            override fun onKickedOffline() = dispatch { XingDunCredentialRecoveryCoordinator.onKickedOffline() }
+            override fun onConnecting() = update(false, connecting = true)
+            override fun onConnectFailed(code: Int, error: String?) {
+                if (code == 6208) onKickedOffline() else update(false)
+            }
             override fun onConnectSuccess() = update(true)
 
-            private fun update(connected: Boolean) {
+            private fun dispatch(action: () -> Unit) {
                 val sender = this
                 scope.launch {
-                    if (transportListener !== sender) return@launch
-                    transportDisconnected = !connected
-                    if (connected) cancelTransportRetry() else scheduleTransportRetry()
+                    if (transportListener === sender) action()
+                }
+            }
+
+            private fun update(connected: Boolean, connecting: Boolean = false) = dispatch {
+                if (connected && health.connected(nativeReady())) {
+                    cancelTransportRetry()
+                    mutableConnection.value = XingDunIMConnection.ONLINE
+                    IMSendQueue.current?.resume()
+                    if (scheduledRefreshJob == null) scheduleProactiveRefresh()
+                } else if (!connected || !health.needsLogin) {
+                    disconnected(connecting = connecting)
                 }
             }
         }
@@ -80,13 +196,13 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     private fun scheduleTransportRetry() {
-        if (!foreground || !transportDisconnected || transportRetry?.isActive == true) return
+        if (!foreground || !health.disconnected || transportRetry?.isActive == true) return
         transportRetry = scope.launch {
             retryDisconnectedTransport(
-                disconnected = { foreground && transportDisconnected },
+                disconnected = { foreground && health.disconnected && owner != null },
                 attempt = {
                     val online = appContext.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
-                    if (online && gate.current() == XingDunCredentialRecoveryState.NORMAL) {
+                    if (online && ownsSession() && gate.current() == XingDunCredentialRecoveryState.NORMAL) {
                         beginRefresh(TRANSPORT_DISCONNECTED)
                     }
                 },
@@ -101,7 +217,12 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private fun stopObservingTransport() {
         cancelTransportRetry()
-        transportDisconnected = false
+        stopWatchdog()
+        owner = null
+        mutableConnection.value = XingDunIMConnection.OFFLINE
+        IMSendQueue.current?.close()
+        loginListener?.let { LoginStore.shared.removeLoginListener(it) }
+        loginListener = null
         transportListener?.let { V2TIMManager.getInstance().removeIMSDKListener(it) }
         transportListener = null
     }
@@ -111,35 +232,27 @@ internal object XingDunCredentialRecoveryCoordinator {
         appContext = context.applicationContext
     }
 
-    fun onLoginExpired() {
-        beginRefresh("expired_callback")
-    }
-
-    fun onUserSigExpired() {
-        beginRefresh("usersig_callback")
-    }
-
     fun onIMLoginRequiredAfterWakeup() {
         if (XingDunSessionManager.currentSession() != null) {
             beginRefresh("push_wakeup")
         }
     }
 
-    fun onKickedOffline() {
+    private fun onKickedOffline() {
         redirectToLogin(R.string.demo_force_offline)
     }
 
     fun onAppForeground() {
         foreground = true
-        if (transportListener != null && V2TIMManager.getInstance().loginStatus == V2TIMManager.V2TIM_STATUS_LOGOUT) {
-            transportDisconnected = true
-        }
+        startWatchdog()
+        if (checkConnection()) IMSendQueue.current?.resume()
         scheduleTransportRetry()
         scheduleProactiveRefresh()
     }
 
     fun onAppBackground() {
         foreground = false
+        stopWatchdog()
         cancelTransportRetry()
         scheduledRefreshJob?.cancel()
         scheduledRefreshJob = null
@@ -151,6 +264,8 @@ internal object XingDunCredentialRecoveryCoordinator {
         recoveryJob = null
         gate.markAuthenticated()
         observeTransport()
+        startWatchdog()
+        checkConnection()
         recordAuthenticatedWakeupSession(XingDunSessionManager.currentSession())
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         scheduleProactiveRefresh()
@@ -160,6 +275,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         stopObservingTransport()
         authenticatedWakeupSessionGate.clear()
         val ticket = gate.markAuthenticating()
+        observeLogin()
         recoveryJob?.cancel()
         recoveryJob = null
         scheduledRefreshJob?.cancel()
@@ -170,6 +286,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     fun onAuthenticationFailed(ticket: Long? = null) {
         if (!gate.completeAuthenticationFailure(ticket)) return
+        stopObservingTransport()
         authenticatedWakeupSessionGate.clear()
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
     }
@@ -197,6 +314,8 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     fun onSessionLeaving() {
+        gate.tryBeginRedirect()
+        mutableState.value = XingDunCredentialRecoveryState.REDIRECTING
         stopObservingTransport()
         recoveryJob?.cancel()
         scheduledRefreshJob?.cancel()
@@ -226,7 +345,8 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     private fun beginRefresh(reason: String) {
-        if (!::appContext.isInitialized) return
+        if (!::appContext.isInitialized || XingDunTenantSessionCoordinator.isLeaving()) return
+        if (reason != "push_wakeup" && !ownsSession()) return
         val ticket = gate.tryBeginRefresh() ?: return
         authenticatedWakeupSessionGate.clear()
         scheduledRefreshJob?.cancel()
@@ -267,20 +387,55 @@ internal object XingDunCredentialRecoveryCoordinator {
             return RecoveryOutcome.Terminal(R.string.xingdun_error_company_mismatch)
         }
 
+        if (owner != null && !ownsSession()) return RecoveryOutcome.Transient(IOException("Session changed"))
+        val sdk = V2TIMManager.getInstance()
+        if (sdk.loginStatus == V2TIMManager.V2TIM_STATUS_LOGINED &&
+            (sdk.loginUser != refreshed.timUserId || LoginStore.shared.sdkAppID != refreshed.sdkAppId)
+        ) return RecoveryOutcome.Transient(IOException("Another IM identity is active"))
+        // Once the business credential rotates, an older native login cannot release pending sends.
+        val loginRevision = health.revision
         val loginResult = withTimeoutOrNull(30_000L) { loginToIM(refreshed) to Unit }
-            ?: return RecoveryOutcome.Transient(IOException("IM recovery timed out"))
+            ?: run {
+                disconnected(authentication = true)
+                return RecoveryOutcome.Transient(IOException("IM recovery timed out"))
+            }
         val loginFailure = loginResult.first
         if (loginFailure != null) {
+            if (loginFailure is IMLoginException && loginFailure.code == 6208) {
+                return RecoveryOutcome.Terminal(R.string.demo_force_offline)
+            }
+            disconnected(authentication = true)
             return RecoveryOutcome.Transient(loginFailure)
         }
-        if (!XingDunSessionManager.matchesCurrentIMIdentity(refreshed.sdkAppId, refreshed.timUserId) ||
-            LoginStore.shared.sdkAppID != refreshed.sdkAppId ||
-            TUILogin.getLoginUser() != refreshed.timUserId
-        ) {
+        if (!XingDunSessionManager.matchesCurrentIMIdentity(refreshed.sdkAppId, refreshed.timUserId)) {
             return RecoveryOutcome.Terminal(R.string.xingdun_error_company_mismatch)
+        }
+        if (owner == null) observeTransport()
+        val revision = health.revision
+        val online = nativeReady() && (!health.disconnected || health.connectedSince(loginRevision) ||
+            querySelfOnline(refreshed.timUserId))
+        if (!health.confirmLogin(revision, online, nativeReady())) {
+            disconnected(authentication = true)
+            return RecoveryOutcome.Transient(IOException("IM login not confirmed"))
         }
         return RecoveryOutcome.Success(refreshed)
     }
+
+    private suspend fun querySelfOnline(userId: String): Boolean = withTimeoutOrNull(5_000L) {
+        suspendCancellableCoroutine { continuation ->
+            V2TIMManager.getInstance().getUserStatus(listOf(userId), object : V2TIMValueCallback<List<V2TIMUserStatus>> {
+                override fun onSuccess(values: List<V2TIMUserStatus>?) {
+                    if (continuation.isActive) continuation.resume(values.orEmpty().any {
+                        it.userID == userId && it.statusType == V2TIMUserStatus.V2TIM_USER_STATUS_ONLINE
+                    })
+                }
+
+                override fun onError(code: Int, desc: String?) {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+            })
+        }
+    } ?: false
 
     private suspend fun refreshCredentialWithFallback(): RefreshResult {
         return try {
@@ -329,6 +484,9 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private fun completeRefresh(session: XingDunStoredSession, ticket: Long) {
         if (!gate.completeRefresh(ticket)) return
+        cancelTransportRetry()
+        startWatchdog()
+        mutableConnection.value = XingDunIMConnection.ONLINE
         recordAuthenticatedWakeupSession(session)
         XingDunCallSessionInitializer.initialize(
             appContext,
@@ -339,6 +497,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         XingDunPushManager.syncDeviceRegistration()
         MMKV.defaultMMKV().encode(AppConstants.KEY_LOGIN_USER, session.timUserId)
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
+        IMSendQueue.current?.resume()
         XingDunRouter.consumePendingRoute()
         scheduleProactiveRefresh()
     }
@@ -357,6 +516,11 @@ internal object XingDunCredentialRecoveryCoordinator {
         if (!gate.completeRefresh(ticket)) return
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         if (!foreground) return
+        if (health.disconnected || !nativeReady()) {
+            disconnected()
+            return
+        }
+        IMSendQueue.current?.resume()
         scheduledRefreshJob = scope.launch {
             delay(TRANSIENT_RETRY_MILLIS)
             if (foreground) {
@@ -368,7 +532,7 @@ internal object XingDunCredentialRecoveryCoordinator {
     private fun scheduleProactiveRefresh() {
         scheduledRefreshJob?.cancel()
         scheduledRefreshJob = null
-        if (!foreground || gate.current() != XingDunCredentialRecoveryState.NORMAL) return
+        if (!foreground || owner == null || health.disconnected || gate.current() != XingDunCredentialRecoveryState.NORMAL) return
         val session = XingDunSessionManager.currentSession() ?: return
         if (!isLoggedInto(session)) return
         val now = System.currentTimeMillis()
@@ -390,16 +554,6 @@ internal object XingDunCredentialRecoveryCoordinator {
             first.timUserId == second.timUserId &&
             first.companyCode.equals(second.companyCode, ignoreCase = true) &&
             first.companyId == second.companyId
-
-    private fun isTransient(error: Throwable): Boolean = when (error) {
-        is IOException -> true
-        is XingDunApiException -> error.httpStatus == 429 ||
-            error.businessCode == 429 ||
-            (error.httpStatus ?: 0) >= 500 ||
-            (error.businessCode ?: 0) >= 500
-        is IMLoginException -> true
-        else -> false
-    }
 
     private sealed interface RecoveryOutcome {
         data class Success(val session: XingDunStoredSession) : RecoveryOutcome

@@ -223,4 +223,41 @@ class XingDunCredentialRecoveryStateTest {
         imIsLoggedIn: Boolean = true,
     ) = XingDunProtectedSessionPolicy.destination(hasBusinessSession, hasStoredSession,
         recoveryState, sdkIdentityMatches, imIsLoggedIn)
+
+    @Test fun oldOnlineProofCannotUndoLaterDisconnectOrCrossIdentity() {
+        val health = XingDunIMConnectionHealth()
+        health.lost()
+        val before = health.revision
+        health.lost()
+        assertFalse(health.confirmLogin(before, true, true))
+        assertFalse(health.confirmLogin(health.revision, true, false))
+        assertFalse(health.confirmLogin(health.revision, false, true))
+        assertTrue(health.disconnected)
+        assertTrue(health.confirmLogin(health.revision, true, true))
+        assertFalse(health.disconnected)
+    }
+
+    @Test fun transportAloneCannotResolveRejectedCredential() {
+        val health = XingDunIMConnectionHealth()
+        health.lost(authentication = true)
+        assertFalse(health.connected(identityMatches = true))
+        assertTrue(health.disconnected)
+        assertTrue(health.confirmLogin(health.revision, online = true, identityMatches = true))
+        health.lost()
+        assertFalse(health.connected(identityMatches = false))
+        assertTrue(health.connected(identityMatches = true))
+    }
+
+    @Test fun onlyNewMatchingConnectionCanReplaceTheOnlineProbe() {
+        val health = XingDunIMConnectionHealth()
+        health.lost(authentication = true)
+        val before = health.revision
+        health.connected(identityMatches = false)
+        assertFalse(health.connectedSince(before))
+        health.connected(identityMatches = true)
+        assertTrue(health.connectedSince(before))
+        assertFalse(health.connectedSince(health.revision))
+        health.lost()
+        assertFalse(health.connectedSince(before))
+    }
 }

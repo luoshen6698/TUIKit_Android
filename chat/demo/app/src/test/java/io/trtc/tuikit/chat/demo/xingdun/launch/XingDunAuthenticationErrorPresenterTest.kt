@@ -6,6 +6,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class XingDunAuthenticationErrorPresenterTest {
+    @Test fun displacedSessionCannotEnterAutomaticStartupOrInteractiveRetry() {
+        assertEquals(R.string.demo_force_offline, XingDunAuthenticationErrorPresenter.startupIMFailure(6208, ""))
+        assertEquals(false, XingDunInteractiveIMLoginRetryPolicy.shouldRetry(1, 6208))
+    }
+
     @Test fun negativePrepaidArrearsUsesServiceNoticeWithoutDisplayingProviderDetails() {
         assertEquals(R.string.xingdun_enterprise_service_unavailable,
             XingDunAuthenticationErrorPresenter.im(-10108, "synthetic private provider description"))

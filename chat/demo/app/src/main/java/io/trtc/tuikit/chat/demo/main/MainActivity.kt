@@ -41,7 +41,6 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.gson.JsonObject
 import com.tencent.imsdk.v2.V2TIMConversationOperationResult
 import com.tencent.imsdk.v2.V2TIMManager
-import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import io.trtc.tuikit.chat.uikit.components.contactlist.ui.ContactFlowLauncher
 import io.trtc.tuikit.chat.uikit.components.contactlist.config.ChatContactListConfig
@@ -81,6 +80,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.activity.OnBackPressedCallback
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunRouter
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunNotificationIntentReader
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunIMConnection
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryCoordinator
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryState
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
@@ -228,28 +228,6 @@ class MainActivity : BaseActivity() {
     private val verificationUnreadCount = MutableStateFlow(0)
     private val serverGroupInvitationUnread = MutableStateFlow(XingDunGroupInvitationUnread(null, 0))
     private var mainScope: CoroutineScope? = null
-    private val imSDKListener = object : V2TIMSDKListener() {
-        override fun onConnecting() {
-            updateIMConnectionNotice(
-                IMConnectionNotice(R.string.xingdun_im_connecting_notice, warning = false),
-            )
-        }
-
-        override fun onConnectSuccess() {
-            updateIMConnectionNotice(null)
-        }
-
-        override fun onConnectFailed(code: Int, error: String?) {
-            updateIMConnectionNotice(
-                IMConnectionNotice(R.string.xingdun_im_disconnected_notice, warning = true),
-            )
-        }
-
-        override fun onUserSigExpired() {
-            XingDunCredentialRecoveryCoordinator.onUserSigExpired()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lushuState = savedInstanceState?.getBundle("lushu_state")
@@ -342,14 +320,12 @@ class MainActivity : BaseActivity() {
         if (savedInstanceState?.getBoolean("mine_drawer_open") == true) drawerHost.post { openMineDrawer() }
         XingDunRouter.markMainReady()
         XingDunRouter.consumePendingRoute()
-        V2TIMManager.getInstance().addIMSDKListener(imSDKListener)
         launcherScopeKey = XingDunSessionManager.currentUiSession()?.scopeKey
         launcherTarget = WeakReference(this)
     }
 
     override fun onDestroy() {
         if (launcherTarget?.get() === this) launcherTarget = null
-        V2TIMManager.getInstance().removeIMSDKListener(imSDKListener)
         super.onDestroy()
     }
 
@@ -387,20 +363,17 @@ class MainActivity : BaseActivity() {
             }
         }
         mainScope?.launch {
-            XingDunCredentialRecoveryCoordinator.state.collectLatest { recoveryState ->
-                when (recoveryState) {
-                    XingDunCredentialRecoveryState.REFRESHING,
-                    XingDunCredentialRecoveryState.AUTHENTICATING -> updateIMConnectionNotice(
-                        IMConnectionNotice(R.string.xingdun_im_credential_refreshing_notice, warning = true),
-                    )
-                    XingDunCredentialRecoveryState.NORMAL -> {
-                        if (imConnectionNotice?.messageResID == R.string.xingdun_im_credential_refreshing_notice) {
-                            updateIMConnectionNotice(null)
-                        }
-                    }
-                    XingDunCredentialRecoveryState.REDIRECTING -> Unit
+            combine(XingDunCredentialRecoveryCoordinator.state, XingDunCredentialRecoveryCoordinator.connection) { state, connection ->
+                when {
+                    state == XingDunCredentialRecoveryState.REFRESHING || state == XingDunCredentialRecoveryState.AUTHENTICATING ->
+                        IMConnectionNotice(R.string.xingdun_im_credential_refreshing_notice, warning = true)
+                    connection == XingDunIMConnection.CONNECTING ->
+                        IMConnectionNotice(R.string.xingdun_im_connecting_notice, warning = false)
+                    connection == XingDunIMConnection.OFFLINE ->
+                        IMConnectionNotice(R.string.xingdun_im_disconnected_notice, warning = true)
+                    else -> null
                 }
-            }
+            }.collectLatest { updateIMConnectionNotice(it) }
         }
         mainScope?.launch {
             val nativeFriendUnread=combine(contactStore.state.friendApplicationUnreadCount,LoginStore.shared.loginState.loginUserInfo) { count,profile ->

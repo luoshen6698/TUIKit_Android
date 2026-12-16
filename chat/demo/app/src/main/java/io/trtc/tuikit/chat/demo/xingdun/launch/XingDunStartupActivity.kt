@@ -339,6 +339,10 @@ class XingDunStartupActivity : AppCompatActivity() {
         if (authenticationTicket?.let { !XingDunCredentialRecoveryCoordinator.ownsAuthentication(it) } == true) {
             return@coroutineScope
         }
+        if (imLoginFailure == R.string.demo_force_offline) {
+            XingDunCredentialRecoveryCoordinator.redirectToLogin(R.string.demo_force_offline)
+            return@coroutineScope
+        }
         if (imLoginFailure != 0) {
             throw StartupRetryException(imLoginFailure)
         }

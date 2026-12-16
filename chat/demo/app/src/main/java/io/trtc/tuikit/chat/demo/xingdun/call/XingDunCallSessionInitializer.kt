@@ -17,6 +17,7 @@ import io.trtc.tuikit.atomicxcore.api.call.CallStore
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantBoundary
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryCoordinator
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -110,6 +111,9 @@ object XingDunCallSessionInitializer {
 
                     override fun onFailure(code: Int, desc: String) {
                         scope.launch {
+                            if (code == 6208 && isCurrent(attempt, sdkAppId, userId)) {
+                                XingDunCredentialRecoveryCoordinator.redirectToLogin(io.trtc.tuikit.chat.app.R.string.demo_force_offline)
+                            }
                             if (finish(attempt, false)) Log.e(TAG, "IM synchronization failed: $code")
                         }
                     }

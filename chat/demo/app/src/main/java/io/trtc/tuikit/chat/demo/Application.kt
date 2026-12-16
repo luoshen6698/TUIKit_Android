@@ -17,8 +17,6 @@ import io.trtc.tuikit.chat.uikit.components.chatsetting.config.ChatSettingAction
 import io.trtc.tuikit.chat.uikit.components.chatsetting.config.ChatSettingCustomAction
 import io.trtc.tuikit.chat.uikit.components.chatsetting.config.ChatSettingScene
 import io.trtc.tuikit.chat.app.R
-import io.trtc.tuikit.atomicxcore.api.login.LoginListener
-import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunEnterpriseAccessActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunCustomMessagePresentation
@@ -53,17 +51,6 @@ class Application : Application() {
 
     var servicesInitialized = false
         private set
-    private val loginListener by lazy {
-        object : LoginListener() {
-            override fun onKickedOffline() {
-                XingDunCredentialRecoveryCoordinator.onKickedOffline()
-            }
-
-            override fun onLoginExpired() {
-                XingDunCredentialRecoveryCoordinator.onLoginExpired()
-            }
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -127,7 +114,6 @@ class Application : Application() {
 
         XingDunReadReceiptFeatureSynchronizer.apply(XingDunSessionManager.currentEnterprise())
 
-        LoginStore.shared.addLoginListener(loginListener)
         registerEnterpriseForegroundRefresh()
     }
 

@@ -204,6 +204,10 @@ abstract class BaseLoginActivity : BaseActivity() {
                     override fun onFailure(code: Int, desc: String) {
                         runOnUiThread {
                             if (!ownsAuthenticationAttempt(ticket)) return@runOnUiThread
+                            if (code == 6208) {
+                                XingDunCredentialRecoveryCoordinator.redirectToLogin(R.string.demo_force_offline)
+                                return@runOnUiThread
+                            }
                             if (XingDunInteractiveIMLoginRetryPolicy.shouldRetry(retriesRemaining, code)) {
                                 Log.w(TAG, "IM login failed with code $code; retrying once")
                                 lifecycleScope.launch {

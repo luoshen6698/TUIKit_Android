@@ -1,0 +1,117 @@
+package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
+
+import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IMSendQueueTest {
+    private class Callback : CompletionHandler {
+        val results = mutableListOf<Int>()
+        override fun onSuccess() { results += 0 }
+        override fun onFailure(code: Int, desc: String) { results += code }
+    }
+
+    @Test fun offlineMessagesWaitForConfirmationThenDrainInOrderOnce() = runBlocking {
+        var ready = false
+        var notices = 0
+        val queue = IMSendQueue(this, { ready }, { error("unexpected renewal") }, onWaiting = { notices++ })
+        val calls = mutableListOf<Int>()
+        val callback = Callback()
+        val first = CompletableDeferred<CompletionHandler>()
+        for (i in 1..10) queue.submit("same", callback) {
+            calls += i
+            if (i == 1) first.complete(it) else it.onSuccess()
+        }
+        yield()
+        assertEquals(1, notices)
+        queue.resume()
+        yield()
+        assertTrue(calls.isEmpty())
+        ready = true
+        queue.resume()
+        val sdk = withTimeout(1000) { first.await() }
+        queue.submit("other", callback) { calls += 11; it.onSuccess() }
+        yield()
+        assertEquals(listOf(1, 11), calls)
+        sdk.onSuccess()
+        sdk.onFailure(6014, "")
+        withTimeout(1000) { while (callback.results.size < 11) yield() }
+        assertEquals(listOf(1, 11) + (2..10), calls)
+        assertEquals(List(11) { 0 }, callback.results)
+        queue.close()
+    }
+
+    @Test fun onlyExplicitLoginRejectionsPermitOneReplay() = runBlocking {
+        for (code in listOf(6014, 6206, 6026, 70001, 7501, 6208, 20007, 20009, 20010, 6012, -1)) {
+            val callback = Callback()
+            val renewals = mutableListOf<Int>()
+            var attempts = 0
+            lateinit var queue: IMSendQueue
+            queue = IMSendQueue(this, { true }, { renewals += it; queue.resume() })
+            queue.submit("chat", callback) { attempts++; it.onFailure(code, "") }
+            withTimeout(1000) { while (callback.results.isEmpty()) yield() }
+            val retry = code in listOf(6014, 6206, 6026, 70001, 7501)
+            assertEquals(if (retry) 2 else 1, attempts)
+            assertEquals(if (retry || code == 6208) List(attempts) { code } else emptyList(), renewals)
+            assertEquals(listOf(code), callback.results)
+            queue.close()
+        }
+    }
+
+    @Test fun logoutDropsWaitingAndLateCallbacks() = runBlocking {
+        val reply = CompletableDeferred<CompletionHandler>()
+        val callback = Callback()
+        var sends = 0
+        val queue = IMSendQueue(this, { true }, { error("departed login") })
+        queue.submit("chat", callback) { sends++; reply.complete(it) }
+        queue.submit("chat", callback) { sends++ }
+        val first = withTimeout(1000) { reply.await() }
+        queue.close()
+        first.onFailure(6014, "")
+        queue.resume()
+        yield()
+        assertEquals(1, sends)
+        assertTrue(callback.results.isEmpty())
+        assertFalse(queue.submit("chat", callback) { sends++ })
+        assertEquals(1, sends)
+    }
+
+    @Test fun lostAcknowledgementDoesNotReplay() = runBlocking {
+        var sends = 0
+        val callback = Callback()
+        val queue = IMSendQueue(this, { true }, { error("unknown delivery") }, timeoutMillis = 25)
+        queue.submit("chat", callback) { sends++ }
+        withTimeout(1000) { while (callback.results.isEmpty()) yield() }
+        assertEquals(1, sends)
+        assertEquals(listOf(-1), callback.results)
+        queue.close()
+    }
+
+    @Test fun authenticationFailureWaitsForVerifiedRecoveryBeforeNextSend() = runBlocking {
+        var ready = true
+        val calls = mutableListOf<Int>()
+        val callback = Callback()
+        val queue = IMSendQueue(this, { ready }, { ready = false })
+        queue.submit("chat", callback) {
+            calls += 1
+            if (calls.size == 1) it.onFailure(6206, "") else it.onSuccess()
+        }
+        queue.submit("chat", callback) { calls += 2; it.onSuccess() }
+        yield()
+        queue.resume()
+        yield()
+        assertEquals(listOf(1), calls)
+        ready = true
+        queue.resume()
+        withTimeout(1000) { while (callback.results.size < 2) yield() }
+        assertEquals(listOf(1, 1, 2), calls)
+        assertEquals(listOf(0, 0), callback.results)
+        queue.close()
+    }
+}

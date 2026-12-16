@@ -119,3 +119,39 @@ internal object XingDunLaunchRecoveryPolicy {
     fun shouldRecover(autoRestoreAllowed: Boolean, hasBusinessSession: Boolean, hasStoredSession: Boolean): Boolean =
         autoRestoreAllowed && (hasBusinessSession || hasStoredSession)
 }
+
+internal enum class XingDunIMConnection { CONNECTING, OFFLINE, ONLINE }
+
+/** A transport callback alone cannot clear a credential rejection or a newer disconnect. */
+internal class XingDunIMConnectionHealth {
+    var revision = 0L
+        private set
+    var disconnected = false
+        private set
+    private var connectedRevision = -1L
+    var needsLogin = false
+        private set
+
+    fun lost(authentication: Boolean = false) {
+        revision++
+        disconnected = true
+        needsLogin = needsLogin || authentication
+    }
+
+    fun connected(identityMatches: Boolean): Boolean {
+        revision++
+        if (identityMatches) connectedRevision = revision
+        if (identityMatches && !needsLogin) disconnected = false
+        return identityMatches && !disconnected
+    }
+
+    fun connectedSince(beforeLogin: Long): Boolean =
+        connectedRevision > beforeLogin && connectedRevision == revision
+
+    fun confirmLogin(probeRevision: Long, online: Boolean, identityMatches: Boolean): Boolean {
+        if (revision != probeRevision || !online || !identityMatches) return false
+        needsLogin = false
+        disconnected = false
+        return true
+    }
+}

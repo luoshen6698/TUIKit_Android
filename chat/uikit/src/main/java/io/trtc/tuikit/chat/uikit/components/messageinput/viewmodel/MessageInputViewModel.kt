@@ -83,6 +83,7 @@ class MessageInputViewModel(
     val conversationListStore: ConversationListStore = ConversationListStore.create()
 ) : ViewModel() {
 
+    private val sendQueue = IMSendQueue.current
     private var currentConversationTitle: String? = null
     private val attachmentFileResolver = MessageInputAttachmentFileResolver()
     private val audioTranscriber = AudioTranscriber()
@@ -97,6 +98,7 @@ class MessageInputViewModel(
         get() = messageInputConfig.canMentionAll
 
     init {
+        sendQueue?.checkConnection()
         conversationListStore.getConversationInfo(conversationID, object : GetConversationInfoCompletionHandler {
             override fun onSuccess(conversationInfo: ConversationInfo) {
                 _conversationInfo.value = conversationInfo
@@ -305,6 +307,19 @@ class MessageInputViewModel(
         )
     }
 
+    private fun submitMessage(payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler): Boolean {
+        val queue = sendQueue
+        if (queue == null) {
+            if (IMSendQueue.current != null) {
+                callback.onFailure(-1, "Session changed")
+                return false
+            }
+            messageInputStore.sendMessage(payload, option, callback)
+            return true
+        }
+        return queue.submit(conversationID, callback) { messageInputStore.sendMessage(payload, option, it) }
+    }
+
     fun sendTextMessage(
         context: Context?,
         text: String,
@@ -335,7 +350,7 @@ class MessageInputViewModel(
             atUserList = mentionList.map { it.userID }.takeIf { it.isNotEmpty() },
             quotedMessage = quotedMessage
         )
-        messageInputStore.sendMessage(payload, option, object : CompletionHandler {
+        return submitMessage(payload, option, object : CompletionHandler {
             override fun onSuccess() {
                 onSuccess?.invoke()
             }
@@ -344,7 +359,6 @@ class MessageInputViewModel(
                 context?.let { showSendFailed(it) }
             }
         })
-        return true
     }
 
     fun sendFaceMessage(
@@ -367,7 +381,7 @@ class MessageInputViewModel(
             payload = payload,
             quotedMessage = quotedMessage
         )
-        messageInputStore.sendMessage(payload, option, object : CompletionHandler {
+        submitMessage(payload, option, object : CompletionHandler {
             override fun onSuccess() {
                 onSuccess?.invoke()
             }
@@ -409,13 +423,15 @@ class MessageInputViewModel(
                 imageHeight = prepared.height
             )
             val option = createSendMessageOption(context, payload)
-            messageInputStore.sendMessage(payload, option, object : CompletionHandler {
-                override fun onSuccess() {}
+            withContext(Dispatchers.Main.immediate) {
+                submitMessage(payload, option, object : CompletionHandler {
+                    override fun onSuccess() {}
 
-                override fun onFailure(code: Int, desc: String) {
-                    showSendFailed(context)
-                }
-            })
+                    override fun onFailure(code: Int, desc: String) {
+                        showSendFailed(context)
+                    }
+                })
+            }
         }
     }
 
@@ -466,7 +482,7 @@ class MessageInputViewModel(
                 val option = createSendMessageOption(context, payload)
                 // Preparation stays on IO; serialize send-begin with SDK callbacks on Main.
                 withContext(Dispatchers.Main.immediate) {
-                    messageInputStore.sendMessage(payload, option, object : CompletionHandler {
+                    submitMessage(payload, option, object : CompletionHandler {
                         override fun onSuccess() {
                             Log.i(TAG, "send video message success.")
                         }
@@ -632,13 +648,15 @@ class MessageInputViewModel(
                 fileSize = file.fileSize.toInt()
             )
             val option = createSendMessageOption(context, payload)
-            messageInputStore.sendMessage(payload, option, object : CompletionHandler {
-                override fun onSuccess() {}
+            withContext(Dispatchers.Main.immediate) {
+                submitMessage(payload, option, object : CompletionHandler {
+                    override fun onSuccess() {}
 
-                override fun onFailure(code: Int, desc: String) {
-                    showSendFailed(context)
-                }
-            })
+                    override fun onFailure(code: Int, desc: String) {
+                        showSendFailed(context)
+                    }
+                })
+            }
         }
     }
 
@@ -652,7 +670,7 @@ class MessageInputViewModel(
             duration = duration
         )
         val option = createSendMessageOption(null, payload)
-        messageInputStore.sendMessage(payload, option, object : CompletionHandler {
+        submitMessage(payload, option, object : CompletionHandler {
             override fun onSuccess() {
                 Log.i(TAG, "send audio message success.")
             }
