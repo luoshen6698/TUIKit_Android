@@ -16,10 +16,13 @@ interface MessageInputConfigProtocol {
         get() = 60 * 1000
     val actionCustomizer: MessageInputActionCustomizer?
         get() = null
+    val groupCallRecipients: ((String, String) -> List<String>)?
+        get() = null
     fun transformOutgoingText(text: String): String = text
 }
 
 class ChatMessageInputConfig : MessageInputConfigProtocol {
+    override var groupCallRecipients: ((String, String) -> List<String>)? = null
 
     private var _isShowAudioRecorder: Boolean? = null
     private var _isShowPhotoTaker: Boolean? = null

@@ -10,6 +10,18 @@ import org.junit.Test
 
 class XingDunRuntimeFeaturePolicyTest {
     @Test
+    fun pilotOnlyCallsTheOtherTwoTestMembersInOneTenantAndGroup() {
+        val config = "@TGS#qa,xd_xyf01_1,xd_xyf01_2,xd_xyf01_3"
+        fun peers(value: String = config, company: String = "xyf01", sdk: Int = 20046728,
+                  self: String = "xd_xyf01_2", group: String = "@TGS#qa") =
+            XingDunRuntimeFeaturePolicy.pilotPeers(value, company, sdk, self, group)
+        org.junit.Assert.assertEquals(listOf("xd_xyf01_1", "xd_xyf01_3"), peers())
+        listOf(peers(""), peers(company = "other"), peers(sdk = 1), peers(self = "xd_xyf01_4"),
+            peers(group = "other"), peers(config.dropLast(1) + "2"), peers(config + ",xd_xyf01_4"))
+            .forEach { org.junit.Assert.assertNull(it) }
+    }
+
+    @Test
     fun `enabled bootstrap value enables redpacket`() {
         val features = XingDunFeatures(redpacket = true, groupCall = true)
 

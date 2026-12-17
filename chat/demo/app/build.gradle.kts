@@ -141,6 +141,9 @@ android {
         buildConfigField("String", "XINGDUN_RELEASE_CHANNEL", "\"$clientReleaseChannel\"")
         // Vendor manifests require these placeholders. Unconfigured debug builds use non-routable
         // values; push-enabled release builds are blocked by verifyReleaseConfiguration.
+        val groupCallPilot = providers.environmentVariable("XINGDUN_GROUP_CALL_PILOT").orNull.orEmpty()
+        require(groupCallPilot.matches(Regex("[A-Za-z0-9@#_,.-]*"))) { "Invalid group call pilot" }
+        buildConfigField("String", "XINGDUN_GROUP_CALL_PILOT", "\"$groupCallPilot\"")
         manifestPlaceholders["XINGDUN_RELEASE_CHANNEL"] = clientReleaseChannel
         manifestPlaceholders["HONOR_APPID"] = honorAppId.ifBlank { "0" }
         manifestPlaceholders["VIVO_APPID"] = vivoAppId.ifBlank { "0" }

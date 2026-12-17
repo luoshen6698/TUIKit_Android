@@ -551,6 +551,13 @@ class MessageInputViewModel(
             val selfUserId = LoginStore.shared.loginState.loginUserInfo.value?.userID.orEmpty()
             val candidates = groupMemberStore.state.memberList.value
                 .filter { it.userID.isNotEmpty() && it.userID != selfUserId }
+            messageInputConfig.groupCallRecipients?.let { select ->
+                val allowed = select(groupId, selfUserId)
+                if (allowed.isNotEmpty() && candidates.map { it.userID }.toSet() == allowed.toSet()) {
+                    AtomicCallEventPublisher.publishStartCall(participantIds = allowed, mediaType = mediaType, chatGroupId = groupId)
+                }
+                return@launch
+            }
             if (candidates.isEmpty()) {
                 return@launch
             }

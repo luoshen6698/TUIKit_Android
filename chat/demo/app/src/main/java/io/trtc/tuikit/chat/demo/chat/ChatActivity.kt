@@ -374,6 +374,11 @@ class ChatActivity : BaseActivity() {
         val isC2CConversation = conversationID.startsWith(C2C_CONVERSATION_ID_PREFIX)
         val isGroupConversation = conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)
         chatTitleIcon.visibility = if (isGroupConversation) View.VISIBLE else View.GONE
+        val session = XingDunSessionManager.currentSession()
+        val pilotPeers = session?.let {
+            XingDunRuntimeFeaturePolicy.pilotPeers(io.trtc.tuikit.chat.app.BuildConfig.XINGDUN_GROUP_CALL_PILOT,
+                it.companyCode, it.sdkAppId, it.timUserId, getGroupID(conversationID))
+        }
         val featureAvailability = XingDunRuntimeFeaturePolicy.chatAvailability(
             features = XingDunSessionManager.currentUiSession()?.features,
             isDirectConversation = isC2CConversation,
@@ -397,10 +402,18 @@ class ChatActivity : BaseActivity() {
         })
         configureBusinessMessageActions(messageListConfig)
         messageInputConfig = ChatMessageInputConfig(
-            isShowAudioCall = featureAvailability.audioCall,
-            isShowVideoCall = featureAvailability.videoCall,
+            isShowAudioCall = featureAvailability.audioCall || (pilotPeers != null && session?.features?.audioCall == true),
+            isShowVideoCall = featureAvailability.videoCall || (pilotPeers != null && session?.features?.videoCall == true),
             canMentionAll = !isGroupConversation,
         )
+        if (pilotPeers != null) {
+            messageInputConfig.groupCallRecipients = { group, self ->
+                val live = XingDunSessionManager.currentSession()
+                if (live == null || live.timUserId != self || live.timUserId != session?.timUserId) emptyList()
+                else XingDunRuntimeFeaturePolicy.pilotPeers(io.trtc.tuikit.chat.app.BuildConfig.XINGDUN_GROUP_CALL_PILOT,
+                    live.companyCode, live.sdkAppId, self, group).orEmpty()
+            }
+        }
         messageInputConfig.transformOutgoingText(XingDunEmojiCompatibility::transformOutgoingText)
         configureMessageInputActions(messageInputConfig, isC2CConversation, featureAvailability.redpacket)
 

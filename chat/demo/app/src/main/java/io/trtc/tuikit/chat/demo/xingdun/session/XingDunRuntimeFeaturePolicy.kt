@@ -10,6 +10,17 @@ internal data class XingDunChatFeatureAvailability(
 )
 
 internal object XingDunRuntimeFeaturePolicy {
+    // An empty build setting disables the pilot, independently of normal rollout.
+    fun pilotPeers(config: String, company: String, sdk: Int, self: String, group: String?): List<String>? {
+        if (company != "xyf01" || sdk != 20046728 || group.isNullOrBlank()) return null
+        val fields = config.split(',')
+        if (fields.size != 4 || fields.first() != group) return null
+        val users = fields.drop(1)
+        if (self !in users || users.distinct().size != 3 ||
+            users.any { !it.matches(Regex("xd_xyf01_[0-9]+")) }) return null
+        return users.filterNot { it == self }
+    }
+
     fun redpacketEnabled(features: XingDunFeatures?): Boolean = features?.redpacket == true
 
     fun chatAvailability(
