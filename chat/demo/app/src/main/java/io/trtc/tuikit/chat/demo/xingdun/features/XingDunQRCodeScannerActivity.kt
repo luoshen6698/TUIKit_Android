@@ -50,11 +50,21 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
     private lateinit var overlay: XingDunQRCodeOverlayView
     private lateinit var permissionPanel: LinearLayout
     private lateinit var torchButton: ImageView
+    private lateinit var cameraAction: TextView
+    private var scanning = false
+    private var requestedScan = false
+    private var needsSettings = false
     private var torchEnabled = false
     private var emitted = false
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else showPermissionPanel()
+        if (granted) {
+            startCamera()
+        } else {
+            requestedScan = false
+            needsSettings = !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            showPermissionPanel()
+        }
     }
 
     private val galleryPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -73,26 +83,41 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (isFinishing) return
+        requestedScan = savedInstanceState?.getBoolean("requestedScan") == true
+        needsSettings = savedInstanceState?.getBoolean("needsSettings") == true
         buildScanner()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            startCamera()
-        } else {
-            cameraPermission.launch(Manifest.permission.CAMERA)
+        showPermissionPanel()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("requestedScan", requestedScan)
+        outState.putBoolean("needsSettings", needsSettings)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun cameraGranted() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestScan() {
+        requestedScan = true
+        when {
+            cameraGranted() -> startCamera()
+            needsSettings -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            else -> cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::scanner.isInitialized &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
-            !emitted
-        ) {
-            startCamera()
-        }
+        if (!::scanner.isInitialized || emitted) return
+        if (requestedScan && cameraGranted()) startCamera() else showPermissionPanel()
     }
 
     override fun onPause() {
-        if (::scanner.isInitialized) scanner.pause()
+        if (::scanner.isInitialized) {
+            scanning = false
+            scanner.pause()
+        }
         super.onPause()
     }
 
@@ -187,7 +212,7 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
             cornerRadius = 18.dp().toFloat()
         }
         addView(TextView(context).apply {
-            setText(R.string.xingdun_qr_camera_unavailable)
+            setText(R.string.xingdun_scan_qr)
             textSize = 19f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -201,7 +226,7 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
             setPadding(0, 10.dp(), 0, 18.dp())
         })
         addView(TextView(context).apply {
-            setText(R.string.xingdun_open_system_settings)
+            cameraAction = this
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -211,15 +236,24 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
             }
             isClickable = true
             isFocusable = true
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            }
+            setOnClickListener { requestScan() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 48.dp()))
+        addView(TextView(context).apply {
+            setText(R.string.xingdun_scan_from_gallery)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            isFocusable = true
+            setOnClickListener { galleryPicker.launch("image/*") }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 48.dp()))
         visibility = View.GONE
     }
 
     private fun startCamera() {
-        if (!::scanner.isInitialized || emitted) return
+        if (!::scanner.isInitialized || !requestedScan || !cameraGranted() || emitted || scanning) return
+        scanning = true
+        needsSettings = false
+        torchButton.visibility = View.VISIBLE
         permissionPanel.visibility = View.GONE
         scanner.visibility = View.VISIBLE
         overlay.setCameraAvailable(true)
@@ -227,7 +261,10 @@ class XingDunQRCodeScannerActivity : BaseActivity() {
     }
 
     private fun showPermissionPanel() {
-        scanner.pause()
+        if (scanning) scanner.pause()
+        scanning = false
+        torchButton.visibility = View.INVISIBLE
+        cameraAction.setText(if (needsSettings && !cameraGranted()) R.string.xingdun_open_system_settings else R.string.xingdun_qr_start_camera)
         scanner.visibility = View.INVISIBLE
         overlay.setCameraAvailable(false)
         permissionPanel.visibility = View.VISIBLE

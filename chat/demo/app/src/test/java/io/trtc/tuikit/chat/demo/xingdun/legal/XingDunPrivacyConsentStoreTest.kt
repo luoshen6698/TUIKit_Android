@@ -21,7 +21,7 @@ class XingDunPrivacyConsentStoreTest {
 
     @Test fun outdatedOrDamagedReceiptRequiresConsentAgain() {
         val receipt = File(temporary.root, "xingdun-privacy-consent")
-        for (value in listOf("", "2026.10.01", "2026.10.0", "true")) {
+        for (value in listOf("", "2026.11.16", "2026.10.01", "2026.10.0", "true")) {
             receipt.writeText(value)
             assertFalse(XingDunPrivacyConsentStore(temporary.root).hasConsent())
         }

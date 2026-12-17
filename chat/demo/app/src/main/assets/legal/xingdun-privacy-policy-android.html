@@ -21,7 +21,7 @@ a:focus-visible{outline:2px solid #2d56b7;outline-offset:3px}
 <body><main><article>
 <header>
 <h1>叙音坊隐私政策</h1>
-<p class="meta">更新及生效日期 <time datetime="2026-11-16">2026-11-16</time></p>
+<p class="meta">更新及生效日期 <time datetime="2026-12-17">2026-12-17</time></p>
 <p class="meta">鹰潭得时利商贸有限公司</p>
 <p>本政策适用于叙音坊应用及配套官网，Android 包名为 com.xuyinfang.app。鹰潭得时利商贸有限公司是服务提供者和个人信息处理者。请在应用内阅读后作出选择，访问网页不代表同意应用内的处理。</p>
 <p class="related"><a href="xingdun-user-agreement-android.html">用户协议</a> · <a hreflang="en" href="xingdun-privacy-policy-en.html">English</a></p>
@@ -38,12 +38,13 @@ a:focus-visible{outline:2px solid #2d56b7;outline-offset:3px}
 <p><strong>旅行互动。</strong> 您主动发布评论、回复、点赞或举报时，处理相应内容、互动状态和举报材料，用于展示、反馈和治理。公开发布前请确认可见范围，避免披露他人私人行程或联系方式。</p>
 <p><strong>途友与小队。</strong> 搜索、验证和管理联系人或群组时，处理应用内账号标识、验证申请、群组资料及成员关系。Android 应用内名册使用服务内关系数据，不读取设备通讯录。</p>
 <p><strong>消息及通话。</strong> 发送消息时处理内容、附件、收发账号、时间和投递状态，以便传输、预览、同步及管理消息。使用音视频通话时处理账号标识、通话信令、通话状态、授权的音视频流及必要质量日志。适用的通话字幕功能使用对应音频生成文本。</p>
+<p><strong>扫码时的传感器信息。</strong> 在您开启相机扫码并授权后，扫码组件通过 Android 系统方向监听接口查询特定类型传感器列表（加速度传感器列表），读取默认加速度传感器的方向变化数据，用于调整取景画面方向。此信息仅在本机处理，不保存、不上传。退出扫码或切换到后台时停止监听。从相册识别二维码无需启动相机或方向监听。</p>
 <p><strong>反馈及安全。</strong> 处理您提供的账号、联系方式、问题说明、举报证据和主动附加的文件。按需处理设备型号、系统与应用版本、网络状态、IP 地址及必要故障日志，用于排查、兼容、安全和异常处置。</p>
 </section>
 <section id="section-3">
 <h2>3. 系统权限及拒绝方式</h2>
 <p>系统权限由您独立管理，可在系统的「应用 → 叙音坊 → 权限」或通知设置中查看和撤回。拒绝权限会限制需要该权限的功能。</p>
-<p><strong>相机。</strong> 主动扫码、拍摄或接听、发起视频通话时使用。<strong>麦克风。</strong> 主动录制语音消息或进行音视频通话时使用。</p>
+<p><strong>相机。</strong> 由您主动开启相机扫码、拍摄或接听、发起视频通话时使用。进入“扫一扫”页面后，点击“开启相机扫码”才会请求相机权限。您可拒绝并改从相册选图，或返回其他功能。<strong>麦克风。</strong> 主动录制语音消息或进行音视频通话时使用。</p>
 <p><strong>照片、媒体和文件。</strong> 按系统版本在您选择发送、打开、下载或保存内容时使用。<strong>蓝牙。</strong> 在需要连接通话音频设备时使用。</p>
 <p><strong>通知、全屏来电和悬浮窗。</strong> 用于显示消息、来电和返回通话入口，受系统及设备设置控制。路书地图浏览不申请设备定位。</p>
 </section>
@@ -57,11 +58,11 @@ a:focus-visible{outline:2px solid #2d56b7;outline-offset:3px}
 <h2>5. 第三方SDK、共享与公开展示</h2>
 <p>以下组件按实际版本、功能触发条件与设备配置使用。授权一个功能不意味着同时启用所有组件。</p>
 <h3>腾讯云即时通信 IM 及连接组件</h3>
-<p><strong>提供方。</strong> 腾讯云计算（北京）有限责任公司。<strong>相关组件。</strong> IM SDK、TUIKit、TUICore、TIMQUIC。<strong>用途与场景。</strong> 建立已登录的通信会话，管理会话与关系链，传输及同步消息。<strong>信息。</strong> 账号标识、消息和附件、关系数据、设备和网络信息及必要连接日志。<a href="https://cloud.tencent.com/document/product/269/58094">查看 IM SDK 个人信息保护规则</a></p>
+<p><strong>提供方。</strong> 腾讯云计算（北京）有限责任公司。<strong>相关组件。</strong> IM SDK、TUIKit、TUICore、TIMQUIC。<strong>用途与场景。</strong> 建立已登录的通信会话，管理会话与关系链，传输及同步消息。<strong>信息。</strong> 账号标识、消息和附件、关系数据及必要连接日志。<strong>处理方式与范围。</strong> 您同意本政策后，SDK 在初始化和通信过程中调用 Android 系统接口读取设备型号、操作系统版本，用于选择厂商推送通道及系统兼容适配，并读取网络连接状态和网络类型（Wi-Fi、4G、5G 等），用于网络切换判断和断线重连。保持登录时，后台连接恢复也会根据网络连接状态进行。通信时服务器可获取连接的 IP 地址，用于消息传输和连接故障排查。<a href="https://cloud.tencent.com/document/product/269/58094">查看 IM SDK 个人信息保护规则</a></p>
 <h3>腾讯云实时音视频 TRTC</h3>
-<p><strong>开发方。</strong> 深圳市腾讯计算机系统有限公司。<strong>相关组件。</strong> TRTC 及通话引擎。<strong>用途与场景。</strong> 发起、接听和维持通话，诊断质量问题。<strong>信息。</strong> 通话标识、信令、授权的音视频数据、网络设备信息及质量日志。字幕能力启用时还会处理相应音频与文本。<a href="https://cloud.tencent.com/document/product/647/57574">查看 TRTC SDK 个人信息保护规则</a></p>
+<p><strong>开发方。</strong> 深圳市腾讯计算机系统有限公司。<strong>相关组件。</strong> TRTC 及通话引擎。<strong>用途与场景。</strong> 发起、接听和维持通话，诊断质量问题。<strong>信息。</strong> 通话标识、信令、授权的音视频数据、设备型号、操作系统版本、系统属性、Wi-Fi 状态、IP 地址和通话质量日志，用于设备兼容和连接质量优化。视频通话时通过系统接口读取加速度传感器数据，在本机判断横竖屏方向，适配视频画面。字幕能力启用时还会处理相应音频与文本。<a href="https://cloud.tencent.com/document/product/647/57574">查看 TRTC SDK 个人信息保护规则</a></p>
 <h3>ZXing 条码识别</h3>
-<p><strong>相关组件。</strong> ZXing 和 JourneyApps Android 集成组件。<strong>用途与场景。</strong> 打开扫码并允许相机后在设备端识别。<strong>信息。</strong> 扫码图像和识别结果。您主动打开链接或提交结果时，所选功能按其用途处理结果。</p>
+<p><strong>相关组件。</strong> ZXing 和 JourneyApps Android 集成组件。<strong>用途与场景。</strong> 打开扫码并允许相机后在设备端识别。<strong>信息。</strong> 扫码图像和识别结果。相机扫码时，JourneyApps 通过系统方向监听接口查询加速度传感器列表，在本地处理方向数据以适配取景方向，详见第 2 节。您主动打开链接或提交结果时，所选功能按其用途处理结果。</p>
 <h3>腾讯开源 MMKV</h3>
 <p><strong>用途与场景。</strong> 在应用运行和保存设置时提供设备端键值存储。<strong>信息。</strong> 相应本地应用状态及设置，由使用此组件的应用功能管理。</p>
 <h3>腾讯云即时通信推送 TIMPush（Android）</h3>

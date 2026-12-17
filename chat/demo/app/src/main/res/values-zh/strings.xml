@@ -663,8 +663,8 @@
     <string name="xingdun_qr_scan_prompt">将二维码放入框内</string>
     <string name="xingdun_qr_center_hint">将二维码置于画面中央，也可从相册选择</string>
     <string name="xingdun_qr_flashlight">闪光灯</string>
-    <string name="xingdun_qr_camera_unavailable">无法使用相机</string>
-    <string name="xingdun_qr_camera_permission_hint">请在系统设置中允许本应用访问相机后返回重试。</string>
+    <string name="xingdun_qr_start_camera">开启相机扫码</string>
+    <string name="xingdun_qr_camera_permission_hint">相机用于识别途友或小队二维码。扫码时，系统会在本机查询加速度传感器列表，判断屏幕方向以调整取景。选择相册图片无需开启相机。</string>
     <string name="xingdun_cancel">取消</string>
     <string name="xingdun_delete_conversation_title">删除会话</string>
     <string name="xingdun_delete_conversation_message">请选择删除方式。保留记录时仍可在重新发起会话后看到历史；清空记录将删除本地与云端聊天内容且不可恢复。</string>

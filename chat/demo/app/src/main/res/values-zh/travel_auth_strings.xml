@@ -23,7 +23,7 @@
     <string name="ta_already_account">已有账号？</string>
     <string name="ta_no_account">还没有账号？</string>
     <string name="ta_password_label">密码（至少6位）</string>
-    <string name="ta_first_privacy_body">使用前，请先阅读下方《用户协议》和《隐私政策》。\n\n为提供旅行规划、同行协作和通讯服务，我们会处理账号信息及您主动提交的行程、消息、文件等内容。相机、麦克风和相册等权限仅在使用相关功能时申请。隐私政策说明了信息处理规则、第三方 SDK 和您的个人信息权利。\n\n您同意后才会启动通讯服务；如不同意，可选择退出。</string>
+    <string name="ta_first_privacy_body">请阅读《用户协议》和《隐私政策》。我们会处理账号信息和您提交的行程、消息及文件。同意后，腾讯云即时通信 SDK 会通过系统接口读取设备型号、系统版本和网络连接状态，用于推送适配和断线重连。\n\n开启相机扫码后，扫码组件会在本机查询加速度传感器列表并感知方向，用于调整取景。相机、麦克风等权限按需申请。您可以拒绝并退出。</string>
     <string name="ta_invite_required">邀请码（必填）</string>
     <string name="ta_invite_missing">请输入邀请码。</string>
     <string name="xingdun_registration_closed">本企业已关闭自助注册，请联系管理员。已有账号可继续登录。</string>

@@ -670,8 +670,8 @@
     <string name="xingdun_qr_scan_prompt">Place the QR code inside the frame</string>
     <string name="xingdun_qr_center_hint">Place the QR code in the center, or choose one from Photos.</string>
     <string name="xingdun_qr_flashlight">Flashlight</string>
-    <string name="xingdun_qr_camera_unavailable">Camera unavailable</string>
-    <string name="xingdun_qr_camera_permission_hint">Allow camera access in system settings, then return and try again.</string>
+    <string name="xingdun_qr_start_camera">Start camera scan</string>
+    <string name="xingdun_qr_camera_permission_hint">Use the camera to scan a companion or group QR code. During scanning, Android checks the accelerometer list and orientation on this device to align the preview. You can choose a photo without camera access.</string>
     <string name="xingdun_cancel">Cancel</string>
     <string name="xingdun_delete_conversation_title">Delete conversation</string>
     <string name="xingdun_delete_conversation_message">Choose how to delete it. Keeping the history lets you see it again after reopening the chat. Clearing it deletes local and cloud chat history and cannot be undone.</string>
