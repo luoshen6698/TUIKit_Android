@@ -16,4 +16,6 @@
     <item name="pv_phone" type="id" />
     <item name="pv_stealth" type="id"/>
     <item name="pv_email" type="id" />
+    <string name="pv_auto_accept_friends">Automatically accept friend requests</string>
+    <item name="pv_auto_accept_friends" type="id"/>
 </resources>

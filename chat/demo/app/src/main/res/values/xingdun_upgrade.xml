@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="xingdun_reset_code_requested">If this contact is eligible, a verification code will be sent. Complete verification within %1$d minutes.</string>
-    <string name="xingdun_profile_privacy_title">Profile visibility</string>
+    <string name="xingdun_profile_privacy_title">Privacy settings</string>
     <string name="xingdun_privacy_account">Show account</string>
     <string name="xingdun_privacy_phone">Show phone number</string>
     <string name="xingdun_privacy_email">Show email address</string>

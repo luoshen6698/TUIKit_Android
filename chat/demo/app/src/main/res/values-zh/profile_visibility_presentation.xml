@@ -5,4 +5,5 @@
     <string name="pv_basic">基本资料</string>
     <string name="pv_contact">联系方式</string>
     <string name="pv_auto_save">更改后自动保存</string>
+    <string name="pv_auto_accept_friends">自动通过好友申请</string>
 </resources>

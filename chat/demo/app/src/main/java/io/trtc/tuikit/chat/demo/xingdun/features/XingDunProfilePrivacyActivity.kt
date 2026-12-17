@@ -102,6 +102,7 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
             Triple("account", R.string.xingdun_privacy_account, R.drawable.xingdun_ic_settings_account),
             Triple("signature", R.string.xingdun_privacy_signature, R.drawable.xingdun_ic_mine_feedback),
             Triple("birthday", R.string.xingdun_privacy_birthday, R.drawable.pv_calendar),
+            Triple("auto_accept_friends", R.string.pv_auto_accept_friends, R.drawable.xingdun_ic_mine_privacy),
             Triple("stealth", R.string.pv_stealth, R.drawable.xingdun_ic_mine_privacy),
         ))
         addGroup(content, R.string.pv_contact, listOf(
@@ -212,6 +213,7 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
                     "account" -> R.id.pv_account
                     "signature" -> R.id.pv_signature
                     "birthday" -> R.id.pv_birthday
+                    "auto_accept_friends" -> R.id.pv_auto_accept_friends
                     "stealth" -> R.id.pv_stealth
                     "phone" -> R.id.pv_phone
                     else -> R.id.pv_email
@@ -229,6 +231,7 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
                 stealth = control
                 control.setOnClickListener { saveStealth(control.isChecked) }
             } else {
+                if (field == "auto_accept_friends") row.visibility = View.GONE
                 switches[field] = control
                 control.setOnCheckedChangeListener { _, visible -> if (!rendering) update(field, visible) }
             }
@@ -317,7 +320,8 @@ class XingDunProfilePrivacyActivity : BaseActivity() {
                 rendering = true
                 switches.forEach { (key, control) ->
                     control.isChecked = XingDunProfileVisibility.visible(policy, key)
-                    control.isEnabled = true
+                    control.isEnabled = policy.has(key)
+                    if (key == "auto_accept_friends") (control.parent as View).visibility = if (policy.has(key)) View.VISIBLE else View.GONE
                 }
                 rendering = false
                 showState(when {

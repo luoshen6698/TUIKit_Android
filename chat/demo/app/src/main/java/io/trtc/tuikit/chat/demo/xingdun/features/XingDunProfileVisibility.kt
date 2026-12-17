@@ -17,6 +17,12 @@ internal object XingDunProfileVisibility {
         require(fields.all { key -> policy[key]?.let { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean } == true })
         val synced = response.get("synced")
         require(synced != null && synced.isJsonPrimitive && synced.asJsonPrimitive.isBoolean)
-        return policy.deepCopy() to synced.asBoolean
+        val settings = policy.deepCopy()
+        settings.remove("auto_accept_friends")
+        response.get("auto_accept_friends")?.let {
+            require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean)
+            settings.addProperty("auto_accept_friends", it.asBoolean)
+        }
+        return settings to synced.asBoolean
     }
 }
