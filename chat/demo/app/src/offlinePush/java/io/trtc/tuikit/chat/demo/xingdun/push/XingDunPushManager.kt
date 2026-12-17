@@ -198,10 +198,11 @@ object XingDunPushManager {
         leavingSession = false
     }
 
-    /** OPPO renders its own background notification; avoid a second SDK-delivered alert. */
+    /** Registered OPPO and Honor devices render their own background notifications; avoid a second SDK-delivered alert. */
     fun preferVendorBackgroundNotification(): Boolean {
-        if (BuildConfig.XINGDUN_RELEASE_CHANNEL != "oppo" ||
-            !Build.MANUFACTURER.equals("OPPO", ignoreCase = true)) return false
+        if (!XingDunPushRegistrationGate.vendorRendersBackgroundAlerts(
+                BuildConfig.XINGDUN_RELEASE_CHANNEL, Build.MANUFACTURER
+            )) return false
         val session = XingDunSessionManager.currentSession() ?: return false
         val attempt = registrationGate.registeredAttempt(identity(session)) ?: return false
         return isActive(attempt)

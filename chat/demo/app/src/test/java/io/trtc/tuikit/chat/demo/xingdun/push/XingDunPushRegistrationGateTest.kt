@@ -13,6 +13,16 @@ import org.junit.Test
 
 class XingDunPushRegistrationGateTest {
     @Test
+    fun vendorAlertRequiresMatchingDeviceAndPackagedPushChannel() {
+        assertTrue(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("universal", "HONOR"))
+        assertTrue(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("honor", "Honor"))
+        assertTrue(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("oppo", "OPPO"))
+        assertFalse(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("xiaomi", "HONOR"))
+        assertFalse(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("honor", "HUAWEI"))
+        assertFalse(XingDunPushRegistrationGate.vendorRendersBackgroundAlerts("universal", "Xiaomi"))
+    }
+
+    @Test
     fun bootstrapSelectsOnlyThisPackageAndVendorAndSurvivesSessionPersistence() {
         val api = com.google.gson.GsonBuilder()
             .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()

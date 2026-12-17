@@ -1,6 +1,12 @@
 package io.trtc.tuikit.chat.demo.xingdun.push
 
 internal class XingDunPushRegistrationGate {
+    companion object {
+        fun vendorRendersBackgroundAlerts(channel: String, manufacturer: String): Boolean =
+            (channel == "oppo" && manufacturer.equals("OPPO", ignoreCase = true)) ||
+                ((channel == "honor" || channel == "universal") && manufacturer.equals("HONOR", ignoreCase = true))
+    }
+
     data class Attempt(val identity: String, val generation: Long)
 
     private var generation = 0L
