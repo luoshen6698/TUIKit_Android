@@ -76,6 +76,12 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private var detail: XingDunGroupDetail? = null
     private var members: List<XingDunGroupMember> = emptyList()
     private var listContainer: LinearLayout? = null
+    private val moderation by lazy { intent.getIntExtra(EXTRA_MODERATION, 0) }
+    private var shown = 50
+    private var loadVersion = 0
+    private fun XingDunGroupMember.mutedNow() =
+        isMuted && (muteUntil <= 0 || muteUntil > System.currentTimeMillis() / 1000)
+
     private var searchQuery = ""
     private var operatingUserID: String? = null
     private var warningMessage: String? = null
@@ -109,7 +115,20 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         }
     }
 
+    private val refreshExpiry = Runnable { detail?.let(::renderMemberList) }
+
+    override fun onResume() {
+        super.onResume()
+        detail?.let(::renderMemberList)
+    }
+
+    override fun onPause() {
+        root.removeCallbacks(refreshExpiry)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        if (::root.isInitialized) root.removeCallbacks(refreshExpiry)
         activityScope?.cancel()
         activityScope = null
         super.onDestroy()
@@ -147,6 +166,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     }
 
     private fun load() {
+        val version = ++loadVersion
         activityScope?.launch {
             val result = runCatching {
                 val session = XingDunSessionManager.currentSession()
@@ -165,6 +185,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                 )
                 loadedDetail to loadedMembers.sortedWith(memberComparator)
             }
+            if (version != loadVersion) return@launch
             refresh.isRefreshing = false
             result.onSuccess { (loadedDetail, loadedMembers) ->
                 detail = loadedDetail
@@ -218,12 +239,16 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
     private fun render(value: XingDunGroupDetail) {
         val current = colors()
-        titleView.text = getString(R.string.xingdun_group_members_title_count, members.size)
+        titleView.text = when (moderation) {
+            1 -> getString(R.string.personal_mute)
+            2 -> getString(R.string.personal_muted)
+            else -> getString(R.string.xingdun_group_members_title_count, members.size)
+        }
         content.removeAllViews()
         content.gravity = Gravity.NO_GRAVITY
         content.setBackgroundColor(current.bgColorTopBar)
 
-        if (XingDunGroupMemberPolicy.canInvite(value)) {
+        if (moderation == 0 && XingDunGroupMemberPolicy.canInvite(value)) {
             content.addView(inviteMembersRow(current), matchWrap())
         }
         content.addView(searchField(current), matchWrap())
@@ -275,12 +300,21 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
     private fun renderMemberList(value: XingDunGroupDetail) {
         val container = listContainer ?: return
+        root.removeCallbacks(refreshExpiry)
+        val now = System.currentTimeMillis()
+        members.asSequence().filter { it.isMuted && it.muteUntil > now / 1000 }
+            .minOfOrNull { it.muteUntil }?.let { end ->
+                root.postDelayed(refreshExpiry, minOf(60_000L, end * 1000 - now + 100))
+            }
         val current = colors()
         val query = searchQuery.trim()
-        val visible = members.filter {
+        val candidates = members.filter {
+            if (moderation != 0 && (!XingDunGroupMemberPolicy.canMute(value, it, currentUserID()) ||
+                (moderation == 2 && !it.mutedNow()))) return@filter false
             query.isBlank() || it.displayName().contains(query, ignoreCase = true) ||
                 it.userId.contains(query, ignoreCase = true)
         }
+        val visible = candidates.take(shown)
         container.removeAllViews()
         if (visible.isEmpty()) {
             container.addView(TextView(this).apply {
@@ -298,6 +332,12 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             card.addView(memberRow(member, value, current))
         }
         container.addView(card, matchWrap())
+        if (shown < candidates.size) {
+            container.addView(android.widget.Button(this).apply {
+                setText(R.string.personal_more)
+                setOnClickListener { shown += 50; renderMemberList(value) }
+            }, matchWrap())
+        }
     }
 
     private fun memberRow(member: XingDunGroupMember, value: XingDunGroupDetail, colors: ColorTokens): View =
@@ -309,7 +349,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             val isOperating = operatingUserID == member.userId
             alpha = if (isOperating) 0.5f else 1f
             isClickable = !isOperating
-            if (!isOperating) setOnClickListener { openMember(member, value) }
+            if (!isOperating) setOnClickListener {
+                if (moderation == 0) openMember(member, value) else showMemberActions(member, value)
+            }
             addView(Avatar(this@XingDunGroupMembersActivity).apply {
                 setSize(Avatar.AvatarSize.M)
                 setContent(Avatar.AvatarContent.Image(member.avatar, member.displayName()))
@@ -331,9 +373,10 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                     ).apply { marginStart = 6.dp() })
                 }
-                if (member.isMuted) {
+                if (member.mutedNow()) {
                     addView(TextView(this@XingDunGroupMembersActivity).apply {
-                        text = "🔇"
+                        text = if (member.muteUntil > 0) getString(R.string.personal_remaining,
+                            (member.muteUntil - System.currentTimeMillis() / 1000 + 59) / 60) else "🔇"
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         contentDescription = getString(R.string.xingdun_group_member_muted)
                     }, LinearLayout.LayoutParams(
@@ -462,15 +505,20 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private fun showMemberActions(member: XingDunGroupMember, value: XingDunGroupDetail) {
         val actions = mutableListOf<MemberAction>()
         if (XingDunGroupMemberPolicy.canMute(value, member, currentUserID())) {
-            if (member.isMuted) {
+            if (member.mutedNow()) {
                 actions += MemberAction(getString(R.string.xingdun_unmute_member), 0L)
-            } else {
+            }
+            actions += MemberAction(getString(R.string.personal_custom), custom = true)
+            run {
                 actions += MemberAction(getString(R.string.xingdun_group_mute_ten_minutes), 10 * 60L)
                 actions += MemberAction(getString(R.string.xingdun_group_mute_one_hour), 60 * 60L)
-                actions += MemberAction(getString(R.string.xingdun_group_mute_one_day), 24 * 60 * 60L)
+                actions += MemberAction(getString(R.string.personal_hours, 12), 43200L)
+                for (days in listOf(1, 7, 30, 365)) {
+                    actions += MemberAction(getString(R.string.personal_days, days), days * 86400L)
+                }
             }
         }
-        if (XingDunGroupMemberPolicy.canChangeAdministrator(value, member, currentUserID())) {
+        if (moderation == 0 && XingDunGroupMemberPolicy.canChangeAdministrator(value, member, currentUserID())) {
             actions += MemberAction(
                 getString(if (member.role == XingDunGroupMemberPolicy.ROLE_ADMINISTRATOR) {
                     R.string.xingdun_group_administrator_cancel
@@ -480,7 +528,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                 roleEnabled = member.role != XingDunGroupMemberPolicy.ROLE_ADMINISTRATOR,
             )
         }
-        if (XingDunGroupMemberPolicy.canRemove(value, member, currentUserID())) {
+        if (moderation == 0 && XingDunGroupMemberPolicy.canRemove(value, member, currentUserID())) {
             actions += MemberAction(getString(R.string.xingdun_group_member_remove), remove = true)
         }
         if (actions.isEmpty()) return
@@ -489,6 +537,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             .setItems(actions.map(MemberAction::title).toTypedArray()) { _, index ->
                 val action = actions[index]
                 when {
+                    action.custom -> customMute(member)
                     action.remove -> confirmRemove(member)
                     action.roleEnabled != null -> setAdministrator(member, action.roleEnabled)
                     action.muteDurationSeconds != null -> setMemberMuted(member, action.muteDurationSeconds)
@@ -496,6 +545,25 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun customMute(member: XingDunGroupMember) {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setHint(R.string.personal_minutes)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(member.displayName()).setView(input)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val minutes = input.text.toString().toIntOrNull()
+            if (minutes == null || minutes !in 1..525600) {
+                input.error = getString(R.string.personal_minutes)
+            } else {
+                dialog.dismiss()
+                setMemberMuted(member, minutes * 60L)
+            }
+        }
     }
 
     private fun setMemberMuted(member: XingDunGroupMember, durationSeconds: Long) =
@@ -645,6 +713,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private fun Int.dp(): Int = (this * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val EXTRA_MODERATION = "member_moderation"
         private const val EXTRA_GROUP_ID = "group_id"
         const val EXTRA_DEBUG_PREVIEW = "xingdun_debug_group_members_preview"
         private const val PREVIEW_CURRENT_USER_ID = "xd_owner"
@@ -678,5 +747,6 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         val muteDurationSeconds: Long? = null,
         val roleEnabled: Boolean? = null,
         val remove: Boolean = false,
+        val custom: Boolean = false,
     )
 }

@@ -251,6 +251,22 @@ open class XingDunGroupManagementActivity : BaseActivity() {
             })
         }
 
+        if (value.canEditManagement) {
+            addCardSection(null, card(current).apply {
+                for (muted in listOf(false, true)) {
+                    addView(navigateRow(
+                        title = getString(if (muted) R.string.personal_muted else R.string.personal_mute),
+                        value = "",
+                        colors = current,
+                        onClick = {
+                            startActivity(XingDunGroupMembersActivity.intent(
+                                this@XingDunGroupManagementActivity, groupID, isDebugPreview
+                            ).putExtra(XingDunGroupMembersActivity.EXTRA_MODERATION, if (muted) 2 else 1))
+                        },
+                    ), matchWrap())
+                }
+            })
+        }
         val permissions = card(current)
         permissions.addView(toggleRow(
             title = getString(R.string.xingdun_group_mute_all),

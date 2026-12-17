@@ -1,0 +1,10 @@
+<resources>
+    <string name="personal_mute">Mute members</string>
+    <string name="personal_muted">Muted members</string>
+    <string name="personal_more">Load more</string>
+    <string name="personal_remaining">Muted · %1$d min</string>
+    <string name="personal_custom">Custom duration</string>
+    <string name="personal_hours">Mute for %1$d hours</string>
+    <string name="personal_days">Mute for %1$d days</string>
+    <string name="personal_minutes">Minutes (1–525600)</string>
+</resources>

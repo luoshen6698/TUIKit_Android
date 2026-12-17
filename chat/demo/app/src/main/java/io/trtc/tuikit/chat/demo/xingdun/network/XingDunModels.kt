@@ -311,6 +311,7 @@ data class XingDunGroupMember(
     val role: String = "member",
     val isMuted: Boolean = false,
     val muteEndTime: String? = null,
+    val muteUntil: Long = 0,
     val joinTime: String? = null,
 )
 

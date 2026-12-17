@@ -1,0 +1,10 @@
+<resources>
+    <string name="personal_mute">成员禁言</string>
+    <string name="personal_muted">已禁言成员</string>
+    <string name="personal_more">加载更多</string>
+    <string name="personal_remaining">禁言剩余 %1$d 分钟</string>
+    <string name="personal_custom">自定义禁言时长</string>
+    <string name="personal_hours">禁言 %1$d 小时</string>
+    <string name="personal_days">禁言 %1$d 天</string>
+    <string name="personal_minutes">分钟（1–525600）</string>
+</resources>
