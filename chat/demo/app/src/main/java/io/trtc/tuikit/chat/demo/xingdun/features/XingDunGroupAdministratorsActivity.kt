@@ -706,7 +706,7 @@ open class XingDunGroupAdministratorsActivity : BaseActivity() {
     companion object {
         private const val EXTRA_GROUP_ID = "group_id"
         const val EXTRA_DEBUG_PREVIEW = "xingdun_debug_group_administrators_preview"
-        private const val ADMINISTRATOR_LIMIT = 10
+        private const val ADMINISTRATOR_LIMIT = 30
         private const val RECENT_CONVERSATION_LIMIT = 100
         private const val ROLE_OWNER = "owner"
         private const val ROLE_ADMINISTRATOR = "administrator"
