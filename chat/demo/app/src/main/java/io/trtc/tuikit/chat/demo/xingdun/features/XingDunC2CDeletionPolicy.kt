@@ -52,6 +52,7 @@ internal class XingDunC2CDeletionRequests(
         check(session() == expected) { "Authentication instance changed" }; action()
     },
 ) {
+    private val checks = io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<List<Any>, Set<String>>()
     private val operations = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun check(peer: String, messageIDs: Set<String>): Set<String> {
@@ -59,7 +60,9 @@ internal class XingDunC2CDeletionRequests(
         require(messageIDs.isNotEmpty() && messageIDs.size <= 100 && messageIDs.all(XingDunC2CDeletionPolicy::validID))
         val requestedAccount = account() ?: error("Missing session")
         val requestedSession = session() ?: error("Missing authentication instance")
-        return queryFor(requestedAccount, requestedSession, peer, messageIDs)
+        return checks.run(listOf(requestedAccount, requestedSession, peer, messageIDs.toSet())) {
+            queryFor(requestedAccount, requestedSession, peer, messageIDs)
+        }.also { ensureCurrent(requestedAccount, requestedSession) }
     }
 
     private suspend fun queryFor(requestedAccount: String, requestedSession: Any, peer: String,

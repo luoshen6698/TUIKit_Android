@@ -249,6 +249,7 @@ class XingDunBlacklistActivity : BaseActivity() {
                 override fun onSuccess(result: BusinessActionResult) {
                     operatingUserIDs.remove(contact.userID)
                     contactStore.loadBlackList()
+                    contactStore.loadFriends()
                     render()
                     Toast.makeText(this@XingDunBlacklistActivity, R.string.xingdun_unblock_success, Toast.LENGTH_SHORT).show()
                 }

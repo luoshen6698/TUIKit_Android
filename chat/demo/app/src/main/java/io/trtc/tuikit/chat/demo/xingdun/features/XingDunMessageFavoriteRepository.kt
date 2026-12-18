@@ -37,6 +37,8 @@ internal object XingDunMessageFavoriteRepository {
     private const val CACHE_MILLIS = 30_000L
     private const val RECENT_PAGE_SIZE = 50
     private val mutex = Mutex()
+    private val additions = io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<List<String>, JsonObject>()
+    private val removals = io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<Pair<String,String>, Unit>()
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     @Volatile private var generation = 0L
 
@@ -77,6 +79,14 @@ internal object XingDunMessageFavoriteRepository {
     }
 
     suspend fun favorite(request: XingDunFavoriteMessageRequest): JsonObject {
+        val context = checkNotNull(currentContext())
+        return additions.run(listOf(context, request.conversationId, request.messageId)) {
+            check(context == currentContext())
+            createFavorite(request)
+        }.also { check(context == currentContext()) }
+    }
+
+    private suspend fun createFavorite(request: XingDunFavoriteMessageRequest): JsonObject {
         val session = XingDunSessionManager.currentSession() ?: error("Missing session")
         val context = currentContext() ?: error("Missing favorite context")
         val result = XingDunFavoriteCreationRecovery.save(
@@ -128,6 +138,15 @@ internal object XingDunMessageFavoriteRepository {
     }
 
     suspend fun unfavorite(messageID: String) {
+        val key = checkNotNull(currentContext())
+        removals.run(key to messageID) {
+            check(key == currentContext())
+            removeFavorite(messageID)
+        }
+        check(key == currentContext())
+    }
+
+    private suspend fun removeFavorite(messageID: String) {
         val session = XingDunSessionManager.currentSession() ?: error("Missing session")
         val context = currentContext()
         XingDunSessionManager.apiClient().deleteEmpty(

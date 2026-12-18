@@ -22,8 +22,7 @@ import io.trtc.tuikit.chat.uikit.components.presence.PresenceAvatarBinding
 import io.trtc.tuikit.chat.uikit.components.widgets.Avatar
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import com.google.gson.JsonArray
 import java.text.Collator
 import java.util.Locale
 
@@ -31,6 +30,16 @@ internal fun directorySignature(profile: JsonObject): String? {
     val policy=profile.get("profile_visibility")?.takeIf { it.isJsonObject }?.asJsonObject
     if(!XingDunProfileVisibility.visible(policy,"signature"))return null
     return profile.get("signature")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.trim()?.takeIf(String::isNotEmpty)
+}
+
+/** Only canonical IDs are eligible. Match the full returned IM ID and app before rendering. */
+internal fun directoryLocalIDs(company: String, users: List<String>): Map<Int, String> {
+    if (company.isBlank()) return emptyMap()
+    val prefix = "xd_${company.lowercase(Locale.ROOT)}_"
+    return users.distinct().mapNotNull { user ->
+        val number = user.removePrefix(prefix).toIntOrNull() ?: return@mapNotNull null
+        if (number > 0 && user == prefix + number) number to user else null
+    }.take(100).toMap()
 }
 
 /** The directory reads the same native IM stores as chat; rows never create copied contacts. */
@@ -52,7 +61,8 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
     private var revision=0
     private val signatures=HashMap<String,String?>()
     private val requested=HashSet<String>()
-    private val permits=Semaphore(4)
+    private val pending = linkedSetOf<String>()
+    private var batchJob: Job? = null
     private val collator=Collator.getInstance(Locale.CHINA)
     private data class Row(val id:String,val name:String,val subtitle:String,val avatar:String?,val team:Boolean,val footer:Boolean=false)
     private var rows=listOf<Row>()
@@ -76,10 +86,10 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
         } }
         refresh()
     }
-    override fun onDetachedFromWindow() { observer?.cancel();profiles?.cancel();scope=null;requested.clear();super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { observer?.cancel();profiles?.cancel();scope=null;requested.clear();pending.clear();super.onDetachedFromWindow() }
     fun setConnectionNotice(message:CharSequence?,warning:Boolean=false){header.setConnectionNotice(message)}
     fun refresh(done:()->Unit={}) {
-        val token=++revision;val account=key();loading=true;failed=false;requested.clear();signatures.clear();render()
+        val token=++revision;val account=key();loading=true;failed=false;batchJob?.cancel();pending.clear();requested.clear();signatures.clear();render()
         var remaining=3
         fun complete(success:Boolean){post { if(token!=revision || account!=key() || !isAttachedToWindow)return@post;failed=failed||!success;remaining--;if(remaining==0){loading=false;render();done()} }}
         fun callback()=object:CompletionHandler{override fun onSuccess(){complete(true)};override fun onFailure(code:Int,desc:String){complete(false)}}
@@ -111,14 +121,35 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
     }
     private fun requestSignature(row:Row) {
         if(row.team||!requested.add(row.id))return
+        pending.add(row.id)
+        if (batchJob?.isActive == true) return
         val account=key();val token=revision
-        scope?.launch {
-            try {
-                val session=withContext(Dispatchers.IO) { XingDunSessionManager.currentSession() } ?: return@launch
-                if(account!=key() || token!=revision)return@launch
-                val profile=permits.withPermit { XingDunSessionManager.apiClient().get<JsonObject>(session,"user/detail",mapOf("tim_user_id" to row.id),JsonObject::class.java) }
-                if(account==key() && token==revision){signatures[row.id]=directorySignature(profile);render()}
-            }catch(e:CancellationException){throw e}catch(_:Exception){ /* Private or unavailable profiles keep the safe generic subtitle. */ }
+        batchJob = scope?.launch {
+            while (pending.isNotEmpty() && account == key() && revision == token) {
+                delay(60)
+                val batch = pending.take(100)
+                pending.removeAll(batch.toSet())
+                try {
+                    val session = withContext(Dispatchers.IO) { XingDunSessionManager.currentSession() } ?: return@launch
+                    if (account != key() || token != revision) return@launch
+                    val ids = directoryLocalIDs(session.companyCode, batch)
+                    if (ids.isEmpty()) continue
+                    val result = XingDunSessionManager.apiClient().get<JsonArray>(
+                        session, "user/batch", mapOf("user_ids" to ids.keys.joinToString(",")), JsonArray::class.java
+                    )
+                    if (account != key() || token != revision) return@launch
+                    result.forEach { value ->
+                        val profile = value.asJsonObject
+                        val id = profile.get("tim_user_id")?.asString
+                        if (id != null && ids[profile.get("id")?.asInt] == id &&
+                            profile.get("tim_sdk_app_id")?.asInt == session.sdkAppId) {
+                            signatures[id] = directorySignature(profile)
+                        }
+                    }
+                    render()
+                } catch (error: CancellationException) { throw error }
+                catch (_: Exception) { /* Keep the generic subtitle when visibility is unknown. */ }
+            }
         }
     }
     private inner class DirectoryAdapter:androidx.recyclerview.widget.ListAdapter<Row,Holder>(object:DiffUtil.ItemCallback<Row>(){override fun areItemsTheSame(a:Row,b:Row)=a.id==b.id&&a.team==b.team;override fun areContentsTheSame(a:Row,b:Row)=a==b}) {

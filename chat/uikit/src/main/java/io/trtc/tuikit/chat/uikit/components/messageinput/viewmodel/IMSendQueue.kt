@@ -31,7 +31,7 @@ class IMSendQueue(
 
         fun sendChecked(conversation: String, payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler) {
             val queue = current ?: return callback.onFailure(-1, "Session unavailable")
-            queue.submit(conversation, callback) { MessageInputStore.create(conversation).sendMessage(payload, option, it) }
+            queue.submit(conversation, callback, payload is SendMessagePayload.TextSendMessagePayload) { MessageInputStore.create(conversation).sendMessage(payload, option, it) }
         }
 
         fun bind(queue: IMSendQueue?) {
@@ -47,6 +47,37 @@ class IMSendQueue(
     private var pending = 0
     private var waitingNotified = false
 
+    // One check covers only text tasks already waiting for this peer at the start of the
+    // check. An upload, a retry or a later submission can never borrow this confirmation.
+    private data class TextBatch(val lastTicket: Long, val checkedAt: Long)
+    private var ticket = 0L
+    private var peerRevision = 0L
+    private val batches = mutableMapOf<String, TextBatch>()
+
+    fun invalidatePeers() {
+        peerRevision++
+        batches.clear()
+    }
+
+    private suspend fun checkPeer(conversation: String, textTicket: Long?): String? {
+        if (textTicket != null) {
+            val batch = batches[conversation]
+            if (batch != null && textTicket <= batch.lastTicket &&
+                System.nanoTime() - batch.checkedAt in 0L until 1_000_000_000L) return null
+        }
+        batches.remove(conversation)
+        while (true) {
+            val revision = peerRevision
+            val last = ticket
+            val result = restriction(conversation)
+            if (revision != peerRevision) continue
+            if (result == null && textTicket != null && textTicket < last) {
+                batches[conversation] = TextBatch(last, System.nanoTime())
+            }
+            return result
+        }
+    }
+
     private val groupVersions = mutableMapOf<String, Long>()
     // Owned by this login. Only a foreground chat with active group listeners can seed this.
     private var ordinaryGrant: Pair<String, Long>? = null
@@ -59,7 +90,7 @@ class IMSendQueue(
     }
 
     suspend fun checkRestriction(conversation: String): String? {
-        if (conversation.startsWith("c2c_")) return restriction(conversation)
+        if (conversation.startsWith("c2c_")) return checkPeer(conversation, null)
         if (!conversation.startsWith("group_")) return null
         ordinaryGrant?.let { (id, time) ->
             if (conversation == id && System.nanoTime() - time in 0L until 5_000_000_000L) return null
@@ -73,18 +104,21 @@ class IMSendQueue(
 
     fun checkConnection() { if (lifetime.isActive) ready() }
     fun resume() {
+        invalidatePeers()
         ordinaryGrant = null
         waitingNotified = false
         changes.value++
     }
     fun close() {
         lifetime.cancel()
+        invalidatePeers()
         tails.clear()
     }
 
     fun submit(
         conversation: String,
         callback: CompletionHandler,
+        textOnly: Boolean = false,
         send: (CompletionHandler) -> Unit,
     ): Boolean {
         if (!lifetime.isActive || pending >= 100) {
@@ -92,6 +126,7 @@ class IMSendQueue(
             return false
         }
         val queued = System.nanoTime()
+        val textTicket = if (textOnly && conversation.startsWith("c2c_")) ++ticket else null
         val previous = tails[conversation]
         pending++
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -106,7 +141,7 @@ class IMSendQueue(
                     canSend
                 }
                 timing("queue", System.nanoTime() - queued)
-                val first = attempt(conversation, send)
+                val first = attempt(conversation, send, textTicket)
                 if (first.code in AUTH_FAILURES) {
                     val revision = changes.value
                     recover(first.code)
@@ -120,6 +155,7 @@ class IMSendQueue(
                 }
                 first
             } ?: Result(-1, "Send timed out")
+            if (result.code != 0) batches.remove(conversation)
             if (lifetime.isActive) {
                 if (result.code == 0) callback.onSuccess() else callback.onFailure(result.code, result.description)
             }
@@ -127,15 +163,20 @@ class IMSendQueue(
         tails[conversation] = job
         job.invokeOnCompletion {
             pending--
-            if (tails[conversation] === job) tails.remove(conversation)
+            if (tails[conversation] === job) {
+                tails.remove(conversation)
+                batches.remove(conversation)
+            }
         }
         job.start()
         return true
     }
 
-    private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit): Result {
+    private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: Long? = null): Result {
         val start = System.nanoTime()
-        val reason = try { checkRestriction(conversation) } finally {
+        val reason = try {
+            if (textTicket != null) checkPeer(conversation, textTicket) else checkRestriction(conversation)
+        } finally {
             timing("preflight", System.nanoTime() - start)
         }
         if (reason != null) return Result(-1, reason)

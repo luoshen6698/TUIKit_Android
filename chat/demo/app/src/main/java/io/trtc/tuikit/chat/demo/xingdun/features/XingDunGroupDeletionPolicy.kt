@@ -11,10 +11,10 @@ internal class XingDunGroupDeletionMenuPermissions(private val now: () -> Long) 
     private val decisions = mutableMapOf<String, Decision>()
 
     fun needsRefresh(sender: String): Boolean =
-        decisions[sender]?.let { now() - it.checkedAt >= 15_000 } ?: true
+        decisions[sender]?.let { now() - it.checkedAt !in 0L until 45_000L } ?: true
 
     fun canShow(sender: String): Boolean =
-        decisions[sender]?.let { it.allowed && now() - it.checkedAt < 60_000 } ?: false
+        decisions[sender]?.let { it.allowed && now() - it.checkedAt in 0L until 60_000L } ?: false
 
     fun record(checkedSenders: Set<String>, allowedSenders: Set<String>) {
         val checkedAt = now()
@@ -132,13 +132,16 @@ internal class XingDunGroupDeletionRequests(
     private val remember: (String, String, Set<String>) -> Unit,
     private val commit: (Any, () -> Unit) -> Unit,
 ) {
+    private val checks = io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<List<Any>, Set<String>>()
     private val operations = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun check(group: String, ids: Set<String>): Set<String> {
         require(XingDunGroupDeletionPolicy.validGroup(group) && ids.isNotEmpty() && ids.size <= 100 && ids.all(XingDunGroupDeletionPolicy::validMessage))
         val account = account() ?: error("Missing account")
         val session = session() ?: error("Missing session")
-        return queryFor(account, session, group, ids)
+        return checks.run(listOf(account, session, group, ids.toSet())) {
+            queryFor(account, session, group, ids)
+        }.also { ensureCurrent(account, session) }
     }
 
     suspend fun allowed(group: String, senders: Set<String>): Set<String> {

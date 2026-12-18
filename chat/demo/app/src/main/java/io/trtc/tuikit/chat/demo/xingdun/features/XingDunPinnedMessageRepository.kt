@@ -18,6 +18,7 @@ internal object XingDunPinnedMessageRepository {
     private const val READ_PREFERENCES = "xingdun_pinned_message_read_tokens"
     private val gson = Gson()
     private val loadMutex = Mutex()
+    private val writes = io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<List<String>, XingDunPinnedMessage>()
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
 
@@ -72,35 +73,43 @@ internal object XingDunPinnedMessageRepository {
         groupID: String,
         messageSequence: Long?,
     ): XingDunPinnedMessage {
-        val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-        val pin = XingDunSessionManager.apiClient().post<XingDunPinnedMessage>(
-            session,
-            "message/pin",
-            mapOf(
-                "message_id" to messageID,
-                "group_id" to groupID,
-                "message_sequence" to (messageSequence ?: 0L),
-            ),
-            XingDunPinnedMessage::class.java,
-        ).let { value ->
-            if (value.conversationId.isBlank()) value.copy(conversationId = conversationID) else value
-        }
-        merge(conversationID, pin)
-        return pin
+        val owner = checkNotNull(XingDunSessionManager.currentUiSession()?.scopeKey)
+        return writes.run(listOf(owner, conversationID, messageID, "pin")) {
+            val session = XingDunSessionManager.currentSession() ?: error("Missing session")
+            val pin = XingDunSessionManager.apiClient().post<XingDunPinnedMessage>(
+                session,
+                "message/pin",
+                mapOf(
+                    "message_id" to messageID,
+                    "group_id" to groupID,
+                    "message_sequence" to (messageSequence ?: 0L),
+                ),
+                XingDunPinnedMessage::class.java,
+            ).let { value ->
+                if (value.conversationId.isBlank()) value.copy(conversationId = conversationID) else value
+            }
+            check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
+            merge(conversationID, pin)
+            pin
+        }.also { check(owner == XingDunSessionManager.currentUiSession()?.scopeKey) }
     }
 
     suspend fun unpinGroup(conversationID: String, messageID: String): XingDunPinnedMessage {
-        val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-        val pin = XingDunSessionManager.apiClient().post<XingDunPinnedMessage>(
-            session,
-            "message/unpin",
-            mapOf("message_id" to messageID),
-            XingDunPinnedMessage::class.java,
-        ).let { value ->
-            if (value.conversationId.isBlank()) value.copy(conversationId = conversationID) else value
-        }
-        merge(conversationID, pin)
-        return pin
+        val owner = checkNotNull(XingDunSessionManager.currentUiSession()?.scopeKey)
+        return writes.run(listOf(owner, conversationID, messageID, "unpin")) {
+            val session = XingDunSessionManager.currentSession() ?: error("Missing session")
+            val pin = XingDunSessionManager.apiClient().post<XingDunPinnedMessage>(
+                session,
+                "message/unpin",
+                mapOf("message_id" to messageID),
+                XingDunPinnedMessage::class.java,
+            ).let { value ->
+                if (value.conversationId.isBlank()) value.copy(conversationId = conversationID) else value
+            }
+            check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
+            merge(conversationID, pin)
+            pin
+        }.also { check(owner == XingDunSessionManager.currentUiSession()?.scopeKey) }
     }
 
     fun toggleDirect(

@@ -1,4 +1,7 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.ui.readreceipts
+import com.tencent.imsdk.v2.V2TIMAdvancedMsgListener
+import com.tencent.imsdk.v2.V2TIMManager
+import com.tencent.imsdk.v2.V2TIMMessageReceipt
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.trtc.tuikit.chat.uikit.components.messagelist.adapter.MessageListAdapter
@@ -25,21 +28,26 @@ internal class MessageListReadReceiptController(
         syncVisibleReadReceipts()
     }
 
-    private val refreshReadReceiptRunnable = object : Runnable {
-        override fun run() {
-            refreshVisibleReadReceiptIndicators()
-            if (isAttachedToWindowProvider()) {
-                recyclerView.postDelayed(this, READ_RECEIPT_REFRESH_INTERVAL_MS)
-            }
-        }
+    private val refreshReadReceiptRunnable = Runnable {
+        if (observing && isAttachedToWindowProvider()) refreshVisibleReadReceiptIndicators()
+    }
+    private var observing = false
+    private val receiptListener = object : V2TIMAdvancedMsgListener() {
+        override fun onRecvMessageReadReceipts(receipts: List<V2TIMMessageReceipt>?) = onReceipt()
+        override fun onRecvC2CReadReceipt(receipts: List<V2TIMMessageReceipt>?) = onReceipt()
+    }
+
+    private fun onReceipt() {
+        // AtomicX also updates messageList. Read its final visible snapshot on the following frame.
+        recyclerView.removeCallbacks(refreshReadReceiptRunnable)
+        recyclerView.postOnAnimation(refreshReadReceiptRunnable)
     }
 
     fun scheduleRefresh() {
-        if (adapterProvider() == null) {
-            return
-        }
-        recyclerView.removeCallbacks(refreshReadReceiptRunnable)
-        recyclerView.post(refreshReadReceiptRunnable)
+        if (adapterProvider() == null || observing) return
+        observing = true
+        V2TIMManager.getMessageManager().addAdvancedMsgListener(receiptListener)
+        onReceipt()
     }
 
     fun postSyncVisibleReadReceipts() {
@@ -48,6 +56,10 @@ internal class MessageListReadReceiptController(
     }
 
     fun cancel() {
+        if (observing) {
+            observing = false
+            V2TIMManager.getMessageManager().removeAdvancedMsgListener(receiptListener)
+        }
         recyclerView.removeCallbacks(refreshReadReceiptRunnable)
         recyclerView.removeCallbacks(postedReadReceiptIndicatorRefreshRunnable)
         recyclerView.removeCallbacks(syncVisibleReadReceiptsRunnable)
@@ -135,9 +147,6 @@ internal class MessageListReadReceiptController(
         }
     }
 
-    private companion object {
-        const val READ_RECEIPT_REFRESH_INTERVAL_MS = 1000L
-    }
 }
 
 internal object MessageListReadReceiptSnapshot {

@@ -17,6 +17,63 @@ class IMSendQueueTest {
         override fun onFailure(code: Int, desc: String) { results += code }
     }
 
+    @Test fun textBurstChecksOnceOnlyForAlreadyQueuedMessages() = runBlocking {
+        for (text in listOf(false, true)) {
+            var checks = 0
+            val queue = IMSendQueue(this, { true }, {}, restriction = { checks++; null })
+            val callback = Callback()
+            try {
+                repeat(10) { queue.submit("c2c_qa", callback, textOnly = text) { it.onSuccess() } }
+                withTimeout(2000) { while (callback.results.size < 10) yield() }
+                assertEquals(List(10) { 0 }, callback.results)
+                assertEquals(if (text) 1 else 10, checks)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun disconnectedOrBlacklistedDuringCheckNeverDispatchesTheStaleGrant() = runBlocking {
+        for (reconnect in listOf(false, true)) {
+            var checks = 0
+            val gate = CompletableDeferred<String?>()
+            val queue = IMSendQueue(this, { true }, {}, restriction = {
+                if (++checks == 1) gate.await() else "blocked"
+            })
+            val callback = Callback()
+            var dispatched = false
+            try {
+                queue.submit("c2c_qa", callback, true) { dispatched = true; it.onSuccess() }
+                yield()
+                if (reconnect) queue.resume() else queue.invalidatePeers()
+                gate.complete(null)
+                withTimeout(2000) { while (callback.results.isEmpty()) yield() }
+                assertEquals(2, checks)
+                assertFalse(dispatched)
+                assertTrue(callback.results.single() != 0)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun arrivalsAfterTheCheckStartedAndUploadsCannotBorrowATextGrant() = runBlocking {
+        for (late in listOf(true, false)) {
+            var checks = 0
+            val gate = CompletableDeferred<String?>()
+            val queue = IMSendQueue(this, { true }, {}, restriction = {
+                if (++checks == 1) gate.await() else "deactivated"
+            })
+            val callback = Callback()
+            try {
+                queue.submit("c2c_qa", callback, true) { it.onSuccess() }
+                if (late) yield()
+                queue.submit("c2c_qa", callback, textOnly = late) { it.onSuccess() }
+                gate.complete(null)
+                withTimeout(2000) { while (callback.results.size < 2) yield() }
+                assertEquals(2, checks)
+                assertEquals(0, callback.results.first())
+                assertTrue(callback.results.last() != 0)
+            } finally { queue.close() }
+        }
+    }
+
     @Test fun onlyFreshForegroundGrantsAreReusable() = runBlocking {
         val queue = IMSendQueue(this, { true }, {}, groupRestriction = { "denied" })
         try {

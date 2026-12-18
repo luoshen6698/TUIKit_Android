@@ -126,17 +126,29 @@ class C2CChatSettingViewModel(
         )
     }
 
-    fun toggleBlacklist() {
-        val enabled = !isInBlacklist.value
-        if (dispatchBusinessAction(BusinessAction.SetFriendBlacklist(userID, enabled), onSuccess = {
-                _contactStore.loadBlackList()
-            })
-        ) return
-        if (!enabled) {
-            _contactStore.removeFromBlacklist(userID, emptyHandler())
-        } else {
-            _contactStore.addToBlacklist(userID, emptyHandler())
+    private var blacklistWrite: Boolean? = null
+
+    fun setBlacklist(enabled: Boolean, render: (Boolean) -> Unit) {
+        val current = isInBlacklist.value
+        if (blacklistWrite != null || current == enabled) {
+            render(blacklistWrite ?: current)
+            return
         }
+        blacklistWrite = enabled
+        fun finish(ok: Boolean) {
+            blacklistWrite = null
+            render(if (ok) enabled else isInBlacklist.value)
+            _contactStore.loadBlackList()
+            if (ok) _contactStore.loadFriends()
+        }
+        if (dispatchBusinessAction(BusinessAction.SetFriendBlacklist(userID, enabled),
+                onSuccess = { finish(true) }, onFailure = { _, _ -> finish(false) })) return
+        val handler = object : CompletionHandler {
+            override fun onSuccess() = finish(true)
+            override fun onFailure(code: Int, desc: String) = finish(false)
+        }
+        if (enabled) _contactStore.addToBlacklist(userID, handler)
+        else _contactStore.removeFromBlacklist(userID, handler)
     }
 
     fun setFriendRemark(remark: String) {

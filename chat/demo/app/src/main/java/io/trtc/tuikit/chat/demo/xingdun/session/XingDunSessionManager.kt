@@ -41,6 +41,8 @@ object XingDunSessionManager {
     private lateinit var client: XingDunApiClient
     private lateinit var appContext: Context
     private val refreshMutex = Mutex()
+    private val enterpriseReads =
+        io.trtc.tuikit.chat.demo.xingdun.network.XingDunRequestCoalescer<Pair<String?, String?>, XingDunBootstrapConfiguration>()
     private val authenticationCommitGate = XingDunAuthenticationCommitGate()
     private lateinit var accessTokenRecoveryCoordinator: XingDunAccessTokenRecoveryCoordinator
 
@@ -148,7 +150,9 @@ object XingDunSessionManager {
         require(normalizedCode != null || normalizedDomain != null || (companyCode == null && domain == null)) {
             message(R.string.xingdun_enterprise_lookup_required)
         }
-        val bootstrap = client.resolveEnterprise(normalizedCode, normalizedDomain)
+        val bootstrap = enterpriseReads.run(normalizedCode to normalizedDomain) {
+            client.resolveEnterprise(normalizedCode, normalizedDomain)
+        }
         validateBootstrap(bootstrap, normalizedCode)
         return bootstrap
     }
@@ -167,7 +171,7 @@ object XingDunSessionManager {
 
     /** Read the server-owned login policy without persisting an unresolved/default selection. */
     suspend fun startupConfiguration(): XingDunBootstrapConfiguration {
-        val value = client.resolveEnterprise(null, null)
+        val value = enterpriseReads.run(null to null) { client.resolveEnterprise(null, null) }
         if (value.configured) validateBootstrap(value, value.companyCode)
         return value
     }

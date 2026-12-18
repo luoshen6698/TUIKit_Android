@@ -113,7 +113,7 @@ open class XingDunPinnedMessagesActivity : BaseActivity() {
             deletionRefreshJob?.cancel()
             deletionRefreshJob = activityScope?.launch {
                 while (isActive) {
-                    delay(15_000)
+                    delay(60_000)
                     load(force = true)
                 }
             }

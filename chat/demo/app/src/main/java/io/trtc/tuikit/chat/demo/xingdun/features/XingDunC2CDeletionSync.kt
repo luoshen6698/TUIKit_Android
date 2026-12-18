@@ -15,17 +15,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Reconnect/foreground repair checks actual history IDs, not just the last control envelope. */
 internal object XingDunC2CDeletionSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val scanning = AtomicBoolean(false)
+    private var scanning = false
     private var initialized = false
-    @Volatile private var lastScanAccount: String? = null
-    @Volatile private var lastScanMillis = 0L
+    @Volatile private var lastScanOwner: String? = null
+    private var rescan = false
 
     @Synchronized fun initialize(context: Context) {
         if (initialized) return
@@ -36,13 +35,16 @@ internal object XingDunC2CDeletionSync {
         })
     }
 
-    fun refresh(context: Context, force: Boolean = false) {
+    @Synchronized fun refresh(context: Context, force: Boolean = false) {
         val account = XingDunC2CDeletionRepository.accountKey() ?: return
-        val now = System.currentTimeMillis()
-        if (!force && account == lastScanAccount && now - lastScanMillis in 0..15_000) return
-        if (!scanning.compareAndSet(false, true)) return
-        lastScanAccount = account
-        lastScanMillis = now
+        val owner = XingDunSessionManager.currentUiSession()?.scopeKey ?: return
+        if (!force && lastScanOwner == owner) return
+        if (scanning) {
+            rescan = true
+            return
+        }
+        scanning = true
+        lastScanOwner = owner
         val appContext = context.applicationContext
         scope.launch {
             try {
@@ -59,15 +61,23 @@ internal object XingDunC2CDeletionSync {
                             ensureAccount(account)
                             reconcile(appContext, conversation.conversationID, messages, account)
                         } catch (error: CancellationException) { throw error }
-                        catch (_: Exception) { Log.w("XDC2CDeletion", "History reconciliation deferred") }
+                        catch (_: Exception) { lastScanOwner = null; Log.w("XDC2CDeletion", "History reconciliation deferred") }
                     }
                     val next = page.nextSeq
                     if (page.isFinished || next == sequence) break
                     sequence = next
                 } while (true)
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { Log.w("XDC2CDeletion", "Deletion reconciliation deferred") }
-            finally { scanning.set(false) }
+            catch (_: Exception) { lastScanOwner = null; Log.w("XDC2CDeletion", "Deletion reconciliation deferred") }
+            finally {
+                synchronized(this@XingDunC2CDeletionSync) {
+                    scanning = false
+                    if (rescan) {
+                        rescan = false
+                        refresh(appContext, force = true)
+                    }
+                }
+            }
         }
     }
 

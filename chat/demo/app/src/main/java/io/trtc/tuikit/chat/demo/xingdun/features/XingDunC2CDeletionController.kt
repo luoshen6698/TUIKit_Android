@@ -63,7 +63,7 @@ internal class XingDunC2CDeletionController(
                 val candidates = SearchMessageVisibility.candidateIDs(messages) +
                     listOfNotNull(XingDunPinnedMessageRepository.directPin(context, conversationID)?.messageId)
                 val ids = candidates.filter(XingDunC2CDeletionPolicy::validID)
-                    .filter { it !in known && now - (checkedAt[it] ?: 0L) >= 15_000 }.toSet()
+                    .filter { it !in known && (checkedAt[it]?.let { time -> now - time !in 0L until 60_000L } ?: true) }.toSet()
                 try {
                     for (chunk in ids.chunked(100)) {
                         XingDunC2CDeletionRepository.check(context, conversationID, chunk.toSet())

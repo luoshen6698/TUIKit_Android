@@ -116,9 +116,13 @@ internal object XingDunForegroundNotificationManager {
         XingDunGroupDeletionSync.initialize(appContext)
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                synchronized(this@XingDunForegroundNotificationManager) { startedActivityCount += 1 }
-                XingDunC2CDeletionSync.refresh(appContext)
-                XingDunGroupDeletionSync.setForeground(appContext, true)
+                synchronized(this@XingDunForegroundNotificationManager) {
+                    startedActivityCount += 1
+                    if (startedActivityCount == 1) XingDunGroupDeletionSync.setForeground(appContext, true)
+                    // Do not scan all chats on every in-app navigation. Login can also
+                    // complete during an activity transition, so check the session epoch.
+                    XingDunC2CDeletionSync.refresh(appContext, force = startedActivityCount == 1)
+                }
             }
 
             override fun onActivityStopped(activity: Activity) {

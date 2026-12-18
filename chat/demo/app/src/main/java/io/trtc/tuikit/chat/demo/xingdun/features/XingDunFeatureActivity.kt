@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCustomerIdentity
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.Manifest
 import android.app.DatePickerDialog
@@ -527,9 +528,7 @@ open class XingDunFeatureActivity : BaseActivity() {
         lifecycleScope.launch {
             runCatching {
                 val session = requireSession()
-                val identity = XingDunSessionManager.apiClient().get<JsonObject>(
-                    session, "cs/identity", emptyMap(), JsonObject::class.java
-                )
+                val identity = XingDunCustomerIdentity.load(session)
                 val users = if (identity.boolean("is_cs")) XingDunSessionManager.apiClient().get<JsonArray>(
                     session, "cs/myUsers", emptyMap(), JsonArray::class.java
                 ) else JsonArray()
@@ -4642,9 +4641,7 @@ open class XingDunFeatureActivity : BaseActivity() {
         configureHelpCustomerServiceRow(row, R.string.xingdun_contact_enterprise_support, R.string.xingdun_loading) {}
         lifecycleScope.launch {
             runCatching {
-                XingDunSessionManager.apiClient().get<JsonObject>(
-                    session, "cs/identity", emptyMap(), JsonObject::class.java
-                ).also { identity ->
+                XingDunCustomerIdentity.load(session).also { identity ->
                     identity.string("company_code")?.let { returnedCompanyCode ->
                         check(returnedCompanyCode.equals(session.companyCode, ignoreCase = true))
                     }

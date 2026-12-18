@@ -57,7 +57,7 @@ sealed interface BusinessAction {
     data class DismissGroup(val groupID: String) : BusinessAction
 }
 
-data class BusinessActionResult(val identifier: String? = null)
+data class BusinessActionResult(val identifier: String? = null, val relationshipStatus: String? = null)
 
 interface BusinessActionCompletion {
     fun onSuccess(result: BusinessActionResult = BusinessActionResult())

@@ -6,7 +6,6 @@ import com.google.gson.JsonArray
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantBoundary
 import java.util.concurrent.CopyOnWriteArraySet
-import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -27,32 +26,20 @@ internal object XingDunC2CDeletionRepository {
         }
     }
 
-    // Only concurrent checks share work. A new attempt always reads the primary again.
-    private val inFlight = mutableMapOf<List<String>, kotlinx.coroutines.Deferred<String>>()
-
     suspend fun sendRestriction(context: Context, conversationID: String): String? {
         val owner = XingDunSessionManager.currentUiSession()
         val state = try {
             checkNotNull(owner)
             val id = peer(conversationID)
-            val key = listOf(owner.scopeKey, owner.tenantKey, owner.sdkAppId.toString(), id)
-            kotlinx.coroutines.coroutineScope {
-                val request = synchronized(inFlight) {
-                    inFlight[key]?.takeIf { it.isActive } ?: async(Dispatchers.IO) {
-                        val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-                        check(owner == XingDunSessionManager.currentUiSession() && session.timUserId == owner.timUserId &&
-                            session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
-                        val response = XingDunSessionManager.apiClient().post<JsonObject>(
-                            session, "message/c2cPeerState", mapOf("peer_user_id" to id), JsonObject::class.java,
-                        )
-                        check(response.get("peer_user_id").asString == id)
-                        response.get("state").asString
-                    }.also { work ->
-                        inFlight[key] = work
-                        work.invokeOnCompletion { synchronized(inFlight) { if (inFlight[key] === work) inFlight.remove(key) } }
-                    }
-                }
-                request.await()
+            withContext(Dispatchers.IO) {
+                val session = XingDunSessionManager.currentSession() ?: error("Missing session")
+                check(owner == XingDunSessionManager.currentUiSession() && session.timUserId == owner.timUserId &&
+                    session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
+                val response = XingDunSessionManager.apiClient().post<JsonObject>(
+                    session, "message/c2cPeerState", mapOf("peer_user_id" to id), JsonObject::class.java,
+                )
+                check(response.get("peer_user_id").asString == id)
+                response.get("state").asString
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }

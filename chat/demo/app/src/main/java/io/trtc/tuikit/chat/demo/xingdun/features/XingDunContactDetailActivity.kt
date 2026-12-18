@@ -767,12 +767,19 @@ class XingDunContactDetailActivity : BaseActivity() {
         isOperating = true
         operationError = null
         render()
-        val success = {
+        val owner = profileScope()
+        fun succeeded(status: String?) {
+            if (profileScope() != owner || isDestroyed || isFinishing) return
             isOperating = false
             operationError = null
-            detail = detail?.copy(isBlacklist = enabled)
+            relationshipState = status ?: if (enabled) RELATIONSHIP_BLOCKED else RELATIONSHIP_UNKNOWN
+            intent.putExtra(EXTRA_RELATIONSHIP, relationshipState)
+            detail = detail?.copy(isBlacklist = enabled, alias = detail?.alias?.takeIf { isFriendRelationship() })
+            sourceMoreMenu?.dismiss()
             ContactStore.shared.loadBlackList()
+            ContactStore.shared.loadFriends()
             render()
+            if (status == null || status == RELATIONSHIP_NONE) loadDetail()
             Toast.makeText(
                 this,
                 if (enabled) R.string.xingdun_contact_detail_blocked else R.string.xingdun_contact_detail_unblocked,
@@ -784,8 +791,13 @@ class XingDunContactDetailActivity : BaseActivity() {
             operationError = description.ifBlank { getString(R.string.xingdun_action_failed) }
             render()
         }
-        if (!dispatch(BusinessAction.SetFriendBlacklist(timUserID, enabled), success, failure)) {
-            val handler = completion(success, failure)
+        val dispatched = BusinessActionRegistry.dispatch(BusinessAction.SetFriendBlacklist(timUserID, enabled),
+            object : BusinessActionCompletion {
+                override fun onSuccess(result: BusinessActionResult) = succeeded(result.relationshipStatus)
+                override fun onFailure(code: Int, description: String) = failure(code, description)
+            })
+        if (!dispatched) {
+            val handler = completion({ succeeded(null) }, failure)
             if (enabled) ContactStore.shared.addToBlacklist(timUserID, handler)
             else ContactStore.shared.removeFromBlacklist(timUserID, handler)
         }

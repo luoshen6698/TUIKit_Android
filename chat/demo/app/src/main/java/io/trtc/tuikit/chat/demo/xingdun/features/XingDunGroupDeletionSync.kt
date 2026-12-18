@@ -48,7 +48,7 @@ internal object XingDunGroupDeletionSync {
             while (isActive) {
                 // Open search and media snapshots must also recheck their independently loaded IDs.
                 SearchMessageVisibility.invalidate()
-                delay(15_000)
+                delay(60_000)
             }
         }
     }

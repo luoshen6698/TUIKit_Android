@@ -165,6 +165,10 @@ android {
 
     buildTypes {
         debug {
+            if (providers.gradleProperty("XINGDUN_API_QA").orNull == "true") {
+                check(!debugUseReleaseSigning && !offlinePushEnabled) { "API QA requires isolated debug signing without vendor push" }
+                applicationIdSuffix = ".apiqa"
+            }
             // Authorized push test APKs retain the production application identity and signature.
             if (debugUseReleaseSigning) {
                 check(releaseSigningReady && file(releaseStorePath).isFile) {

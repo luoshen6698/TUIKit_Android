@@ -48,9 +48,8 @@ import io.trtc.tuikit.chat.uikit.components.contactlist.utils.isJoinRequest
 import io.trtc.tuikit.chat.uikit.components.widgets.Avatar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** iOS-parity verification inbox: friend applications and group applications share one page. */
@@ -88,7 +87,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
     private var friendLoadError: String? = null
     private var groupLoadError: String? = null
     private var operationError: String? = null
-    private var groupPollingJob: Job? = null
+    private var eventJob: Job? = null
     private val operatingRowKeys = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,24 +97,27 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
         buildPage()
         observeNativeFriends()
         observeNativeGroups()
-        refresh()
     }
 
     override fun onStart() {
         super.onStart()
-        if (selectedTab == Tab.FRIEND) {
-            refreshNativeFriends()
-            startGroupPolling()
-        } else {
-            refreshNativeGroups()
-            lifecycleScope.launch { refreshGroupApplicationsQuietly() }
-            startGroupPolling()
+        refresh()
+        eventJob = lifecycleScope.launch {
+            XingDunVerificationEvents.changes(inbox = true).collect {
+                if (loading || loadingMore) {
+                    refreshPending = true
+                } else if (selectedTab == Tab.GROUP) {
+                    refreshGroupApplicationsQuietly()
+                } else refresh()
+            }
         }
     }
 
+    private var refreshPending = false
+
     override fun onStop() {
-        groupPollingJob?.cancel()
-        groupPollingJob = null
+        eventJob?.cancel()
+        eventJob = null
         super.onStop()
     }
 
@@ -262,18 +264,12 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
         selectedTab = tab
         operationError = null
         render()
-        if (tab == Tab.GROUP) {
-            startGroupPolling()
-        } else {
-            groupPollingJob?.cancel()
-            groupPollingJob = null
-            startGroupPolling()
-        }
         refresh()
     }
 
     private fun refresh() {
         if (loading) return
+        refreshPending = false
         loading = true
         friendLoadError = null
         groupLoadError = null
@@ -322,7 +318,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 loading = false
                 swipeRefresh.isRefreshing = false
                 render()
-                if (selectedTab != requestedTab) refresh()
+                if ((refreshPending || selectedTab != requestedTab) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refresh()
             }
         }
     }
@@ -372,6 +368,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 showError(error.message.orEmpty())
             } finally {
                 loadingMore = false
+                if (refreshPending && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refresh()
             }
         }
     }
@@ -444,18 +441,8 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
         })
     }
 
-    private fun startGroupPolling() {
-        if (groupPollingJob?.isActive == true) return
-        groupPollingJob = lifecycleScope.launch {
-            while (isActive) {
-                delay(GROUP_REFRESH_INTERVAL_MS)
-                if (selectedTab == Tab.GROUP) refreshGroupApplicationsQuietly() else refresh()
-            }
-        }
-    }
-
     private suspend fun refreshGroupApplicationsQuietly() {
-        if (selectedTab != Tab.GROUP) return
+        if (selectedTab != Tab.GROUP || loading) return
         val session = XingDunSessionManager.currentSession() ?: return
         runCatching {
             val type = object : TypeToken<List<ServerGroupInvitation>>() {}.type
@@ -466,6 +453,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 type,
             )
         }.onSuccess {
+            if (selectedTab != Tab.GROUP || loading) return@onSuccess
             serverGroups = it
             groupLoadError = null
             refreshNativeGroups()
@@ -742,7 +730,6 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
         private const val SEGMENT_BG = 0xFFE9ECEF.toInt()
         private const val STATUS_PENDING = 0
         private const val FRIEND_PAGE_SIZE = 20
-        private const val GROUP_REFRESH_INTERVAL_MS = 5_000L
 
         internal fun mergeFriendApplications(
             server: List<FriendApplication>, native: List<FriendApplication>

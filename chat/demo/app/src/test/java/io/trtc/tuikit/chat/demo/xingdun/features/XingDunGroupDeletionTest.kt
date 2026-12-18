@@ -21,6 +21,10 @@ class XingDunGroupDeletionTest {
         assertFalse(permissions.canShow("member"))
         permissions.record(setOf("member"), setOf("member"))
         now = 15_000
+        assertFalse(permissions.needsRefresh("member"))
+        now = 44_999
+        assertFalse(permissions.needsRefresh("member"))
+        now = 45_000
         assertTrue(permissions.needsRefresh("member"))
         assertTrue(permissions.canShow("member"))
         now = 59_999

@@ -158,14 +158,22 @@ class Application : Application() {
         })
     }
 
+    private var refreshingCompany: String? = null
+    private var lastForegroundRefresh: Pair<String, Long>? = null
+
     private fun refreshEnterpriseAfterForeground() {
-        if (XingDunSessionManager.currentEnterprise() == null) return
-        enterpriseRefreshJob?.cancel()
+        val enterprise = XingDunSessionManager.currentEnterprise() ?: return
+        val company = enterprise.companyCode
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (enterpriseRefreshJob?.isActive == true && refreshingCompany == company) return
+        if (lastForegroundRefresh?.let { it.first == company && now - it.second in 0L until 60_000L } == true) return
+        refreshingCompany = company
         enterpriseRefreshJob = applicationScope.launch {
             runCatching { XingDunSessionManager.refreshSelectedEnterprise() }
+                .onSuccess { if (it?.companyCode == company) lastForegroundRefresh = company to now }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
-                    if (!XingDunSessionManager.shouldRetainCachedEnterprise(error)) {
+                    if (company == XingDunSessionManager.currentEnterprise()?.companyCode && !XingDunSessionManager.shouldRetainCachedEnterprise(error)) {
                         redirectToEnterpriseSelection()
                     }
                 }

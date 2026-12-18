@@ -13,6 +13,7 @@ import android.net.NetworkRequest
 import android.os.Bundle
 import com.tencent.imsdk.v2.V2TIMAdvancedMsgListener
 import com.tencent.imsdk.v2.V2TIMImageElem
+import com.tencent.imsdk.v2.V2TIMGroupTipsElem
 import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMMessage
 import com.tencent.imsdk.v2.V2TIMValueCallback
@@ -94,6 +95,7 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagePolicy
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessageRepository
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunEmojiCompatibility
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagesActivity
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupRuntime
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMemberPage
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMember
@@ -160,15 +162,54 @@ class ChatActivity : BaseActivity() {
             runOnUiThread { if (network == permissionNetwork) permissionNetwork = null }
         }
     }
+    private var trackingGroup = false
+    private fun refreshGroupState(group: String?) {
+        runOnUiThread {
+            if (trackingGroup && !isDestroyed && !isFinishing && "group_$group" == conversationID) {
+                XingDunGroupRuntime.invalidate()
+                loadGroupRuntimePermissions(coalesce = true)
+            }
+        }
+    }
+    private fun refreshMemberRole(group: String?, members: List<com.tencent.imsdk.v2.V2TIMGroupMemberInfo>?) {
+        if (members.orEmpty().any { it.userID == XingDunSessionManager.currentUiSession()?.timUserId }) {
+            refreshGroupState(group)
+        }
+    }
+    private val nativePermissions = object : com.tencent.imsdk.v2.V2TIMGroupListener() {
+        override fun onAllGroupMembersMuted(group: String?, muted: Boolean) = refreshGroupState(group)
+        override fun onGroupInfoChanged(group: String?, changes: List<com.tencent.imsdk.v2.V2TIMGroupChangeInfo>?) =
+            refreshGroupState(group)
+        override fun onMemberInfoChanged(group: String?, changes: List<com.tencent.imsdk.v2.V2TIMGroupMemberChangeInfo>?) {
+            if (changes.orEmpty().any { it.userID == XingDunSessionManager.currentUiSession()?.timUserId }) refreshGroupState(group)
+        }
+        override fun onGrantAdministrator(group: String?, actor: com.tencent.imsdk.v2.V2TIMGroupMemberInfo?,
+            members: List<com.tencent.imsdk.v2.V2TIMGroupMemberInfo>?) = refreshMemberRole(group, members)
+        override fun onRevokeAdministrator(group: String?, actor: com.tencent.imsdk.v2.V2TIMGroupMemberInfo?,
+            members: List<com.tencent.imsdk.v2.V2TIMGroupMemberInfo>?) = refreshMemberRole(group, members)
+        override fun onMemberKicked(group: String?, actor: com.tencent.imsdk.v2.V2TIMGroupMemberInfo?,
+            members: List<com.tencent.imsdk.v2.V2TIMGroupMemberInfo>?) = refreshMemberRole(group, members)
+        override fun onQuitFromGroup(group: String?) = refreshGroupState(group)
+    }
     private val groupPermissionListener = object : V2TIMAdvancedMsgListener() {
         override fun onRecvNewMessage(message: V2TIMMessage?) {
             message ?: return
             if (!::conversationID.isInitialized || "group_${message.groupID}" != conversationID) return
             val custom = message.customElem?.data?.toString(Charsets.UTF_8)
                 ?.let { XingDunCustomMessageParser.parse(it, message.customElem?.description) }
-            if (message.elemType == V2TIMMessage.V2TIM_ELEM_TYPE_GROUP_TIPS ||
-                custom?.requiresGroupPermissionRefresh() == true) {
-                runOnUiThread { if (!isDestroyed && !isFinishing) loadGroupRuntimePermissions() }
+            // Membership churn in a large group does not change other members' send rights.
+            val tip = message.groupTipsElem
+            val self = XingDunSessionManager.currentUiSession()?.timUserId
+            val affectsRole = when (tip?.type) {
+                V2TIMGroupTipsElem.V2TIM_GROUP_TIPS_TYPE_GROUP_INFO_CHANGE -> true
+                V2TIMGroupTipsElem.V2TIM_GROUP_TIPS_TYPE_MEMBER_INFO_CHANGE ->
+                    tip.memberChangeInfoList.orEmpty().any { it.userID == self }
+                V2TIMGroupTipsElem.V2TIM_GROUP_TIPS_TYPE_PINNED_MESSAGE_ADDED,
+                V2TIMGroupTipsElem.V2TIM_GROUP_TIPS_TYPE_PINNED_MESSAGE_DELETED, null -> false
+                else -> tip.memberList.orEmpty().any { it.userID == self }
+            }
+            if (affectsRole || custom?.requiresGroupPermissionRefresh() == true) {
+                refreshGroupState(message.groupID)
             }
         }
     }
@@ -1037,7 +1078,7 @@ class ChatActivity : BaseActivity() {
         }
     }
 
-    private fun loadGroupRuntimePermissions() {
+    private fun loadGroupRuntimePermissions(coalesce: Boolean = false) {
         if (!conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) return
         if (::messageInputConfig.isInitialized) {
             messageInputConfig.canMentionAll = false
@@ -1045,6 +1086,7 @@ class ChatActivity : BaseActivity() {
         val queue = IMSendQueue.current
         queue?.invalidateGroup(conversationID)
         val started = System.nanoTime()
+        canManagePinnedMessages = false
         groupMessageRecallAuthorization = null
         val revision = ++groupPermissionRevision
         val noticeScope = XingDunSessionManager.currentUiSession()?.scopeKey
@@ -1053,18 +1095,10 @@ class ChatActivity : BaseActivity() {
         XingDunGroupNoticeVisibility.updateAccess(conversationID, noticeScope, null)
         groupPermissionJob?.cancel()
         groupPermissionJob = activityScope?.launch {
+            if (coalesce) kotlinx.coroutines.delay(120)
             val groupID = conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX)
             val result = runCatching {
-                val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-                val detail = XingDunSessionManager.apiClient().get<XingDunGroupDetail>(
-                    session,
-                    "team/detail",
-                    mapOf("team_id" to groupID),
-                    XingDunGroupDetail::class.java,
-                )
-                check(detail.groupId == groupID && detail.currentUserRole in setOf("owner", "administrator", "member") &&
-                    detail.muteAllLevel in 0..2 && detail.muteAll == (detail.muteAllLevel > 0))
-                detail
+                XingDunGroupRuntime.load(groupID)
             }
             if (revision != groupPermissionRevision || noticeScope != XingDunSessionManager.currentUiSession()?.scopeKey) return@launch
             result.onSuccess { detail ->
@@ -1416,10 +1450,6 @@ class ChatActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::conversationID.isInitialized && conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)
-            && ::chatPageView.isInitialized) {
-            loadGroupRuntimePermissions()
-        }
         if (::conversationID.isInitialized) getUserID(conversationID)?.let { peer ->
             io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.observe(this, peer) {
                 peerPresence = it
@@ -1433,6 +1463,8 @@ class ChatActivity : BaseActivity() {
         if (::conversationID.isInitialized && ::chatPageView.isInitialized) {
             if (conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
                 val manager = getSystemService(ConnectivityManager::class.java)
+                trackingGroup = true
+                V2TIMManager.getInstance().addGroupListener(nativePermissions)
                 permissionNetwork = manager.activeNetwork?.takeIf {
                     manager.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
                 }
@@ -1449,6 +1481,10 @@ class ChatActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        if (trackingGroup) {
+            trackingGroup = false
+            V2TIMManager.getInstance().removeGroupListener(nativePermissions)
+        }
         if (::conversationID.isInitialized && conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
             IMSendQueue.current?.invalidateGroup(conversationID)
             groupPermissionRevision++

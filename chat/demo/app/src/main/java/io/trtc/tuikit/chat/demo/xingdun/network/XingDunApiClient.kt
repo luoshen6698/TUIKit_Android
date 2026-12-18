@@ -7,6 +7,7 @@ import com.google.gson.FieldNamingPolicy
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.google.gson.JsonElement
 import com.google.gson.reflect.TypeToken
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
@@ -72,7 +73,16 @@ class XingDunApiClient(
                 override fun requestBodyEnd(call: Call, byteCount: Long) { phase = "waiting_response" }
                 override fun responseHeadersEnd(call: Call, response: Response) { phase = "response_body" }
 
+                private fun report(call: Call, outcome: String) {
+                    if (!BuildConfig.DEBUG || !BuildConfig.APPLICATION_ID.endsWith(".apiqa")) return
+                    val name = call.request().url.encodedPath.split('/').takeLast(2).joinToString("/")
+                        .takeIf { it in QA_OPERATIONS } ?: operation
+                    val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                    Log.d("XyfApiQA", "op=$name outcome=$outcome ms=$ms")
+                }
+                override fun callEnd(call: Call) { report(call, "complete") }
                 override fun callFailed(call: Call, ioe: IOException) {
+                    report(call, "failed")
                     val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                     Log.w("XingDunNetwork", "operation=$operation phase=$phase elapsed_ms=$elapsed failure=${XingDunNetworkFailure.from(ioe)}")
                 }
@@ -255,6 +265,13 @@ class XingDunApiClient(
         body: Any,
         responseType: Type
     ): T = post(session.apiBaseUrl, path, body, session, responseType)
+
+    // Older tenants returned an empty success envelope for the same action.
+    suspend fun postOptional(session: XingDunStoredSession, path: String, body: Any): JsonElement? {
+        val requestBody = gson.toJson(body).toRequestBody(JSON_MEDIA_TYPE)
+        val request = requestBuilder(endpointUrl(session.apiBaseUrl, path), session).post(requestBody).build()
+        return executeNullable(request, JsonElement::class.java, session)
+    }
 
     suspend fun postEmpty(session: XingDunStoredSession, path: String, body: Any) {
         val requestBody = gson.toJson(body).toRequestBody(JSON_MEDIA_TYPE)
@@ -521,4 +538,11 @@ data class XingDunUploadFile(
     val fileName: String,
     val mimeType: String,
     val bytes: ByteArray
+)
+
+private val QA_OPERATIONS = setOf(
+    "team/detail", "friend/setBlacklist", "user/detail", "user/batch", "user/searchForFriend",
+    "friend/applyUnreadCount", "team/invitationUnreadCount", "cs/identity", "message/c2cPeerState",
+    "message/c2cDeleted", "message/groupDeleted", "message/groupDeletePermissions", "message/pins",
+    "config/bootstrap", "friend/presence", "team/invitations", "friend/receivedApply", "friend/sentApply",
 )

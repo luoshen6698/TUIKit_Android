@@ -1,6 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
-import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupRuntime
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -89,6 +89,7 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     private fun disconnected(authentication: Boolean = false, connecting: Boolean = false) {
+        IMSendQueue.current?.invalidatePeers()
         health.lost(authentication)
         mutableConnection.value = if (connecting) XingDunIMConnection.CONNECTING else XingDunIMConnection.OFFLINE
         scheduleTransportRetry()
@@ -155,6 +156,14 @@ internal object XingDunCredentialRecoveryCoordinator {
         LoginStore.shared.addLoginListener(login)
     }
 
+    private val friendListener = object : com.tencent.imsdk.v2.V2TIMFriendshipListener() {
+        private fun changed() { scope.launch { IMSendQueue.current?.invalidatePeers() } }
+        override fun onBlackListAdd(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) = changed()
+        override fun onBlackListDeleted(ids: List<String>?) = changed()
+        override fun onFriendListAdded(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) = changed()
+        override fun onFriendListDeleted(ids: List<String>?) = changed()
+    }
+
     private fun observeTransport() {
         stopObservingTransport()
         owner = XingDunSessionManager.currentUiSession() ?: return
@@ -167,14 +176,9 @@ internal object XingDunCredentialRecoveryCoordinator {
             val id = conversation.removePrefix("group_")
             val before = XingDunSessionManager.currentUiSession()
             val reason = try {
-                val session = checkNotNull(XingDunSessionManager.currentSession())
-                check(before != null && ownsSession() && before.timUserId == session.timUserId &&
-                    before.sdkAppId == session.sdkAppId && before.companyCode == session.companyCode)
-                val detail = XingDunSessionManager.apiClient().get<XingDunGroupDetail>(session, "team/detail", mapOf("team_id" to id),
-                    XingDunGroupDetail::class.java)
-                check(ownsSession() && detail.groupId == id && detail.muteAllLevel in 0..2 &&
-                    detail.muteAll == (detail.muteAllLevel > 0) &&
-                    detail.currentUserRole in setOf("owner", "administrator", "member"))
+                check(before != null && ownsSession())
+                val detail = XingDunGroupRuntime.load(id)
+                check(ownsSession() && before.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey)
                 if (detail.canSendMessages) null else R.string.xingdun_group_sending_disabled
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { R.string.xingdun_group_sending_permission_unavailable }
@@ -184,6 +188,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         }, onWaiting = {
             Toast.makeText(appContext, R.string.xingdun_im_disconnected_notice, Toast.LENGTH_SHORT).show()
         }))
+        V2TIMManager.getFriendshipManager().addFriendListener(friendListener)
         observeLogin()
         val listener = object : V2TIMSDKListener() {
             override fun onUserSigExpired() = dispatch { requireLogin("usersig_callback") }
@@ -237,6 +242,8 @@ internal object XingDunCredentialRecoveryCoordinator {
     }
 
     private fun stopObservingTransport() {
+        XingDunGroupRuntime.clear()
+        if (owner != null) V2TIMManager.getFriendshipManager().removeFriendListener(friendListener)
         cancelTransportRetry()
         stopWatchdog()
         owner = null

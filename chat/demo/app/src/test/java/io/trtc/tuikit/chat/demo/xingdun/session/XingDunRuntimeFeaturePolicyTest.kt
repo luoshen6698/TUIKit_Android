@@ -22,10 +22,10 @@ class XingDunRuntimeFeaturePolicyTest {
     }
 
     @Test
-    fun `enabled bootstrap value enables redpacket`() {
+    fun `retired redpacket ignores a stale enabled bootstrap`() {
         val features = XingDunFeatures(redpacket = true, groupCall = true)
 
-        assertTrue(XingDunRuntimeFeaturePolicy.redpacketEnabled(features))
+        assertFalse(XingDunRuntimeFeaturePolicy.redpacketEnabled(features))
     }
 
     @Test
@@ -66,8 +66,8 @@ class XingDunRuntimeFeaturePolicyTest {
     }
 
     @Test
-    fun `redpacket entry follows bootstrap in supported conversations`() {
-        assertTrue(
+    fun `redpacket stays hidden in supported conversations`() {
+        assertFalse(
             XingDunRuntimeFeaturePolicy.chatAvailability(
                 XingDunFeatures(redpacket = true),
                 isDirectConversation = true,

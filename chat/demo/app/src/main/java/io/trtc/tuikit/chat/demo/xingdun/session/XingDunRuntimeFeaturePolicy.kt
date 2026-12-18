@@ -21,7 +21,9 @@ internal object XingDunRuntimeFeaturePolicy {
         return users.filterNot { it == self }
     }
 
-    fun redpacketEnabled(features: XingDunFeatures?): Boolean = features?.redpacket == true
+    // Keep historical packet rendering. No creation, claims, account UI or status jobs while retired.
+    private const val REDPACKET_AVAILABLE = false
+    fun redpacketEnabled(features: XingDunFeatures?): Boolean = REDPACKET_AVAILABLE && features?.redpacket == true
 
     fun chatAvailability(
         features: XingDunFeatures?,

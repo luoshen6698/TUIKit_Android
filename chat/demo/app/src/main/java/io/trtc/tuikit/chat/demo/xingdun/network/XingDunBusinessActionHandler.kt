@@ -43,10 +43,19 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
         // The existing team/update contract accepts an uploaded file, not a remote URL.
         if (action is BusinessAction.UpdateGroup && action.fields.keys == setOf("avatar_url")) return false
 
+        val owner = XingDunSessionManager.currentUiSession()?.scopeKey
         scope.launch {
             try {
-                val result = perform(action)
-                withContext(Dispatchers.Main) { completion.onSuccess(result) }
+                val result = perform(action, owner)
+                withContext(Dispatchers.Main) {
+                    if (action is BusinessAction.SetFriendBlacklist) {
+                        check(owner != null && owner == XingDunSessionManager.currentUiSession()?.scopeKey) {
+                            appContext.getString(R.string.xingdun_session_expired)
+                        }
+                        io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue.current?.invalidatePeers()
+                    }
+                    completion.onSuccess(result)
+                }
             } catch (error: Throwable) {
                 val code = (error as? XingDunApiException)?.businessCode
                     ?: (error as? XingDunApiException)?.httpStatus
@@ -63,7 +72,7 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
         return true
     }
 
-    private suspend fun perform(action: BusinessAction): BusinessActionResult {
+    private suspend fun perform(action: BusinessAction, owner: String?): BusinessActionResult {
         val session = XingDunSessionManager.currentSession()
             ?: throw XingDunApiException(401, 401, appContext.getString(R.string.xingdun_session_expired))
         val client = XingDunSessionManager.apiClient()
@@ -92,15 +101,16 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                 BusinessActionResult()
             }
             is BusinessAction.SetFriendBlacklist -> {
-                client.postEmpty(
-                    session,
-                    "friend/setBlacklist",
-                    mapOf(
-                        "friend_id" to resolveLocalUserID(action.targetUserID),
-                        "is_blacklist" to action.enabled
-                    )
-                )
-                BusinessActionResult()
+                check(owner != null && owner == XingDunSessionManager.currentUiSession()?.scopeKey) {
+                    appContext.getString(R.string.xingdun_session_expired)
+                }
+                val id = resolveLocalUserID(action.targetUserID)
+                check(owner == XingDunSessionManager.currentUiSession()?.scopeKey) {
+                    appContext.getString(R.string.xingdun_session_expired)
+                }
+                val data = client.postOptional(session, "friend/setBlacklist",
+                    mapOf("friend_id" to id, "is_blacklist" to action.enabled))
+                BusinessActionResult(relationshipStatus = blacklistRelationship(data, action.enabled))
             }
             is BusinessAction.SetFriendRemark -> {
                 client.postEmpty(
@@ -370,4 +380,10 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
         const val MAX_AVATAR_BYTES = 5 * 1024 * 1024
         val SUPPORTED_AVATAR_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
     }
+}
+
+internal fun blacklistRelationship(data: JsonElement?, enabled: Boolean): String? {
+    val fields = data?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+    val status = fields.get("relationship_status")?.takeIf { it.isJsonPrimitive }?.asString
+    return status?.takeIf { if (enabled) it == "blocked" else it == "friend" || it == "none" }
 }

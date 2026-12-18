@@ -288,7 +288,7 @@ class C2CChatSettingView @JvmOverloads constructor(
 
         blacklistRow = SettingRowToggle(context).apply {
             setTitle(context.getString(R.string.chat_setting_add_blacklist))
-            onToggleChanged = { viewModel?.toggleBlacklist() }
+            onToggleChanged = { checked -> viewModel?.setBlacklist(checked) { setChecked(it) } }
         }
         contentLayout.addView(blacklistRow)
 
@@ -427,7 +427,7 @@ class C2CChatSettingView @JvmOverloads constructor(
         addDivider(conversationCard)
         blacklistRow = SettingRowToggle(context).apply {
             setTitle(context.getString(R.string.chat_setting_add_blacklist))
-            onToggleChanged = { viewModel?.toggleBlacklist() }
+            onToggleChanged = { checked -> viewModel?.setBlacklist(checked) { setChecked(it) } }
         }
         conversationCard.addView(blacklistRow)
         contentLayout.addView(conversationCard)

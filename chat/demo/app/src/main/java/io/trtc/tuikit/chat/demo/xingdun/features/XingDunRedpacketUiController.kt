@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunRuntimeFeaturePolicy
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -151,7 +152,7 @@ internal class XingDunRedpacketUiController(
 
         val sendButton = destructiveButton(R.string.xingdun_redpacket_send_action) {
             val activeSession = session
-            if (activeSession?.features?.redpacket != true) {
+            if (activeSession == null || !XingDunRuntimeFeaturePolicy.redpacketEnabled(activeSession.features)) {
                 Toast.makeText(activity, R.string.xingdun_redpacket_closed_detail, Toast.LENGTH_LONG).show()
                 return@destructiveButton
             }
@@ -968,7 +969,7 @@ internal class XingDunRedpacketUiController(
     }
 
     private fun ensureEnabled(): Boolean {
-        if (session?.features?.redpacket == true) return true
+        if (XingDunRuntimeFeaturePolicy.redpacketEnabled(session?.features)) return true
         info(R.string.xingdun_redpacket_closed_detail)
         return false
     }

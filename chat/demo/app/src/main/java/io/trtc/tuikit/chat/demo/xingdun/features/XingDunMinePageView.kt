@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCustomerIdentity
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunRuntimeFeaturePolicy
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -129,7 +131,7 @@ class XingDunMinePageView(context: Context, private val close: () -> Unit, priva
             Row(R.string.md_qr, 0xf00cb, PURPLE) { navigate { feature(XingDunFeatureActivity.MODE_PERSONAL_QR) } },
             Row(R.string.md_poster, 0xef27, 0xFF0EA5E9.toInt()) { navigate { feature(XingDunFeatureActivity.MODE_INVITE) } },
             Row(R.string.md_blacklist, 0xf279, 0xFF64748B.toInt()) { navigate(true) { XingDunBlacklistActivity.start(context) } },
-            if (XingDunSessionManager.currentUiSession()?.features?.redpacket == true) Row(R.string.md_redpacket, 0xef2d, 0xFFE11D48.toInt()) { navigate { feature(XingDunFeatureActivity.MODE_REDPACKET_ACCOUNT) } } else null
+            if (XingDunRuntimeFeaturePolicy.redpacketEnabled(XingDunSessionManager.currentUiSession()?.features)) Row(R.string.md_redpacket, 0xef2d, 0xFFE11D48.toInt()) { navigate { feature(XingDunFeatureActivity.MODE_REDPACKET_ACCOUNT) } } else null
         ))
         group(listOf(
             Row(R.string.md_password, 0xf888, RED) { navigate { feature(XingDunFeatureActivity.MODE_CHANGE_PASSWORD) } },
@@ -284,12 +286,7 @@ class XingDunMinePageView(context: Context, private val close: () -> Unit, priva
         Toast.makeText(context, R.string.xingdun_loading, Toast.LENGTH_SHORT).show()
         customerServiceRequest = activeScope.launch {
             runCatching {
-                XingDunSessionManager.apiClient().get<JsonObject>(
-                    session,
-                    "cs/identity",
-                    emptyMap(),
-                    JsonObject::class.java,
-                )
+                XingDunCustomerIdentity.load(session)
             }.onSuccess { identity ->
                 if (key() != requestKey || !active) return@onSuccess
                 val declaredEnabled = identity.get("customer_service_enabled")

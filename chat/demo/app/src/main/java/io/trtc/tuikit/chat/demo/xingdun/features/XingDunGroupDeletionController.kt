@@ -62,7 +62,7 @@ internal class XingDunGroupDeletionController(
         val candidates = SearchMessageVisibility.candidateIDs(messages) + XingDunPinnedMessageRepository.cachedIDs(conversationID)
         val now = System.currentTimeMillis()
         val ids = candidates.filter(XingDunGroupDeletionPolicy::validMessage)
-            .filter { now - (checkedAt[it] ?: 0L) >= 15_000 }.toSet()
+            .filter { (checkedAt[it]?.let { time -> now - time !in 0L until 45_000L } ?: true) }.toSet()
         var failed = false
         try {
             for (chunk in ids.chunked(100)) {

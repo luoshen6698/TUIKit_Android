@@ -336,7 +336,7 @@ class MessageInputViewModel(
             messageInputStore.sendMessage(payload, option, timed(callback))
             return true
         }
-        return queue.submit(conversationID, callback) { messageInputStore.sendMessage(payload, option, timed(it)) }
+        return queue.submit(conversationID, callback, payload is SendMessagePayload.TextSendMessagePayload) { messageInputStore.sendMessage(payload, option, timed(it)) }
     }
 
     fun sendTextMessage(

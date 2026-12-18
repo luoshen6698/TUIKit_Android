@@ -106,8 +106,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunVerificationEvents
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupInvitationUnread
 import kotlin.math.abs
@@ -399,7 +399,7 @@ class MainActivity : BaseActivity() {
             }
         }
         mainScope?.launch {
-            while (isActive) {
+            XingDunVerificationEvents.changes().collect {
                 try { XingDunFriendRequestUnread.repository.refresh() }
                 catch(error:CancellationException) { throw error }
                 catch(_:Exception) { /* Keep unread until the same account is successfully refreshed. */ }
@@ -421,7 +421,6 @@ class MainActivity : BaseActivity() {
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* Keep the same owner's last badge; the inbox exposes load errors. */ }
                 }
-                delay(15_000)
             }
         }
         mainScope?.launch {
