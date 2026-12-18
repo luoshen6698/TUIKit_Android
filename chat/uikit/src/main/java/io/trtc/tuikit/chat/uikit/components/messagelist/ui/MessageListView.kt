@@ -26,6 +26,7 @@ import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMSDKListener
 import io.trtc.tuikit.chat.uikit.R
 import io.trtc.tuikit.chat.uikit.components.messagelist.utils.shouldShowReadReceiptIndicator
+import io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.collectReadReceiptDialogs
 import io.trtc.tuikit.chat.uikit.components.common.ConversationIDUtil
 import io.trtc.tuikit.chat.uikit.components.common.EventBus
 import io.trtc.tuikit.chat.uikit.components.common.findLifecycleOwner
@@ -611,6 +612,7 @@ class MessageListView @JvmOverloads constructor(
         viewScope = null
         joinCallBannerController.release()
         if (::viewModel.isInitialized) {
+            viewModel.clearReadReceiptDialog()
             viewModel.stopListenFromHere()
         }
     }
@@ -807,18 +809,12 @@ class MessageListView @JvmOverloads constructor(
         }
 
         scope.launch {
-            viewModel.readReceiptMessage.collectLatest { message ->
-                if (message != null && message.shouldShowReadReceiptIndicator()) {
-                    MessageReadReceiptDialog(
-                        context = context,
-                        message = message,
-                        onUserClick = onUserClick
-                    ).apply {
-                        setOnDismissListener {
-                            viewModel.clearReadReceiptDialog()
-                        }
-                    }.show()
-                }
+            val owner = viewModel
+            owner.readReceiptMessage.collectReadReceiptDialogs(owner::clearReadReceiptDialog) { message, onDismiss ->
+                val dialog = MessageReadReceiptDialog(context, message, onUserClick)
+                dialog.setOnDismissListener { onDismiss() }
+                dialog.show()
+                dialog::dismiss
             }
         }
 
@@ -945,6 +941,7 @@ class MessageListView @JvmOverloads constructor(
 
     private fun cleanupBinding() {
         unbindHostLifecycle()
+        if (::viewModel.isInitialized) viewModel.clearReadReceiptDialog()
         readReceiptController.cancel()
         locateCoordinator.cancel()
         clearSuppressedLatestAutoScroll()
@@ -1065,6 +1062,9 @@ class MessageListView @JvmOverloads constructor(
     }
 
     fun refreshReadReceiptPresentation() {
+        if (::viewModel.isInitialized && viewModel.readReceiptMessage.value?.shouldShowReadReceiptIndicator() == false) {
+            viewModel.clearReadReceiptDialog()
+        }
         if (::adapter.isInitialized) adapter.notifyDataSetChanged()
     }
 

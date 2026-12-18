@@ -1,10 +1,17 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
+import io.trtc.tuikit.chat.uikit.components.messagelist.utils.shouldShowReadReceiptIndicator
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 
-internal class MessageListDialogStateStore {
+internal class MessageListDialogStateStore(
+    private val canViewReceipt: (MessageInfo) -> Boolean = { it.shouldShowReadReceiptIndicator() },
+) {
     private val _longPressActionMessage = MutableStateFlow<MessageInfo?>(null)
     val longPressActionMessage: StateFlow<MessageInfo?> = _longPressActionMessage.asStateFlow()
 
@@ -37,7 +44,7 @@ internal class MessageListDialogStateStore {
     }
 
     fun showReadReceipt(message: MessageInfo) {
-        _readReceiptMessage.value = message
+        _readReceiptMessage.value = message.takeIf(canViewReceipt)
     }
 
     fun clearReadReceipt() {
@@ -58,5 +65,29 @@ internal class MessageListDialogStateStore {
 
     fun clearEmojiPicker() {
         _showEmojiPickerForMessage.value = null
+    }
+}
+
+internal suspend fun StateFlow<MessageInfo?>.collectReadReceiptDialogs(
+    clear: () -> Unit,
+    canView: (MessageInfo) -> Boolean = { it.shouldShowReadReceiptIndicator() },
+    show: (MessageInfo, () -> Unit) -> (() -> Unit),
+) {
+    collectLatest { message ->
+        if (message == null) return@collectLatest
+        if (!canView(message)) {
+            clear()
+            return@collectLatest
+        }
+        val owner = currentCoroutineContext()
+        val dismiss = show(message) {
+            // Android can deliver a previous dialog's dismissal after the same message is reopened.
+            if (owner.isActive && value === message) clear()
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            dismiss()
+        }
     }
 }

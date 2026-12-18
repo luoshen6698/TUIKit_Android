@@ -4,6 +4,13 @@ import io.trtc.tuikit.atomicxcore.api.conversation.ConversationType
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageReceipt
 import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
+import io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.MessageListDialogStateStore
+import io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.collectReadReceiptDialogs
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -39,5 +46,51 @@ class MessageReadReceiptStateTest {
         message.readReceiptInfo!!.isPeerRead = true
         assertEquals(MessageReadReceiptDisplayState.READ, message.readReceiptDisplayState)
         assertTrue(message.isAllRead)
+    }
+
+    @Test fun revokedGroupReceiptCannotStaySelectedOrReopenFromStaleClick() {
+        var allowed = true
+        val selection = MessageListDialogStateStore { allowed }
+        val message = group(1, 2).copy(to = "qa")
+        selection.showReadReceipt(message)
+        assertSame(message, selection.readReceiptMessage.value)
+        allowed = false
+        selection.showReadReceipt(message)
+        assertNull(selection.readReceiptMessage.value)
+    }
+
+    @Test fun clearingReceiptClosesRosterAndOldDismissalCannotClearReopenedMessage() = runBlocking {
+        var allowed = true
+        val selection = MessageListDialogStateStore { allowed }
+        val message = group(1, 2).copy(to = "qa")
+        val opened = Channel<() -> Unit>(Channel.UNLIMITED)
+        val closed = Channel<Unit>(Channel.UNLIMITED)
+        val collector = launch {
+            selection.readReceiptMessage.collectReadReceiptDialogs(selection::clearReadReceipt, { allowed }) { _, dismissed ->
+                opened.trySend(dismissed)
+                val close: () -> Unit = { closed.trySend(Unit) }
+                close
+            }
+        }
+        try {
+            withTimeout(3000) {
+                selection.showReadReceipt(message)
+                val oldDismiss = opened.receive()
+                allowed = false
+                selection.clearReadReceipt()
+                closed.receive()
+                allowed = true
+                assertNull(selection.readReceiptMessage.value)
+                selection.showReadReceipt(message)
+                val newDismiss = opened.receive()
+                oldDismiss()
+                assertSame(message, selection.readReceiptMessage.value)
+                newDismiss()
+                closed.receive()
+                assertNull(selection.readReceiptMessage.value)
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
     }
 }
