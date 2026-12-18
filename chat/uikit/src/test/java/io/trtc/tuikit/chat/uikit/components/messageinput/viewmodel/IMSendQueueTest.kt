@@ -90,6 +90,50 @@ class IMSendQueueTest {
         } finally { queue.close() }
     }
 
+    @Test fun ordinaryGroupGrantCannotBypassMemberMuteOrReleaseTheNextQueuedMessage() = runBlocking {
+        var muted = true
+        var sent = 0
+        var checks = 0
+        val queue = IMSendQueue(this, { true }, {}, groupRestriction = { "muted".takeIf { muted } },
+            cachedGroupMemberRestriction = { checks++; "muted".takeIf { muted } })
+        val callback = Callback()
+        try {
+            queue.confirmOrdinaryGroup("group_a", System.nanoTime())
+            repeat(2) { queue.submit("group_a", callback) { sent++; it.onSuccess() } }
+            withTimeout(2_000) { while (callback.results.size < 2) yield() }
+            assertEquals(listOf(-1, -1), callback.results)
+            assertEquals(0, sent)
+            assertEquals(1, checks)
+            muted = false
+            queue.invalidateGroup("group_a")
+            queue.submit("group_a", callback) { sent++; it.onSuccess() }
+            withTimeout(2_000) { while (callback.results.size < 3) yield() }
+            assertEquals(listOf(-1, -1, 0), callback.results)
+            assertEquals(1, sent)
+        } finally { queue.close() }
+    }
+
+    @Test fun selfReadStartedBeforeMuteOrReconnectCannotUseTheOldGrant() = runBlocking {
+        for (reconnect in listOf(false, true)) {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val queue = IMSendQueue(this, { true }, {}, groupRestriction = { "muted" },
+                cachedGroupMemberRestriction = { started.complete(Unit); release.await(); null })
+            val callback = Callback()
+            var sent = false
+            try {
+                queue.confirmOrdinaryGroup("group_a", System.nanoTime())
+                queue.submit("group_a", callback) { sent = true; it.onSuccess() }
+                withTimeout(2_000) { started.await() }
+                if (reconnect) queue.resume() else queue.invalidateGroup("group_a")
+                release.complete(Unit)
+                withTimeout(2_000) { while (callback.results.isEmpty()) yield() }
+                assertEquals(listOf(-1), callback.results)
+                assertFalse(sent)
+            } finally { queue.close() }
+        }
+    }
+
     @Test fun staleGroupGrantIsCheckedAgainBeforeDispatch() = runBlocking {
         val pending = CompletableDeferred<String?>()
         var reads = 0

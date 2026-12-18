@@ -59,6 +59,34 @@ internal data class XingDunGroupPolicy(val revision: Long, val detail: XingDunGr
 internal object XingDunGroupRuntime {
     private data class Key(val owner: String, val group: String)
     private val requests = XingDunRequestCoalescer<Pair<Key, Long>, XingDunGroupDetail>()
+    private val members = XingDunRequestCoalescer<Pair<Key, Long>, V2TIMGroupMemberFullInfo>()
+    private data class NativeSnapshot(val policy: XingDunGroupPolicy?, val muteUntil: Long)
+
+    fun serverSeconds(): Long = V2TIMManager.getInstance().serverTime.takeIf { it > 0L }
+        ?: System.currentTimeMillis() / 1000
+
+    private suspend fun selfMember(owner: XingDunUiSession, group: String, stamp: Long): V2TIMGroupMemberFullInfo =
+        members.run(Key(owner.scopeKey, group) to stamp) {
+            val result = read<V2TIMGroupMemberFullInfo> {
+                V2TIMManager.getGroupManager().getGroupMembersInfo(group, listOf(owner.timUserId), it)
+            }
+            check(result != null && result.userID == owner.timUserId && result.muteUntil >= 0 &&
+                result.role in setOf(V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_OWNER,
+                    V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_ADMIN,
+                    V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_MEMBER))
+            result
+        }
+
+    // A cached public group policy contains no authority over an individual's mute.
+    suspend fun currentUserMuteUntil(group: String): Long {
+        val owner = checkNotNull(XingDunSessionManager.currentUiSession())
+        check(sdkMatches(owner))
+        val stamp = generation.get()
+        val member = checkNotNull(withTimeoutOrNull(2_500L) { selfMember(owner, group, stamp) })
+        check(owner.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey &&
+            stamp == generation.get() && sdkMatches(owner))
+        return member.muteUntil
+    }
     private val revisions = object : LinkedHashMap<Key, Long>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Long>?) = size > 256
     }
@@ -77,15 +105,17 @@ internal object XingDunGroupRuntime {
         val stamp = generation.get()
         val result = requests.run(key to stamp) {
             check(sdkMatches(owner))
-            val policy = withTimeoutOrNull(2_500L) { nativePolicy(owner, group) }
-            val current = policy?.takeIf {
+            // The tenant detail endpoint has no self mute. A missing SDK member must
+            // never be interpreted as an unrestricted user, even on the compatibility path.
+            val snapshot = checkNotNull(withTimeoutOrNull(2_500L) { nativePolicy(owner, group, stamp) })
+            val current = snapshot.policy?.takeIf {
                 synchronized(revisions) {
                     if (stamp != generation.get() || it.revision < (revisions[key] ?: 0L)) false
                     else { revisions[key] = it.revision; true }
                 }
             }?.detail
             // Strict mute requires a private confirmation for a potentially exempt administrator.
-            if (current != null && !(current.muteAllLevel == 2 && current.canEditManagement)) current
+            val effective = if (current != null && !(current.muteAllLevel == 2 && current.canEditManagement)) current
             else {
                 val session = checkNotNull(XingDunSessionManager.currentSession())
                 check(owner.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey)
@@ -100,9 +130,10 @@ internal object XingDunGroupRuntime {
                         assignedCustomerServiceUserId = detail.assignedCustomerServiceUserId)
                 } else detail
             }
+            effective.copy(currentUserMuteUntil = snapshot.muteUntil)
         }
         check(owner.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey &&
-            sdkMatches(owner))
+            stamp == generation.get() && sdkMatches(owner))
         return result
     }
 
@@ -111,25 +142,27 @@ internal object XingDunGroupRuntime {
             V2TIMManager.getInstance().loginUser == owner.timUserId &&
             V2TIMManager.getInstance().loginStatus == V2TIMManager.V2TIM_STATUS_LOGINED
 
-    private suspend fun nativePolicy(owner: XingDunUiSession, group: String): XingDunGroupPolicy? = coroutineScope {
+    private suspend fun nativePolicy(owner: XingDunUiSession, group: String, stamp: Long): NativeSnapshot = coroutineScope {
         val manager = V2TIMManager.getGroupManager()
         val info = async {
             read<V2TIMGroupInfoResult> { manager.getGroupsInfo(listOf(group), it) }
         }
-        val member = read<V2TIMGroupMemberFullInfo> {
-            manager.getGroupMembersInfo(group, listOf(owner.timUserId), it)
+        val member = selfMember(owner, group, stamp)
+        val profile = info.await()?.takeIf { it.resultCode == 0 }?.groupInfo
+        if (profile == null || profile.groupID != group || profile.groupType != "Public" ||
+            (profile.role != 0 && member.role != profile.role)) {
+            return@coroutineScope NativeSnapshot(null, member.muteUntil)
         }
-        val profile = info.await()?.takeIf { it.resultCode == 0 }?.groupInfo ?: return@coroutineScope null
-        if (profile.groupID != group || profile.groupType != "Public" ||
-            member == null || member.userID != owner.timUserId ||
-            (profile.role != 0 && member.role != profile.role)) return@coroutineScope null
         val role = when (member.role) {
             V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_OWNER -> "owner"
             V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_ADMIN -> "administrator"
             V2TIMGroupMemberFullInfo.V2TIM_GROUP_MEMBER_ROLE_MEMBER -> "member"
-            else -> return@coroutineScope null
+            else -> error("Unexpected SDK membership")
         }
-        XingDunGroupPolicy.parse(profile.customInfo?.get("XYFPolicy"), group, role, profile.isAllMuted)
+        NativeSnapshot(
+            XingDunGroupPolicy.parse(profile.customInfo?.get("XYFPolicy"), group, role, profile.isAllMuted),
+            member.muteUntil,
+        )
     }
 
     private suspend fun <T> read(start: (V2TIMValueCallback<List<T>>) -> Unit): T? =

@@ -24,6 +24,7 @@ class IMSendQueue(
     private val groupRestriction: suspend (String) -> String? = { null },
     private val timing: (String, Long) -> Unit = { _, _ -> },
     private val onWaiting: () -> Unit = {},
+    private val cachedGroupMemberRestriction: suspend (String) -> String? = { null },
 ) {
     companion object {
         @Volatile var current: IMSendQueue? = null
@@ -92,11 +93,18 @@ class IMSendQueue(
     suspend fun checkRestriction(conversation: String): String? {
         if (conversation.startsWith("c2c_")) return checkPeer(conversation, null)
         if (!conversation.startsWith("group_")) return null
-        ordinaryGrant?.let { (id, time) ->
-            if (conversation == id && System.nanoTime() - time in 0L until 5_000_000_000L) return null
-        }
         while (true) {
             val version = groupVersions[conversation]
+            val grant = ordinaryGrant?.takeIf { (id, time) ->
+                conversation == id && System.nanoTime() - time in 0L until 5_000_000_000L
+            }
+            if (grant != null) {
+                // A prior group-level grant never grants an individual permission to speak.
+                val reason = cachedGroupMemberRestriction(conversation)
+                if (version != groupVersions[conversation] || ordinaryGrant !== grant) continue
+                if (reason != null) ordinaryGrant = null
+                return reason
+            }
             val result = groupRestriction(conversation)
             if (version == groupVersions[conversation]) return result
         }

@@ -164,6 +164,24 @@ internal object XingDunCredentialRecoveryCoordinator {
         override fun onFriendListDeleted(ids: List<String>?) = changed()
     }
 
+    private suspend fun groupSendRestriction(conversation: String, cachedGroup: Boolean): String? {
+        val id = conversation.removePrefix("group_")
+        val before = XingDunSessionManager.currentUiSession()
+        val reason = try {
+            check(before != null && ownsSession())
+            val restriction = if (cachedGroup) {
+                val until = XingDunGroupRuntime.currentUserMuteUntil(id)
+                R.string.xingdun_group_personally_muted.takeIf { until > XingDunGroupRuntime.serverSeconds() }
+            } else {
+                XingDunGroupRuntime.load(id).sendRestrictionAt(XingDunGroupRuntime.serverSeconds())
+            }
+            check(ownsSession() && before.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey)
+            restriction
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { R.string.xingdun_group_sending_permission_unavailable }
+        return reason?.let { appContext.getString(it) }
+    }
+
     private fun observeTransport() {
         stopObservingTransport()
         owner = XingDunSessionManager.currentUiSession() ?: return
@@ -173,16 +191,9 @@ internal object XingDunCredentialRecoveryCoordinator {
         }, restriction = { conversation ->
             io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversation)
         }, groupRestriction = { conversation ->
-            val id = conversation.removePrefix("group_")
-            val before = XingDunSessionManager.currentUiSession()
-            val reason = try {
-                check(before != null && ownsSession())
-                val detail = XingDunGroupRuntime.load(id)
-                check(ownsSession() && before.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey)
-                if (detail.canSendMessages) null else R.string.xingdun_group_sending_disabled
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { R.string.xingdun_group_sending_permission_unavailable }
-            reason?.let { appContext.getString(it) }
+            groupSendRestriction(conversation, cachedGroup = false)
+        }, cachedGroupMemberRestriction = { conversation ->
+            groupSendRestriction(conversation, cachedGroup = true)
         }, timing = { stage, nanos ->
             if (Log.isLoggable("IMSendQueue", Log.DEBUG)) Log.d("IMSendQueue", "$stage us=${nanos / 1000}")
         }, onWaiting = {

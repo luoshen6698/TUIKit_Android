@@ -104,6 +104,8 @@ import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessagePage
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunReadReceiptFeatureSynchronizer
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunRuntimeFeaturePolicy
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCredentialRecoveryCoordinator
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunIMConnection
 import io.trtc.tuikit.chat.uikit.components.messageinput.config.ChatMessageInputConfig
 import io.trtc.tuikit.chat.uikit.components.messageinput.data.MessageInputActionIDs
 import io.trtc.tuikit.chat.uikit.components.messageinput.data.MessageInputMenuAction
@@ -128,6 +130,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -144,6 +147,7 @@ class ChatActivity : BaseActivity() {
     private var groupDeletionActions: XingDunGroupDeletionActions? = null
     private var groupDeletionController: XingDunGroupDeletionController? = null
     private var groupPermissionJob: Job? = null
+    private var groupConnectionJob: Job? = null
     private var groupPermissionRevision = 0L
     private var permissionNetworkCallbackRegistered = false
     private var permissionNetwork: Network? = null
@@ -163,11 +167,14 @@ class ChatActivity : BaseActivity() {
         }
     }
     private var trackingGroup = false
-    private fun refreshGroupState(group: String?) {
+    private fun refreshGroupState(group: String?, selfChanged: Boolean = false) {
         runOnUiThread {
             if (trackingGroup && !isDestroyed && !isFinishing && "group_$group" == conversationID) {
                 XingDunGroupRuntime.invalidate()
-                loadGroupRuntimePermissions(coalesce = true)
+                if (selfChanged) {
+                    chatPageView.setComposerRestriction(getString(R.string.xingdun_group_sending_permission_loading))
+                }
+                loadGroupRuntimePermissions(coalesce = true, recheckSelf = selfChanged)
             }
         }
     }
@@ -181,7 +188,9 @@ class ChatActivity : BaseActivity() {
         override fun onGroupInfoChanged(group: String?, changes: List<com.tencent.imsdk.v2.V2TIMGroupChangeInfo>?) =
             refreshGroupState(group)
         override fun onMemberInfoChanged(group: String?, changes: List<com.tencent.imsdk.v2.V2TIMGroupMemberChangeInfo>?) {
-            if (changes.orEmpty().any { it.userID == XingDunSessionManager.currentUiSession()?.timUserId }) refreshGroupState(group)
+            if (changes.orEmpty().any { it.userID == XingDunSessionManager.currentUiSession()?.timUserId }) {
+                refreshGroupState(group, selfChanged = true)
+            }
         }
         override fun onGrantAdministrator(group: String?, actor: com.tencent.imsdk.v2.V2TIMGroupMemberInfo?,
             members: List<com.tencent.imsdk.v2.V2TIMGroupMemberInfo>?) = refreshMemberRole(group, members)
@@ -209,7 +218,8 @@ class ChatActivity : BaseActivity() {
                 else -> tip.memberList.orEmpty().any { it.userID == self }
             }
             if (affectsRole || custom?.requiresGroupPermissionRefresh() == true) {
-                refreshGroupState(message.groupID)
+                refreshGroupState(message.groupID,
+                    selfChanged = tip?.type == V2TIMGroupTipsElem.V2TIM_GROUP_TIPS_TYPE_MEMBER_INFO_CHANGE)
             }
         }
     }
@@ -1079,7 +1089,11 @@ class ChatActivity : BaseActivity() {
         }
     }
 
-    private fun loadGroupRuntimePermissions(coalesce: Boolean = false) {
+    private fun loadGroupRuntimePermissions(
+        coalesce: Boolean = false,
+        recheckSelf: Boolean = false,
+        retries: Int = 2,
+    ) {
         if (!conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) return
         if (::messageInputConfig.isInitialized) {
             messageInputConfig.canMentionAll = false
@@ -1103,7 +1117,9 @@ class ChatActivity : BaseActivity() {
             }
             if (revision != groupPermissionRevision || noticeScope != XingDunSessionManager.currentUiSession()?.scopeKey) return@launch
             result.onSuccess { detail ->
-                if (!detail.muteAll && hasWindowFocus() && queue === IMSendQueue.current) {
+                val now = XingDunGroupRuntime.serverSeconds()
+                val restriction = detail.sendRestrictionAt(now)
+                if (!detail.muteAll && restriction == null && hasWindowFocus() && queue === IMSendQueue.current) {
                     queue?.confirmOrdinaryGroup(conversationID, started)
                 }
                 if (detail.groupId == groupID) {
@@ -1120,10 +1136,26 @@ class ChatActivity : BaseActivity() {
                         detail.pinMessageMode,
                     )
                 }
-                chatPageView.setComposerRestriction(
-                    getString(R.string.xingdun_group_sending_disabled).takeUnless { detail.canSendMessages },
-                )
+                chatPageView.setComposerRestriction(restriction?.let { getString(it) })
                 groupMessageRecallAuthorization = XingDunGroupMessageRecallAuthorization.from(detail, emptyList())
+
+                // A callback can precede the SDK cache update. Verify once without
+                // polling the tenant. At expiry reload all rules, never unlock blindly.
+                if (recheckSelf) {
+                    kotlinx.coroutines.delay(1_200)
+                    val until = runCatching { XingDunGroupRuntime.currentUserMuteUntil(groupID) }
+                        .getOrElse { if (it is CancellationException) throw it else null }
+                    if (until != detail.currentUserMuteUntil && trackingGroup &&
+                        revision == groupPermissionRevision && noticeScope == XingDunSessionManager.currentUiSession()?.scopeKey) {
+                        loadGroupRuntimePermissions()
+                        return@launch
+                    }
+                }
+                if (detail.currentUserMuteUntil > now) {
+                    kotlinx.coroutines.delay(detail.muteRecheckDelay(XingDunGroupRuntime.serverSeconds()) ?: 1L)
+                    if (trackingGroup && revision == groupPermissionRevision &&
+                        noticeScope == XingDunSessionManager.currentUiSession()?.scopeKey) loadGroupRuntimePermissions()
+                }
             }.onFailure {
                 if (it is CancellationException) throw it
                 groupMessageRecallAuthorization = null
@@ -1131,6 +1163,13 @@ class ChatActivity : BaseActivity() {
                 chatPageView.setComposerRestriction(
                     getString(R.string.xingdun_group_sending_permission_unavailable),
                 )
+                if (retries > 0) {
+                    kotlinx.coroutines.delay(if (retries == 2) 1_500L else 4_000L)
+                    if (trackingGroup && revision == groupPermissionRevision &&
+                        noticeScope == XingDunSessionManager.currentUiSession()?.scopeKey) {
+                        loadGroupRuntimePermissions(retries = retries - 1)
+                    }
+                }
             }
         }
     }
@@ -1466,6 +1505,13 @@ class ChatActivity : BaseActivity() {
                 val manager = getSystemService(ConnectivityManager::class.java)
                 trackingGroup = true
                 V2TIMManager.getInstance().addGroupListener(nativePermissions)
+                groupConnectionJob = activityScope?.launch {
+                    XingDunCredentialRecoveryCoordinator.connection.drop(1).collectLatest { state ->
+                        if (trackingGroup && state == XingDunIMConnection.ONLINE) {
+                            refreshGroupState(conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX))
+                        }
+                    }
+                }
                 permissionNetwork = manager.activeNetwork?.takeIf {
                     manager.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
                 }
@@ -1485,6 +1531,8 @@ class ChatActivity : BaseActivity() {
         if (trackingGroup) {
             trackingGroup = false
             V2TIMManager.getInstance().removeGroupListener(nativePermissions)
+            groupConnectionJob?.cancel()
+            groupConnectionJob = null
         }
         if (::conversationID.isInitialized && conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
             IMSendQueue.current?.invalidateGroup(conversationID)

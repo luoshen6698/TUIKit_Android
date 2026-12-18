@@ -241,6 +241,8 @@ data class XingDunGroupDetail(
     val isCustomerService: Boolean = false,
     val currentUserIsAssignedCs: Boolean = false,
     val assignedCustomerServiceUserId: String? = null,
+    // Epoch seconds from Tencent's authenticated self member. Never deserialize it from a public policy.
+    @Transient val currentUserMuteUntil: Long = 0L,
 ) {
     val publicGroupId: String?
         get() = displayGroupId?.trim()?.takeIf { value -> value.isNotEmpty() && value.all(Char::isDigit) }
@@ -272,11 +274,23 @@ data class XingDunGroupDetail(
         get() = currentUserIsAssignedCs ||
             (muteAllLevel != MUTE_LEVEL_CUSTOMER_SERVICE && canEditManagement)
 
-    /** Matches the iOS composer rule for ordinary and customer-service mute levels. */
+    /** A group exemption never overrides an explicit SDK mute on this member. */
     val canSendMessages: Boolean
-        get() = !muteAll ||
-            currentUserIsAssignedCs ||
-            (muteAllLevel != MUTE_LEVEL_CUSTOMER_SERVICE && canEditManagement)
+        get() = sendRestrictionAt(System.currentTimeMillis() / 1000) == null
+
+    internal fun sendRestrictionAt(nowSeconds: Long): Int? = when {
+        muteAll && !currentUserIsAssignedCs &&
+            (muteAllLevel == MUTE_LEVEL_CUSTOMER_SERVICE || !canEditManagement) ->
+            io.trtc.tuikit.chat.app.R.string.xingdun_group_sending_disabled
+        currentUserMuteUntil > nowSeconds ->
+            io.trtc.tuikit.chat.app.R.string.xingdun_group_personally_muted
+        else -> null
+    }
+
+    internal fun muteRecheckDelay(nowSeconds: Long): Long? =
+        currentUserMuteUntil.takeIf { it > nowSeconds }?.let {
+            (it - nowSeconds).coerceAtMost(31_536_000L) * 1000L + 100L
+        }
 
     val supportsJoinMode: Boolean
         get() = groupType.equals("public", ignoreCase = true) ||

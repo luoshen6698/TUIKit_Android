@@ -2,6 +2,7 @@ package io.trtc.tuikit.chat.demo.xingdun.network
 
 import com.google.gson.FieldNamingPolicy
 import com.google.gson.GsonBuilder
+import io.trtc.tuikit.chat.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +14,44 @@ class XingDunGroupDetailContractTest {
     private val gson = GsonBuilder()
         .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
         .create()
+
+    @Test fun sdkSelfMuteBlocksUntilExpiryAndManualReleaseDoesNotClearGroupRules() {
+        val self = XingDunGroupDetail(currentUserRole = "member", currentUserMuteUntil = 145L)
+        assertEquals(R.string.xingdun_group_personally_muted, self.sendRestrictionAt(100L))
+        assertEquals(45_100L, self.muteRecheckDelay(100L))
+        assertNull(self.sendRestrictionAt(145L))
+        assertNull(self.muteRecheckDelay(145L))
+        assertNull(self.copy(currentUserMuteUntil = 0L).sendRestrictionAt(110L))
+        for (level in listOf(1, 2)) {
+            val all = self.copy(muteAll = true, muteAllLevel = level)
+            assertEquals(R.string.xingdun_group_sending_disabled, all.sendRestrictionAt(100L))
+            assertEquals(R.string.xingdun_group_sending_disabled, all.sendRestrictionAt(146L))
+            assertEquals(R.string.xingdun_group_sending_disabled,
+                all.copy(currentUserMuteUntil = 0L).sendRestrictionAt(110L))
+        }
+    }
+
+    @Test fun adminAndServiceExemptionsNeverOverrideAnActiveIndividualMute() {
+        val admin = XingDunGroupDetail(currentUserRole = "administrator", muteAll = true,
+            muteAllLevel = 1, currentUserMuteUntil = 120L)
+        val advanced = admin.copy(muteAllLevel = 2)
+        val assigned = advanced.copy(currentUserIsAssignedCs = true)
+        assertEquals(R.string.xingdun_group_personally_muted, admin.sendRestrictionAt(100L))
+        assertEquals(R.string.xingdun_group_personally_muted, assigned.sendRestrictionAt(100L))
+        assertNull(admin.sendRestrictionAt(120L))
+        assertNull(assigned.sendRestrictionAt(120L))
+        assertEquals(R.string.xingdun_group_sending_disabled, advanced.sendRestrictionAt(120L))
+        assertFalse(admin.copy(muteAll = false, currentUserMuteUntil = Long.MAX_VALUE).canSendMessages)
+    }
+
+    @Test fun businessDetailCannotGrantOrInventAnSdkPersonalMute() {
+        val detail = gson.fromJson("""{"current_user_mute_until":1234567,"mute_all":false}""",
+            XingDunGroupDetail::class.java)
+        assertEquals(0L, detail.currentUserMuteUntil)
+        val projected = detail.copy(currentUserMuteUntil = 145)
+        assertEquals(R.string.xingdun_group_personally_muted, projected.sendRestrictionAt(122))
+        assertFalse(gson.toJson(projected).contains("current_user_mute_until"))
+    }
 
     @Test
     fun businessDisplayIdWinsAndTencentInternalIdIsNeverExposed() {
