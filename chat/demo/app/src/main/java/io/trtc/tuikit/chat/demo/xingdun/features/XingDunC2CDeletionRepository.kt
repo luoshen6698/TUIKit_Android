@@ -48,7 +48,7 @@ internal object XingDunC2CDeletionRepository {
         if (owner == null || owner != XingDunSessionManager.currentUiSession()) {
             return IMSendQueue.PeerCheck(context.getString(io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable))
         }
-        if (result?.state == "active") return IMSendQueue.PeerCheck(null, result.windowMillis)
+        if (result?.state == "active") return IMSendQueue.PeerCheck(null, result.windowMillis, proof = result.proof)
         val reason = context.getString(if (result?.state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
             else io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable)
         android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()

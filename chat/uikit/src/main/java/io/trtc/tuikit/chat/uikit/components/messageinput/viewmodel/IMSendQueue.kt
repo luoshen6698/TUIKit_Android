@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -34,10 +35,17 @@ class IMSendQueue(
     private val textRestriction: (suspend (String) -> PeerCheck)? = null,
     private val eligiblePeer: (String) -> Boolean = { false },
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val acknowledge: suspend (Proof) -> Unit = {},
 ) {
-    data class PeerCheck(val reason: String?, val windowMillis: Long? = null, val reasonShown: Boolean = false)
+    // Never include the in-memory proof in generated toString / diagnostics.
+    class Proof(val id: String, val key: String) {
+        init { require(id.matches(Regex("[a-f0-9]{32}")) && key.matches(Regex("[a-f0-9]{64}"))) }
+    }
+    data class PeerCheck(val reason: String?, val windowMillis: Long? = null, val reasonShown: Boolean = false,
+                         val proof: Proof? = null)
 
     companion object {
+        private val inactive = Regex("1:(?:0|[1-9][0-9]{0,19}):(?:unavailable|deactivated)")
         internal fun rejectionHint(conversation: String, code: Int): Int? {
             if (!conversation.startsWith("c2c_")) return null
             return when (code) {
@@ -76,8 +84,10 @@ class IMSendQueue(
     // A legacy response covers only the text tasks waiting when that request started.
     private data class TextBatch(val lastTicket: Long, val checkedAt: Long)
     private data class TextTicket(val number: Long, val revision: Long)
-    private data class Window(val conversation: String, val started: Long, val duration: Long) {
+    private class Window(val conversation: String, val started: Long, val duration: Long, val proof: Proof?) {
         fun valid(now: Long) = now - started in 0L until duration
+        var sending = false
+        var revoked = false
     }
     private var ticket = 0L
     private var peerRevision = 0L
@@ -85,6 +95,62 @@ class IMSendQueue(
     private val checkingPeers = mutableListOf<List<String>>()
     private var foregroundPeer: String? = null
     private var window: Window? = null
+
+    // Inactive grants are only kept to answer a subsequent revoke. Never restore a window from this map.
+    private val issued = linkedMapOf<String, Window>()
+    private val revoked = linkedMapOf<String, Long>()
+    private var discardedBefore = -1L
+    private val cancelledThrough = mutableMapOf<String, Long>()
+    private var expiry: Job? = null
+    private var expiresAt = Long.MAX_VALUE
+
+    private fun prune(now: Long) {
+        issued.entries.removeAll { !it.value.valid(now) }
+        revoked.entries.removeAll { now - it.value !in 0L until 60_000L }
+        if (window?.valid(now) == false) window = null
+    }
+
+    private fun scheduleExpiry(grant: Window) {
+        if (expiry?.isActive == true && expiresAt <= grant.started + grant.duration) return
+        expiry?.cancel()
+        expiry = scope.launch {
+            while (issued.isNotEmpty()) {
+                expiresAt = issued.values.minOf { it.started + it.duration }
+                delay((expiresAt - elapsedMillis()).coerceAtLeast(1L))
+                prune(elapsedMillis())
+            }
+        }
+    }
+
+    fun revoke(id: String) {
+        if (!lifetime.isActive) return
+        val now = elapsedMillis()
+        prune(now)
+        if (id in revoked) return
+        // The SDK control may beat the HTTP reply. If flooded, refuse any outstanding
+        // reply old enough to refer to an evicted revocation rather than accept it.
+        if (revoked.size >= 128) discardedBefore = revoked.remove(revoked.keys.first())!!
+        revoked[id] = now
+        issued[id]?.let { cancelGrant(it, window === it || it.sending) }
+    }
+
+    private fun cancelGrant(grant: Window, stopQueued: Boolean) {
+        grant.revoked = true
+        if (window === grant) invalidatePeers()
+        if (stopQueued && grant.conversation in tails) {
+            cancelledThrough[grant.conversation] = ticket
+        }
+        if (!grant.sending) acknowledgeGrant(grant)
+    }
+
+    private fun acknowledgeGrant(grant: Window) {
+        val proof = grant.proof ?: return
+        if (issued.remove(proof.id) !== grant || !grant.valid(elapsedMillis())) return
+        scope.launch { acknowledge(proof) }
+    }
+
+    private fun cancelled(conversation: String, text: TextTicket?): Boolean =
+        text != null && text.number <= (cancelledThrough[conversation] ?: 0L)
 
     fun enterPeer(conversation: String) {
         invalidatePeers()
@@ -100,8 +166,12 @@ class IMSendQueue(
 
     // An XYFState notification (even sparse, malformed or out of order) can only
     // revoke the window. Never accept profile data as proof of permission.
-    fun peerProfileChanged(userId: String?) {
+    fun peerProfileChanged(userId: String?, accountState: String? = null) {
         val id = "c2c_$userId"
+        if (accountState != null && inactive.matches(accountState)) {
+            tails.keys.filter { it.startsWith("c2c_") && (userId.isNullOrBlank() || id == it) }
+                .forEach { cancelledThrough[it] = ticket }
+        }
         if (userId.isNullOrBlank() || id == foregroundPeer || id in tails || checkingPeers.any { id in it }) invalidatePeers()
     }
 
@@ -118,6 +188,7 @@ class IMSendQueue(
     }
 
     private suspend fun checkPeer(conversation: String, textTicket: TextTicket?): PeerCheck {
+        if (cancelled(conversation, textTicket)) return PeerCheck("")
         val continuous = textTicket != null && textTicket.revision == peerRevision
         val request = textRestriction?.takeIf { continuous && foregroundPeer == conversation && eligiblePeer(conversation) }
         if (window?.conversation == conversation) {
@@ -137,13 +208,29 @@ class IMSendQueue(
             val start = if (leaseCheck != null) elapsedMillis() else 0L
             val result = leaseCheck?.invoke(conversation) ?: restriction(conversation)
             if (result.reason != null) return result
-            if (revision != peerRevision) continue
+            if (!lifetime.isActive) return PeerCheck("")
             val duration = result.windowMillis
             if (leaseCheck != null && duration != null) {
-                val grant = Window(conversation, start, duration)
-                if (duration !in 1L..5000L || !grant.valid(elapsedMillis())) return PeerCheck("")
+                val now = elapsedMillis()
+                val grant = Window(conversation, start, duration, result.proof)
+                if (duration !in 1L..60_000L || !grant.valid(now)) return PeerCheck("")
+                if (duration > 5000L) {
+                    val proof = grant.proof ?: return PeerCheck("")
+                    prune(now)
+                    if (proof.id in issued || start <= discardedBefore) return PeerCheck("")
+                    issued[proof.id] = grant
+                    if (proof.id in revoked) {
+                        cancelGrant(grant, true)
+                        return PeerCheck("")
+                    }
+                    scheduleExpiry(grant)
+                }
+                if (cancelled(conversation, textTicket)) return PeerCheck("")
+                if (revision != peerRevision) continue
                 window = grant
-            } else if (textTicket?.revision == revision && textTicket.number < last) {
+            } else if (cancelled(conversation, textTicket)) return PeerCheck("")
+            else if (revision != peerRevision) continue
+            else if (textTicket?.revision == revision && textTicket.number < last) {
                 batches[conversation] = TextBatch(last, System.nanoTime())
             }
             return result
@@ -226,6 +313,9 @@ class IMSendQueue(
         lifetime.cancel()
         foregroundPeer = null
         invalidatePeers()
+        issued.clear()
+        revoked.clear()
+        cancelledThrough.clear()
         tails.clear()
     }
 
@@ -264,6 +354,7 @@ class IMSendQueue(
                     // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
                     if (first.code != KICKED) {
                         changes.first { it != revision && ready() }
+                        if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
                         val retry = attempt(conversation, send)
                         if (retry.code in AUTH_FAILURES) recover(retry.code)
                         return@withTimeoutOrNull retry
@@ -283,6 +374,7 @@ class IMSendQueue(
             if (tails[conversation] === job) {
                 tails.remove(conversation)
                 batches.remove(conversation)
+                cancelledThrough.remove(conversation)
             }
         }
         job.start()
@@ -302,14 +394,16 @@ class IMSendQueue(
         }
         if (check.reason != null) return Result(-1, check.reason, check.reasonShown)
         if (!lifetime.isActive || !ready()) return Result(-1, "Session unavailable")
+        val grant = window?.takeIf { it.conversation == conversation }
         if (conversation.startsWith("c2c_")) {
             if (revision != peerRevision) return Result(-1, "Session unavailable")
-            val grant = window
-            if (grant?.conversation == conversation && (!eligiblePeer(conversation) || !grant.valid(elapsedMillis()))) {
+            if (grant != null && (!eligiblePeer(conversation) || !grant.valid(elapsedMillis()) || grant.revoked) ||
+                cancelled(conversation, textTicket)) {
                 return Result(-1, "Authorization expired")
             }
         }
         val reply = CompletableDeferred<Result>()
+        grant?.sending = true
         try {
             send(object : CompletionHandler {
                 override fun onSuccess() { reply.complete(Result(0, "")) }
@@ -318,7 +412,13 @@ class IMSendQueue(
         } catch (_: RuntimeException) {
             reply.complete(Result(-1, "Send failed"))
         }
-        return reply.await()
+        val result = reply.await()
+        // A lost SDK result leaves expiry to the server. Never claim to have stopped an in-flight send.
+        if (grant != null) {
+            grant.sending = false
+            if (grant.revoked) acknowledgeGrant(grant)
+        }
+        return result
     }
 
     private data class Result(val code: Int, val description: String, val reasonShown: Boolean = false)

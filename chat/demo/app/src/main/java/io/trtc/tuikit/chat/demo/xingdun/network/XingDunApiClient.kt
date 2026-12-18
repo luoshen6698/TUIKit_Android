@@ -375,8 +375,7 @@ class XingDunApiClient(
         responseType: Type,
         session: XingDunStoredSession? = null,
     ): T {
-        // Even credential recovery must not automatically replay a destructive POST.
-        // The caller uses groupDeleted to resolve an unknown outcome before any explicit retry.
+        // Never redirect or replay a group deletion or authenticated revocation receipt.
         if (XingDunGroupDeleteRequestPolicy.appliesTo(request)) return executeGroupDeletionOnce(request, responseType)
         val isGroupDeletionRead = XingDunGroupDeleteRequestPolicy.isRead(request)
         return authenticatedRequestExecutor.execute(
@@ -547,7 +546,7 @@ data class XingDunUploadFile(
 
 private val QA_OPERATIONS = setOf(
     "team/detail", "friend/setBlacklist", "user/detail", "user/batch", "user/searchForFriend",
-    "friend/applyUnreadCount", "team/invitationUnreadCount", "cs/identity", "message/c2cPeerState",
+    "friend/applyUnreadCount", "team/invitationUnreadCount", "cs/identity", "message/c2cPeerState", "message/c2cRevokeAck",
     "message/c2cDeleted", "message/groupDeleted", "message/deletionSync", "message/groupDeletePermissions", "message/pins",
     "config/bootstrap", "friend/presence", "team/invitations", "friend/receivedApply", "friend/sentApply",
 )

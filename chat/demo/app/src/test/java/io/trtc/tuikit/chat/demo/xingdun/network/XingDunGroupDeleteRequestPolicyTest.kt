@@ -20,6 +20,16 @@ class XingDunGroupDeleteRequestPolicyTest {
     private fun request(url: String) = Request.Builder().url(url)
         .post("{\"group_id\":\"fixture\",\"message_server_id\":\"M1\"}".toRequestBody("application/json".toMediaType())).build()
 
+    @Test fun revocationAckCannotRedirectOrReplayOnOtherSessions() {
+        val ack = request("https://example.invalid/api/message/c2cRevokeAck")
+        assertTrue(XingDunGroupDeleteRequestPolicy.appliesTo(ack))
+        assertTrue(XingDunGroupDeleteRequestPolicy.protect(ack).body!!.isOneShot())
+        val client = client()
+        assertFalse(client.followRedirects)
+        assertFalse(client.followSslRedirects)
+        assertFalse(client.retryOnConnectionFailure)
+    }
+
     @Test fun `only explicit numeric success envelope with object data can acknowledge deletion`() {
         for (code in listOf("0", "200")) assertEquals("M1", XingDunGroupDeleteRequestPolicy.responseData(
             """{"code":$code,"data":{"message_id":"M1","already_deleted":false}}""")["message_id"].asString)

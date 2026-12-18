@@ -16,6 +16,7 @@ import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallHistoryNotificationManager
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunLocalNotificationRoutes
 import io.trtc.tuikit.chat.demo.xingdun.push.XingDunPushManager
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 
 internal data class XingDunForegroundNotificationDecision(
     val showNotification: Boolean,
@@ -64,6 +65,14 @@ internal object XingDunForegroundNotificationManager {
                 val data = message.customElem?.data?.toString(Charsets.UTF_8)
                 XingDunCustomMessageParser.parse(data)?.let {
                     when (it.type) {
+                        "config_refresh" -> if (it.values["scope"] == "c2c_revoke") {
+                            if (message.isSelf || !message.groupID.isNullOrBlank()) return
+                            val queue = IMSendQueue.current ?: return
+                            val id = XingDunForwardPeerState.revokedId(data ?: return) ?: return
+                            if (Looper.myLooper() == Looper.getMainLooper()) queue.revoke(id)
+                            else mainHandler.post { if (queue === IMSendQueue.current) queue.revoke(id) }
+                            return
+                        }
                         "auto_delete_config" -> XingDunConversationPreviewCleaner.onAutoDeleteConfigurationReceived(
                             conversationID,
                             it.values,

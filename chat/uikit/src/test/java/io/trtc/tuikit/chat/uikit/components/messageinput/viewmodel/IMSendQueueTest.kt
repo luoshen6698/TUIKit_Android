@@ -67,6 +67,134 @@ class IMSendQueueTest {
         return callback.results.single()
     }
 
+    private fun proof(char: Char = 'a') = IMSendQueue.Proof(char.toString().repeat(32), "d".repeat(64))
+
+    @Test fun onlyMatchingLiveGrantIsRevokedAndAcknowledgedOnceAfterLeavingTheChat() = runBlocking {
+        var now = 10L
+        var reads = 0
+        val grants = listOf(proof(), proof('b'), proof('c'))
+        val acks = mutableListOf<IMSendQueue.Proof>()
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { now }, eligiblePeer = { true },
+            textRestriction = { IMSendQueue.PeerCheck(null, 60_000L, proof = grants[reads++]) },
+            acknowledge = { acks += it })
+        try {
+            queue.enterPeer("c2c_qa")
+            assertEquals(0, queue.direct())
+            now += 40_000
+            assertEquals(0, queue.direct())
+            assertEquals(1, reads)
+            queue.leavePeer("c2c_qa")
+            queue.enterPeer("c2c_qa")
+            assertEquals(0, queue.direct())
+            assertTrue(acks.isEmpty())
+            repeat(2) { queue.revoke(grants[0].id) }
+            assertEquals(0, queue.direct())
+            assertEquals(2, reads)
+            assertEquals(listOf(grants[0]), acks)
+            queue.revoke(grants[1].id)
+            assertEquals(0, queue.direct())
+            assertEquals(3, reads)
+            assertEquals(grants.take(2), acks)
+            now += 60_000
+            queue.revoke(grants[2].id)
+            yield()
+            assertEquals(2, acks.size)
+        } finally { queue.close() }
+    }
+
+    @Test fun aRevocationBeatsALateGrantAndCannotReplayTheQueuedText() = runBlocking {
+        var sends = 0
+        var reads = 0
+        val gate = CompletableDeferred<IMSendQueue.PeerCheck>()
+        val acks = mutableListOf<IMSendQueue.Proof>()
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 10L }, eligiblePeer = { true },
+            textRestriction = { reads++; gate.await() }, acknowledge = { acks += it })
+        try {
+            queue.enterPeer("c2c_qa")
+            val callback = Callback()
+            repeat(2) { queue.submit("c2c_qa", callback, true) { sends++; it.onSuccess() } }
+            yield()
+            val token = proof()
+            queue.revoke(token.id)
+            gate.complete(IMSendQueue.PeerCheck(null, 55_000L, proof = token))
+            withTimeout(1500) { while (callback.results.size < 2) yield() }
+            assertEquals(1, reads)
+            assertEquals(0, sends)
+            assertEquals(listOf(token), acks)
+            assertFalse(callback.results.contains(0))
+        } finally { queue.close() }
+    }
+
+    @Test fun revocationDuringSdkWaitOnlyAcknowledgesAfterTheSdkReturns() = runBlocking {
+        val proof = proof()
+        val events = mutableListOf<String>()
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 10L }, eligiblePeer = { true },
+            textRestriction = { IMSendQueue.PeerCheck(null, 60_000L, proof = proof) },
+            acknowledge = { events += "ack" })
+        try {
+            queue.enterPeer("c2c_qa")
+            val callback = Callback()
+            lateinit var sdk: CompletionHandler
+            queue.submit("c2c_qa", callback, true) { events += "submit"; sdk = it }
+            yield()
+            repeat(2) { queue.revoke(proof.id) }
+            yield()
+            assertEquals(listOf("submit"), events)
+            events += "finish"
+            sdk.onSuccess()
+            withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+            yield()
+            assertEquals(listOf("submit","finish","ack"), events)
+        } finally { queue.close() }
+    }
+
+    @Test fun revokeAtTheLastCheckCancelsDispatchAndClosingErasesCredentials() = runBlocking {
+        val proof = proof()
+        var sends = 0
+        var acks = 0
+        lateinit var queue: IMSendQueue
+        queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 10L }, eligiblePeer = { true },
+            textRestriction = { IMSendQueue.PeerCheck(null, 60_000L, proof = proof) },
+            timing = { step, _ -> if (step == "preflight") queue.revoke(proof.id) },
+            acknowledge = { acks++ })
+        try {
+            queue.enterPeer("c2c_qa")
+            val callback = Callback()
+            queue.submit("c2c_qa", callback, true) { sends++; it.onSuccess() }
+            withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+            yield()
+            assertEquals(0, sends)
+            assertEquals(1, acks)
+        } finally { queue.close() }
+        queue.revoke(proof.id)
+        yield()
+        assertEquals(1, acks)
+    }
+
+    @Test fun restrictiveProfileCancelsWaitingTextWhileAnActiveProfileNeverReauthorizes() = runBlocking {
+        for (id in listOf(null, "qa")) {
+            var reads = 0
+            var sends = 0
+            val gate = CompletableDeferred<IMSendQueue.PeerCheck>()
+            val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 80L }, eligiblePeer = { true },
+                textRestriction = { if (++reads == 1) gate.await() else IMSendQueue.PeerCheck("unavailable") })
+            try {
+                queue.enterPeer("c2c_qa")
+                val callback = Callback()
+                queue.submit("c2c_qa", callback, true) { sends++; it.onSuccess() }
+                yield()
+                queue.peerProfileChanged(id, "1:42:deactivated")
+                queue.peerProfileChanged(id, "1:41:active")
+                gate.complete(IMSendQueue.PeerCheck(null, 60_000L, proof = proof()))
+                withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+                assertEquals(0, sends)
+                assertFalse(callback.results.contains(0))
+                assertEquals(-1, queue.direct())
+                assertEquals(2, reads)
+            } finally { queue.close() }
+        }
+    }
+
     @Test fun foregroundWindowIsBoundedByRequestStartAndNeverSlides() = runBlocking {
         for (duration in listOf(null, 5000L)) {
             var now = 10L

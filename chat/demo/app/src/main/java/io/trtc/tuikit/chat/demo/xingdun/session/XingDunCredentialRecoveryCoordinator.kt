@@ -171,8 +171,30 @@ internal object XingDunCredentialRecoveryCoordinator {
         override fun onFriendListAdded(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) = changed()
         override fun onFriendListDeleted(ids: List<String>?) = changed()
         override fun onFriendInfoChanged(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) {
-            scope.launch { users.orEmpty().forEach { IMSendQueue.current?.peerProfileChanged(it.userID) } }
+            scope.launch { users.orEmpty().forEach { profileChanged(it.userID, it.userProfile) } }
         }
+    }
+
+    private fun profileChanged(id: String?, info: V2TIMUserFullInfo?) {
+        val custom = info?.customInfo
+        val state = custom?.get("XYFState") ?: custom?.get("Tag_Profile_Custom_XYFState")
+        IMSendQueue.current?.peerProfileChanged(id, state?.decodeToString())
+    }
+
+    private suspend fun acknowledgeRevocation(expected: XingDunUiSession, proof: IMSendQueue.Proof) {
+        try {
+            withContext(Dispatchers.IO) {
+                val (stamp, session) = XingDunSessionManager.readMessageSessionSnapshot() ?: return@withContext
+                if (stamp.authenticationGeneration != expected.authenticationGeneration ||
+                    session.timUserId != expected.timUserId || session.sdkAppId != expected.sdkAppId ||
+                    session.companyCode != expected.companyCode || session.apiBaseUrl != expected.apiBaseUrl ||
+                    XingDunSessionManager.currentMessageReadStamp() != stamp) return@withContext
+                XingDunSessionManager.apiClient().post<com.google.gson.JsonObject>(session, "message/c2cRevokeAck",
+                    mapOf("grant_id" to proof.id, "grant_key" to proof.key), com.google.gson.JsonObject::class.java)
+                Unit
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { /* The grant is already invalid here. The server can wait for expiry. */ }
     }
 
     private suspend fun groupSendRestriction(conversation: String, cachedGroup: Boolean): String? {
@@ -195,7 +217,8 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private fun observeTransport() {
         stopObservingTransport()
-        owner = XingDunSessionManager.currentUiSession() ?: return
+        val expected = XingDunSessionManager.currentUiSession() ?: return
+        owner = expected
         health = XingDunIMConnectionHealth()
         IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
@@ -203,7 +226,7 @@ internal object XingDunCredentialRecoveryCoordinator {
             XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation))
         }, textRestriction = { conversation ->
             XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation), requestWindow = true)
-        }, eligiblePeer = { conversation ->
+        }, acknowledge = { proof -> acknowledgeRevocation(expected, proof) }, eligiblePeer = { conversation ->
             val id = conversation.removePrefix("c2c_")
             val contacts = ContactStore.shared.state
             foreground && ownsSession() && contacts.blackList.value.none { it.userID == id } &&
@@ -222,9 +245,9 @@ internal object XingDunCredentialRecoveryCoordinator {
         V2TIMManager.getFriendshipManager().addFriendListener(friendListener)
         observeLogin()
         val listener = object : V2TIMSDKListener() {
-            override fun onSelfInfoUpdated(info: V2TIMUserFullInfo?) = dispatch { IMSendQueue.current?.invalidatePeers() }
+            override fun onSelfInfoUpdated(info: V2TIMUserFullInfo?) = dispatch { profileChanged(null, info) }
             override fun onUserInfoChanged(list: MutableList<V2TIMUserFullInfo>?) = dispatch {
-                list.orEmpty().forEach { IMSendQueue.current?.peerProfileChanged(it.userID) }
+                list.orEmpty().forEach { profileChanged(it.userID, it) }
             }
             override fun onUserSigExpired() = dispatch { requireLogin("usersig_callback") }
             override fun onKickedOffline() = dispatch { XingDunCredentialRecoveryCoordinator.onKickedOffline() }

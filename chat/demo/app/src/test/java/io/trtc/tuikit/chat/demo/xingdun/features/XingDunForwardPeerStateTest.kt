@@ -17,7 +17,7 @@ class XingDunForwardPeerStateTest {
         for (request in listOf(true, false)) {
             for (status in listOf("active", "deactivated", "unavailable")) {
                 val answer = XingDunForwardPeerState.single("QA", request) { body ->
-                    assertEquals(if (request) mapOf("peer_user_id" to "QA", "send_window" to 1)
+                    assertEquals(if (request) mapOf("peer_user_id" to "QA", "send_window" to 1, "revoke_version" to 1)
                         else mapOf("peer_user_id" to "QA"), body)
                     state("QA", status).apply { addProperty("send_window_ms", 5000) }
                 }
@@ -34,6 +34,47 @@ class XingDunForwardPeerStateTest {
             }.isFailure)
         }
         assertTrue(runCatching { XingDunForwardPeerState.single("QA", true) { state("other") } }.isFailure)
+    }
+
+    @Test fun longerWindowsRequireBothExactCredentialsAndNeverPrintTheKey() = runBlocking {
+        val id = "a7".repeat(16)
+        val key = "b9".repeat(32)
+        suspend fun read(duration: Int, grant: String = id, secret: String = key) =
+            XingDunForwardPeerState.single("QA", true) {
+                state("QA").apply {
+                    addProperty("send_window_ms", duration)
+                    addProperty("send_grant_id", grant)
+                    addProperty("send_grant_key", secret)
+                }
+            }
+        for (duration in listOf(5001, 60_000)) {
+            val result = read(duration)
+            assertEquals(duration.toLong(), result.windowMillis)
+            assertEquals(id, result.proof?.id)
+            assertEquals(key, result.proof?.key)
+            assertFalse(result.toString().contains(key))
+        }
+        assertTrue(runCatching { read(60_001) }.isFailure)
+        for (invalid in listOf("", id.uppercase(), id.drop(1), "g".repeat(32))) {
+            assertTrue(runCatching { read(60_000, invalid) }.isFailure)
+        }
+        for (invalid in listOf("", key.uppercase(), key.drop(1), "z".repeat(64))) {
+            assertTrue(runCatching { read(60_000, secret = invalid) }.isFailure)
+        }
+    }
+
+    @Test fun onlyStrictRevocationsAreActionableAndNeverVisibleInHistory() {
+        val id = "ab".repeat(16)
+        val control = """{"xd_type":"config_refresh","xd_version":1,"trace_id":"6b2c0d5f-af81-4d8b-b159-f231cfe66102","payload":{"scope":"c2c_revoke","grant_id":"$id"}}"""
+        assertEquals(id, XingDunForwardPeerState.revokedId(control))
+        val parsed = requireNotNull(XingDunCustomMessageParser.parse(control))
+        assertTrue(parsed.isControl)
+        assertTrue(XingDunConversationPreviewPolicy.shouldSkipInConversationList(parsed))
+        for (bad in listOf(control.replace("c2c_revoke", "group"), control.replace(id, id.uppercase()),
+            control.replace("config_refresh", "auto_delete_config"), control.replace("version\":1", "version\":2"),
+            control.replace("grant_id", "grant_key"), control.take(42))) {
+            assertNull(XingDunForwardPeerState.revokedId(bad))
+        }
     }
 
     @Test fun oneExplicitSelectionOneReadAndNoReusableGrant() = runBlocking {

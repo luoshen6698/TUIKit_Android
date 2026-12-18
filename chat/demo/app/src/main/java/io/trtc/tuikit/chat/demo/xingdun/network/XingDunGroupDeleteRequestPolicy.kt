@@ -26,7 +26,10 @@ internal object XingDunGroupDeleteRequestPolicy {
         return envelope["data"]?.takeIf { it.isJsonObject }?.asJsonObject ?: error("Missing deletion data")
     }
 
-    fun appliesTo(request: Request): Boolean = request.method == "POST" && request.url.encodedPath.endsWith("/message/groupDelete")
+    fun appliesTo(request: Request): Boolean = request.method == "POST" && (
+        request.url.encodedPath.endsWith("/message/groupDelete") ||
+            request.url.encodedPath.endsWith("/message/c2cRevokeAck")
+        )
     fun isRead(request: Request): Boolean = request.method == "POST" && listOf("/message/groupDeleted", "/message/groupDeletePermissions",
         "/message/deletionSync", "/message/c2cDeleted", "/message/c2cPeerState")
         .any { request.url.encodedPath.endsWith(it) }
