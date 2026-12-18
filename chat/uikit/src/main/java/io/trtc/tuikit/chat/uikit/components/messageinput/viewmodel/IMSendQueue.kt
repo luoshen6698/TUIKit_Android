@@ -25,7 +25,7 @@ class IMSendQueue(
     private val ready: () -> Boolean,
     private val recover: (Int) -> Unit,
     private val timeoutMillis: Long = 120_000,
-    private val restriction: suspend (String) -> String? = { null },
+    private val restriction: suspend (String) -> PeerCheck = { PeerCheck(null) },
     private val groupRestriction: suspend (String) -> String? = { null },
     private val timing: (String, Long) -> Unit = { _, _ -> },
     private val onWaiting: () -> Unit = {},
@@ -35,7 +35,7 @@ class IMSendQueue(
     private val eligiblePeer: (String) -> Boolean = { false },
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) {
-    data class PeerCheck(val reason: String?, val windowMillis: Long? = null)
+    data class PeerCheck(val reason: String?, val windowMillis: Long? = null, val reasonShown: Boolean = false)
 
     companion object {
         internal fun rejectionHint(conversation: String, code: Int): Int? {
@@ -117,17 +117,17 @@ class IMSendQueue(
         batches.clear()
     }
 
-    private suspend fun checkPeer(conversation: String, textTicket: TextTicket?): String? {
+    private suspend fun checkPeer(conversation: String, textTicket: TextTicket?): PeerCheck {
         val continuous = textTicket != null && textTicket.revision == peerRevision
         val request = textRestriction?.takeIf { continuous && foregroundPeer == conversation && eligiblePeer(conversation) }
         if (window?.conversation == conversation) {
-            if (request != null && window?.valid(elapsedMillis()) == true) return null
+            if (request != null && window?.valid(elapsedMillis()) == true) return PeerCheck(null)
             window = null
         }
         if (textTicket != null && continuous) {
             val batch = batches[conversation]
             if (batch != null && textTicket.number <= batch.lastTicket &&
-                System.nanoTime() - batch.checkedAt in 0L until 1_000_000_000L) return null
+                System.nanoTime() - batch.checkedAt in 0L until 1_000_000_000L) return PeerCheck(null)
         }
         batches.remove(conversation)
         while (lifetime.isActive) {
@@ -135,20 +135,20 @@ class IMSendQueue(
             val last = ticket
             val leaseCheck = request?.takeIf { textTicket?.revision == revision }
             val start = if (leaseCheck != null) elapsedMillis() else 0L
-            val result = leaseCheck?.invoke(conversation) ?: PeerCheck(restriction(conversation))
-            if (result.reason != null) return result.reason
+            val result = leaseCheck?.invoke(conversation) ?: restriction(conversation)
+            if (result.reason != null) return result
             if (revision != peerRevision) continue
             val duration = result.windowMillis
             if (leaseCheck != null && duration != null) {
                 val grant = Window(conversation, start, duration)
-                if (duration !in 1L..5000L || !grant.valid(elapsedMillis())) return ""
+                if (duration !in 1L..5000L || !grant.valid(elapsedMillis())) return PeerCheck("")
                 window = grant
             } else if (textTicket?.revision == revision && textTicket.number < last) {
                 batches[conversation] = TextBatch(last, System.nanoTime())
             }
-            return null
+            return result
         }
-        return ""
+        return PeerCheck("")
     }
 
     private val groupVersions = mutableMapOf<String, Long>()
@@ -176,7 +176,7 @@ class IMSendQueue(
                 peers.chunked(32).map { batch ->
                     async {
                         val error = if (batch.size > 1 && forwardRestriction != null) forwardRestriction.invoke(batch)
-                            else batch.firstNotNullOfOrNull { checkPeer(it, null) }
+                            else batch.firstNotNullOfOrNull { checkPeer(it, null).reason }
                         error to System.nanoTime()
                     }
                 }.awaitAll()
@@ -192,7 +192,7 @@ class IMSendQueue(
     }
 
     suspend fun checkRestriction(conversation: String): String? {
-        if (conversation.startsWith("c2c_")) return watching(listOf(conversation)) { checkPeer(conversation, null) }
+        if (conversation.startsWith("c2c_")) return watching(listOf(conversation)) { checkPeer(conversation, null).reason }
         if (!conversation.startsWith("group_")) return null
         while (true) {
             val version = groupVersions[conversation]
@@ -233,6 +233,7 @@ class IMSendQueue(
         conversation: String,
         callback: CompletionHandler,
         textOnly: Boolean = false,
+        failureOnlyShowsNotice: Boolean = false,
         send: (CompletionHandler) -> Unit,
     ): Boolean {
         if (!lifetime.isActive || pending >= 100) {
@@ -272,7 +273,8 @@ class IMSendQueue(
             } ?: Result(-1, "Send timed out")
             if (result.code != 0 && conversation.startsWith("c2c_")) invalidatePeers()
             if (lifetime.isActive) {
-                if (result.code == 0) callback.onSuccess() else callback.onFailure(result.code, result.description)
+                if (result.code == 0) callback.onSuccess()
+                else if (!failureOnlyShowsNotice || !result.reasonShown) callback.onFailure(result.code, result.description)
             }
         }
         tails[conversation] = job
@@ -290,14 +292,15 @@ class IMSendQueue(
     private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: TextTicket? = null): Result {
         val start = System.nanoTime()
         var revision: Long
-        val reason = try {
-            val denied = if (textTicket != null) checkPeer(conversation, textTicket) else checkRestriction(conversation)
+        val check = try {
+            val decision = if (conversation.startsWith("c2c_")) checkPeer(conversation, textTicket)
+                else PeerCheck(checkRestriction(conversation))
             revision = peerRevision
-            denied
+            decision
         } finally {
             timing("preflight", System.nanoTime() - start)
         }
-        if (reason != null) return Result(-1, reason)
+        if (check.reason != null) return Result(-1, check.reason, check.reasonShown)
         if (!lifetime.isActive || !ready()) return Result(-1, "Session unavailable")
         if (conversation.startsWith("c2c_")) {
             if (revision != peerRevision) return Result(-1, "Session unavailable")
@@ -318,7 +321,7 @@ class IMSendQueue(
         return reply.await()
     }
 
-    private data class Result(val code: Int, val description: String)
+    private data class Result(val code: Int, val description: String, val reasonShown: Boolean = false)
 }
 
 private const val KICKED = 6208

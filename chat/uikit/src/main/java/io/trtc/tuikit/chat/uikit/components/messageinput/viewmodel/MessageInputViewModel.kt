@@ -345,7 +345,8 @@ class MessageInputViewModel(
                 else showErrorOnMain(context, context.getString(hint))
             }
         }
-        return queue.submit(conversationID, completion, directText && payload is SendMessagePayload.TextSendMessagePayload) {
+        return queue.submit(conversationID, completion, directText && payload is SendMessagePayload.TextSendMessagePayload,
+            failureOnlyShowsNotice = true) {
             messageInputStore.sendMessage(payload, option, timed(it))
         }
     }

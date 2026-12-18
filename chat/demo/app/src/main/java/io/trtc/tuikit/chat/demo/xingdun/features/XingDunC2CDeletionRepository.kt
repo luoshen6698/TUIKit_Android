@@ -52,7 +52,7 @@ internal object XingDunC2CDeletionRepository {
         val reason = context.getString(if (result?.state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
             else io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable)
         android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
-        return IMSendQueue.PeerCheck(reason)
+        return IMSendQueue.PeerCheck(reason, reasonShown = true)
     }
 
     fun isDeleted(conversationID: String, messageID: String): Boolean = applicationContext

@@ -200,7 +200,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
         }, restriction = { conversation ->
-            XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation)).reason
+            XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation))
         }, textRestriction = { conversation ->
             XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation), requestWindow = true)
         }, eligiblePeer = { conversation ->

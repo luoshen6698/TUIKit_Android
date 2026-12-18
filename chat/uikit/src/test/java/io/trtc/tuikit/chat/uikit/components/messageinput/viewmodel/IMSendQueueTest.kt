@@ -18,6 +18,48 @@ class IMSendQueueTest {
         override fun onFailure(code: Int, desc: String) { results += code }
     }
 
+    @Test fun peerDenialShowsOneExplanationAndStillCompletesBusinessCallbacks() = runBlocking {
+        val notices = mutableListOf<String>()
+        fun denied(): IMSendQueue.PeerCheck {
+            notices += "deactivated"
+            return IMSendQueue.PeerCheck("deactivated", reasonShown = true)
+        }
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 20L }, eligiblePeer = { true },
+            restriction = { denied() }, textRestriction = { denied() })
+        val input = object : CompletionHandler {
+            override fun onSuccess() = error("denied")
+            override fun onFailure(code: Int, desc: String) { notices += "generic" }
+        }
+        try {
+            queue.enterPeer("c2c_qa")
+            for (text in listOf(true, false)) {
+                notices.clear()
+                queue.submit("c2c_qa", input, text, failureOnlyShowsNotice = true) { error("must not send") }
+                yield()
+                assertEquals(listOf("deactivated"), notices)
+            }
+            assertEquals(-1, queue.direct())
+        } finally { queue.close() }
+    }
+
+    @Test fun inputStillGetsUnreportedFailuresAndSdkErrors() = runBlocking {
+        var denied = true
+        val queue = IMSendQueue(this, { true }, {}, restriction = {
+            IMSendQueue.PeerCheck(if (denied) "unavailable" else null)
+        })
+        val callback = Callback()
+        try {
+            queue.submit("c2c_qa", callback, failureOnlyShowsNotice = true) { error("must not send") }
+            yield()
+            denied = false
+            for (code in listOf(-1, 20007, 6012)) {
+                queue.submit("c2c_qa", callback, failureOnlyShowsNotice = true) { it.onFailure(code, "unavailable") }
+            }
+            withTimeout(1500) { while (callback.results.size < 4) yield() }
+            assertEquals(listOf(-1, -1, 20007, 6012), callback.results)
+        } finally { queue.close() }
+    }
+
     private suspend fun IMSendQueue.direct(peer: String = "c2c_qa", text: Boolean = true, code: Int = 0): Int {
         val callback = Callback()
         submit(peer, callback, text) { if (code == 0) it.onSuccess() else it.onFailure(code, "") }
@@ -67,7 +109,7 @@ class IMSendQueueTest {
         var checks = 0
         var grants = 0
         val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 1L }, eligiblePeer = { trusted },
-            restriction = { checks++; null }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
+            restriction = { checks++; IMSendQueue.PeerCheck(null) }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
         try {
             queue.enterPeer("c2c_qa")
             assertEquals(0, queue.direct())
@@ -104,7 +146,7 @@ class IMSendQueueTest {
             var sends = 0
             val gate = CompletableDeferred<IMSendQueue.PeerCheck>()
             val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { now }, eligiblePeer = { true },
-                restriction = { "deactivated" }, textRestriction = { gate.await() })
+                restriction = { IMSendQueue.PeerCheck("deactivated") }, textRestriction = { gate.await() })
             try {
                 queue.enterPeer("c2c_qa")
                 val callback = Callback()
@@ -126,7 +168,7 @@ class IMSendQueueTest {
         var attempts = 0
         lateinit var queue: IMSendQueue
         queue = IMSendQueue(this, { online }, { queue.resume() }, elapsedMillis = { 20L }, eligiblePeer = { true },
-            restriction = { checks++; null }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
+            restriction = { checks++; IMSendQueue.PeerCheck(null) }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
         try {
             val callback = Callback()
             queue.enterPeer("c2c_qa")
@@ -176,7 +218,7 @@ class IMSendQueueTest {
                     }
                     return "unavailable"
                 }
-                queue = IMSendQueue(this, { true }, {}, restriction = { read() }, forwardRestriction = { read() })
+                queue = IMSendQueue(this, { true }, {}, restriction = { IMSendQueue.PeerCheck(read()) }, forwardRestriction = { read() })
                 try {
                     queue.enterPeer("c2c_another")
                     val result = if (batch) queue.checkForwardTargets(listOf("c2c_another", "c2c_qa"))
@@ -202,7 +244,7 @@ class IMSendQueueTest {
     @Test fun textBurstChecksOnceOnlyForAlreadyQueuedMessages() = runBlocking {
         for (text in listOf(false, true)) {
             var checks = 0
-            val queue = IMSendQueue(this, { true }, {}, restriction = { checks++; null })
+            val queue = IMSendQueue(this, { true }, {}, restriction = { checks++; IMSendQueue.PeerCheck(null) })
             val callback = Callback()
             try {
                 repeat(10) { queue.submit("c2c_qa", callback, textOnly = text) { it.onSuccess() } }
@@ -242,7 +284,7 @@ class IMSendQueueTest {
             var checks = 0
             val gate = CompletableDeferred<String?>()
             val queue = IMSendQueue(this, { true }, {}, restriction = {
-                if (++checks == 1) gate.await() else "blocked"
+                IMSendQueue.PeerCheck(if (++checks == 1) gate.await() else "blocked")
             })
             val callback = Callback()
             var dispatched = false
@@ -264,7 +306,7 @@ class IMSendQueueTest {
             var checks = 0
             val gate = CompletableDeferred<String?>()
             val queue = IMSendQueue(this, { true }, {}, restriction = {
-                if (++checks == 1) gate.await() else "deactivated"
+                IMSendQueue.PeerCheck(if (++checks == 1) gate.await() else "deactivated")
             })
             val callback = Callback()
             try {
@@ -364,7 +406,7 @@ class IMSendQueueTest {
         var online = false
         var retired = false
         val queue = IMSendQueue(this, { online }, {}, restriction = {
-            if (retired) "deactivated" else null
+            IMSendQueue.PeerCheck(if (retired) "deactivated" else null)
         })
         val results = Callback()
         var sent = 0
