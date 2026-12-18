@@ -140,7 +140,12 @@ class TravelStartupView @JvmOverloads constructor(context:Context,attrs:Attribut
         column.addView(ui.space(30));column.addView(ui.label(R.string.ta_startup_headline,if(androidx.core.os.ConfigurationCompat.getLocales(resources.configuration)[0]?.language=="en")32f else 40f,0xFF293537.toInt(),true).apply { setLineSpacing(ui.d(6).toFloat(),1f) })
         column.addView(ui.space(16));column.addView(ui.label(R.string.ta_tagline,14f,0xFF637A75.toInt()))
         column.addView(View(context),LinearLayout.LayoutParams(1,0,1f))
-        column.addView(ui.label(R.string.ta_ready,12f,0xFF637A75.toInt()).apply { id=R.id.xingdun_startup_status;gravity=Gravity.CENTER },LinearLayout.LayoutParams(-1,-2))
+        column.addView(ui.label(R.string.ta_ready,13f,0xFF365C54.toInt()).apply {
+            id = R.id.xingdun_startup_status
+            gravity = Gravity.CENTER
+            background = ui.box(0xF5FFFFFF.toInt(), 12)
+            setPadding(ui.d(12), ui.d(8), ui.d(12), ui.d(8))
+        }, LinearLayout.LayoutParams(-1, -2))
         column.addView(ui.space(12));column.addView(ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply { id=R.id.xingdun_startup_progress;isIndeterminate=true;indeterminateTintList=android.content.res.ColorStateList.valueOf(0xFF365C54.toInt()) },LinearLayout.LayoutParams(ui.d(136),ui.d(3)).apply { gravity=Gravity.CENTER_HORIZONTAL })
         column.addView(Button(context).apply { id=R.id.xingdun_startup_retry;setText(R.string.xingdun_retry);visibility=GONE },LinearLayout.LayoutParams(-2,-2).apply { gravity=Gravity.CENTER_HORIZONTAL;topMargin=ui.d(12) })
         column.minimumHeight=ui.d(580)

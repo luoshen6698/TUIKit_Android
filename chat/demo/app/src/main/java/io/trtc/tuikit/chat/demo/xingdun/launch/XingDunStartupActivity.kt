@@ -76,6 +76,8 @@ class XingDunStartupActivity : AppCompatActivity() {
     private lateinit var startupStatusView: TextView
     private lateinit var retryButton: Button
     private val retrySignals = Channel<Unit>(Channel.CONFLATED)
+    private var recoveryStartedAt = 0L
+    private var recoveringConnection = false
     private var waitingToRetry = false
     private var networkCallbackRegistered = false
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -227,16 +229,22 @@ class XingDunStartupActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
+                recoveryStartedAt = SystemClock.elapsedRealtime()
+                // One deadline for the whole launch, including all backoff intervals.
                 timeoutJob = launch {
-                    delay(STARTUP_TIMEOUT_MILLIS)
-                    // Slow network is not expired authentication. Let the bounded request finish.
-                    updateStartupStatus(R.string.xingdun_startup_waiting_network)
+                    for (at in listOf(XingDunStartupRecoveryPolicy.CONNECTING_MILLIS, XingDunStartupRecoveryPolicy.PROMPT_MILLIS)) {
+                        delay(at - (SystemClock.elapsedRealtime() - recoveryStartedAt))
+                        if (!isStartupActive() || incomingCallLaunch) continue
+                        // A slow first request may still be in flight at the deadline.
+                        if (!waitingToRetry && XingDunSessionManager.hasStoredSession()) recoveringConnection = true
+                        if (recoveringConnection) renderRecovery()
+                    }
                 }
                 var failures = 0
                 while (isStartupActive()) {
                     awaitForeground(Lifecycle.State.STARTED)
                     waitingToRetry = false
-                    retryButton.visibility = View.GONE
+                    if (recoveringConnection) renderRecovery() else retryButton.visibility = View.GONE
                     while (retrySignals.tryReceive().isSuccess) { /* Discard a prior retry signal. */ }
                     try {
                         prepareAuthenticatedStartup()
@@ -256,13 +264,17 @@ class XingDunStartupActivity : AppCompatActivity() {
                         // Fail closed while retaining the account. Only a confirmed rejection
                         // may route to sign-in; a failed connection is not a logout event.
                         Log.w("XingDunStartup", "stage=session_recovery outcome=retry failure=${error.javaClass.simpleName}")
-                        updateStartupStatus(
-                            (error as? StartupRetryException)?.noticeResId
-                                ?: R.string.xingdun_startup_recovering_session,
-                        )
-                        timeoutJob?.cancel()
                         waitingToRetry = true
-                        retryButton.visibility = View.VISIBLE
+                        val notice = (error as? StartupRetryException)?.noticeResId
+                            ?: R.string.xingdun_startup_recovering_session
+                        recoveringConnection = notice == R.string.xingdun_startup_recovering_session
+                        if (recoveringConnection) {
+                            renderRecovery()
+                        } else {
+                            updateStartupStatus(notice)
+                            retryButton.isEnabled = true
+                            retryButton.visibility = View.VISIBLE
+                        }
                         withTimeoutOrNull(XingDunStartupRecoveryPolicy.retryDelayMillis(failures++)) {
                             retrySignals.receive()
                         }
@@ -302,7 +314,7 @@ class XingDunStartupActivity : AppCompatActivity() {
         if (wakeupSession == null) authenticationTicket = XingDunCredentialRecoveryCoordinator.onAuthenticationStarted()
         logStartup(if (wakeupSession != null) "reuse_verified_wakeup" else "restore_begin")
 
-        updateStartupStatus(R.string.xingdun_startup_checking_account)
+        if (!recoveringConnection) updateStartupStatus(R.string.xingdun_startup_checking_account)
         val validationIsFresh = startupValidationIsFresh(enterprise.companyCode)
         // These checks still gate normal app access, but must not cover a valid incoming call.
         val enterpriseRefresh = async {
@@ -327,7 +339,7 @@ class XingDunStartupActivity : AppCompatActivity() {
             return@coroutineScope
         }
 
-        updateStartupStatus(R.string.xingdun_connecting_im)
+        if (!recoveringConnection) updateStartupStatus(R.string.xingdun_connecting_im)
         val imLoginFailure = if (wakeupSession != null) 0 else {
             withTimeoutOrNull(IM_LOGIN_TIMEOUT_MILLIS) { loginToIM(restoredSession) }
                 ?: R.string.xingdun_startup_recovering_session
@@ -400,6 +412,8 @@ class XingDunStartupActivity : AppCompatActivity() {
             throw enterpriseRefreshError
         }
         versionResult?.getOrNull()?.takeIf { it.hasUpdate }?.let {
+            timeoutJob?.cancel()
+            retryButton.visibility = View.GONE
             if (!awaitUpdateDecision(it)) {
                 throw StartupRetryException(R.string.xingdun_force_update)
             }
@@ -409,6 +423,8 @@ class XingDunStartupActivity : AppCompatActivity() {
         }
         if (!isStartupActive()) return@coroutineScope
         incomingCallLaunch = false
+        timeoutJob?.cancel()
+        retryButton.visibility = View.GONE
         if (!XingDunRouter.hasReadyStartupConversation()) {
             updateStartupStatus(R.string.xingdun_startup_loading_messages)
             XingDunMessageFirstFramePreloader.preload(this@XingDunStartupActivity, restoredSession)
@@ -588,7 +604,7 @@ class XingDunStartupActivity : AppCompatActivity() {
         conversation: Intent? = XingDunRouter.takeConversationIntent(this, requireExistingNavigation = false),
     ) {
         val main = Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_TARGET_TAB, if (conversation == null) MainActivity.TAB_HOME else MainActivity.TAB_MESSAGES)
+            putExtra(MainActivity.EXTRA_TARGET_TAB, if (conversation != null || recoveringConnection) MainActivity.TAB_MESSAGES else MainActivity.TAB_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
         routeOnce(main, conversation)
@@ -629,6 +645,17 @@ class XingDunStartupActivity : AppCompatActivity() {
 
     private fun isStartupActive(): Boolean = !hasRouted && !isFinishing && !isDestroyed &&
         XingDunCredentialRecoveryCoordinator.state.value != XingDunCredentialRecoveryState.REDIRECTING
+
+    private fun renderRecovery() {
+        val phase = XingDunStartupRecoveryPolicy.phase(SystemClock.elapsedRealtime() - recoveryStartedAt)
+        updateStartupStatus(when (phase) {
+            XingDunStartupRecoveryPolicy.Phase.RESTORING -> R.string.xingdun_restoring_session
+            XingDunStartupRecoveryPolicy.Phase.CONNECTING -> R.string.xingdun_startup_connecting_server
+            XingDunStartupRecoveryPolicy.Phase.PROMPT -> R.string.xingdun_startup_recovering_session
+        })
+        retryButton.isEnabled = waitingToRetry
+        retryButton.visibility = if (phase == XingDunStartupRecoveryPolicy.Phase.PROMPT && !incomingCallLaunch) View.VISIBLE else View.GONE
+    }
 
     private fun updateStartupStatus(@StringRes messageResId: Int) {
         if (::startupStatusView.isInitialized) startupStatusView.setText(
@@ -671,7 +698,6 @@ class XingDunStartupActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val STARTUP_TIMEOUT_MILLIS = 15_000L
         private const val IM_LOGIN_TIMEOUT_MILLIS = 30_000L
         private const val STARTUP_VALIDATION_TTL_MILLIS = 5 * 60 * 1000L
         private const val KEY_STARTUP_VALIDATION_SCOPE = "xingdun.startup.validation.scope"
