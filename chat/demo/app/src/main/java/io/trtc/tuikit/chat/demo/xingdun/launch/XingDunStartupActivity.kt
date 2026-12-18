@@ -31,7 +31,6 @@ import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.atomicxcore.api.call.CallStore
 import io.trtc.tuikit.atomicxcore.api.call.CallParticipantStatus
-import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.Application
 import io.trtc.tuikit.chat.demo.common.AppConstants
@@ -42,6 +41,7 @@ import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallSessionInitializer
 import io.trtc.tuikit.chat.demo.xingdun.main.XingDunMessageFirstFramePreloader
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunStoredSession
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunVersionCheckResult
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunVersionGate
 import io.trtc.tuikit.chat.demo.xingdun.push.XingDunPushManager
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunNotificationIntentReader
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunRouter
@@ -79,6 +79,7 @@ class XingDunStartupActivity : AppCompatActivity() {
     private var recoveryStartedAt = 0L
     private var recoveringConnection = false
     private var waitingToRetry = false
+    private var waitingForPolicy = false
     private var networkCallbackRegistered = false
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -107,7 +108,7 @@ class XingDunStartupActivity : AppCompatActivity() {
         val servicesReady = (application as Application).servicesInitialized
         val queuedNotification = hasConsent && servicesReady && intent?.data == null &&
             XingDunNotificationIntentReader.readAndStage(intent, "startup")
-        if (queuedNotification &&
+        if (queuedNotification && !XingDunSessionManager.updateRequired() &&
             XingDunSessionManager.currentSession()?.let(::hasIncomingCall) != true
         ) {
             val conversation = XingDunRouter.takeConversationIntent(this, requireExistingNavigation = true)
@@ -236,7 +237,7 @@ class XingDunStartupActivity : AppCompatActivity() {
                 timeoutJob = launch {
                     for (at in listOf(XingDunStartupRecoveryPolicy.CONNECTING_MILLIS, XingDunStartupRecoveryPolicy.PROMPT_MILLIS)) {
                         delay(at - (SystemClock.elapsedRealtime() - recoveryStartedAt))
-                        if (!isStartupActive() || incomingCallLaunch) continue
+                        if (!isStartupActive() || incomingCallLaunch || waitingForPolicy) continue
                         // A slow first request may still be in flight at the deadline.
                         if (!waitingToRetry && XingDunSessionManager.hasStoredSession()) recoveringConnection = true
                         if (recoveringConnection) renderRecovery()
@@ -277,8 +278,13 @@ class XingDunStartupActivity : AppCompatActivity() {
                             retryButton.isEnabled = true
                             retryButton.visibility = View.VISIBLE
                         }
-                        withTimeoutOrNull(XingDunStartupRecoveryPolicy.retryDelayMillis(failures++)) {
+                        if (notice == R.string.xingdun_force_update || notice == R.string.xingdun_force_update_url_invalid) {
+                            // Recheck on user action, returning from an update or a network change.
                             retrySignals.receive()
+                        } else {
+                            withTimeoutOrNull(XingDunStartupRecoveryPolicy.retryDelayMillis(failures++)) {
+                                retrySignals.receive()
+                            }
                         }
                     }
                 }
@@ -402,8 +408,18 @@ class XingDunStartupActivity : AppCompatActivity() {
         awaitIncomingCallIfPresent(restoredSession)
         if (!isStartupActive()) return@coroutineScope
 
-        val enterpriseResult = enterpriseRefresh.await()
-        val versionResult = versionCheck.await()
+        waitingForPolicy = true
+        retryButton.visibility = View.GONE
+        val enterpriseResult: Result<*>
+        val versionResult: Result<XingDunVersionCheckResult>?
+        try {
+            if (!enterpriseRefresh.isCompleted) updateStartupStatus(R.string.xingdun_startup_loading_enterprise)
+            enterpriseResult = enterpriseRefresh.await()
+            if (!versionCheck.isCompleted) updateStartupStatus(R.string.xingdun_checking_version)
+            versionResult = versionCheck.await()
+        } finally {
+            waitingForPolicy = false
+        }
         awaitIncomingCallIfPresent(restoredSession)
         if (!isStartupActive()) return@coroutineScope
         val enterpriseRefreshError = enterpriseResult.exceptionOrNull()
@@ -412,6 +428,11 @@ class XingDunStartupActivity : AppCompatActivity() {
         ) {
             // A changed/unreadable configuration must be revalidated, not erase the account.
             throw enterpriseRefreshError
+        }
+        // A transient failure keeps the existing offline startup behavior, but can
+        // never lift a previously confirmed requirement for this installed build.
+        if (XingDunSessionManager.updateRequired() && versionResult?.getOrNull()?.isForce != true) {
+            throw StartupRetryException(R.string.xingdun_force_update)
         }
         versionResult?.getOrNull()?.takeIf { it.hasUpdate }?.let {
             timeoutJob?.cancel()
@@ -446,7 +467,9 @@ class XingDunStartupActivity : AppCompatActivity() {
     }
 
     private suspend fun awaitUpdateDecision(result: XingDunVersionCheckResult): Boolean {
-        val version = result.latestVersion ?: return !result.isForce
+        val version = result.latestVersion ?: if (result.isForce) {
+            throw StartupRetryException(R.string.xingdun_force_update_url_invalid)
+        } else return true
         val uri = version.downloadUrl?.trim()?.let { runCatching { Uri.parse(it) }.getOrNull() }
             ?.takeIf { it.scheme == "https" && !it.host.isNullOrBlank() }
         if (uri == null) {
@@ -667,12 +690,13 @@ class XingDunStartupActivity : AppCompatActivity() {
 
     private fun startupValidationIsFresh(companyCode: String): Boolean {
         val preferences = MMKV.defaultMMKV()
-        if (preferences.decodeString(KEY_STARTUP_VALIDATION_SCOPE).orEmpty() != validationScope(companyCode)) {
-            return false
-        }
-        val validatedAt = preferences.decodeLong(KEY_STARTUP_VALIDATED_AT, 0L)
-        val age = System.currentTimeMillis() - validatedAt
-        return age in 0..STARTUP_VALIDATION_TTL_MILLIS
+        return XingDunVersionGate.canReuseStartupValidation(
+            required = XingDunSessionManager.updateRequired(),
+            scope = validationScope(companyCode),
+            savedScope = preferences.decodeString(KEY_STARTUP_VALIDATION_SCOPE),
+            validatedAt = preferences.decodeLong(KEY_STARTUP_VALIDATED_AT, 0L),
+            now = System.currentTimeMillis(),
+        )
     }
 
     private fun markStartupValidationFresh(companyCode: String) {
@@ -692,16 +716,11 @@ class XingDunStartupActivity : AppCompatActivity() {
     private fun validationScope(companyCode: String): String = buildString {
         append(companyCode.trim().lowercase())
         append('|')
-        append(BuildConfig.XINGDUN_ENVIRONMENT)
-        append('|')
-        append(BuildConfig.VERSION_CODE)
-        append('|')
-        append(BuildConfig.VERSION_NAME)
+        append(XingDunSessionManager.versionScope)
     }
 
     companion object {
         private const val IM_LOGIN_TIMEOUT_MILLIS = 30_000L
-        private const val STARTUP_VALIDATION_TTL_MILLIS = 5 * 60 * 1000L
         private const val KEY_STARTUP_VALIDATION_SCOPE = "xingdun.startup.validation.scope"
         private const val KEY_STARTUP_VALIDATED_AT = "xingdun.startup.validation.validated_at"
     }

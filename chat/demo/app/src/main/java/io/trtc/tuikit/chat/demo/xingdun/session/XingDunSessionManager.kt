@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.StringRes
+import com.google.gson.JsonObject
+import com.tencent.mmkv.MMKV
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.network.retainedSessionRoute
@@ -23,6 +25,7 @@ import io.trtc.tuikit.chat.demo.xingdun.network.XingDunResetPasswordRequest
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunSendResetCodeRequest
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunStoredSession
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunVersionCheckResult
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunVersionGate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
@@ -504,16 +507,39 @@ object XingDunSessionManager {
         }
     }
 
-    suspend fun checkVersion(): XingDunVersionCheckResult = client.publicGet(
-        "version/check",
-        mapOf(
-            "platform" to "android",
-            "environment" to BuildConfig.XINGDUN_ENVIRONMENT,
-            "current_version" to BuildConfig.VERSION_NAME,
-            "current_build" to BuildConfig.VERSION_CODE.toString()
-        ),
-        XingDunVersionCheckResult::class.java
-    )
+    // /version/check is scoped to the installed app, not the selected tenant.
+    internal val versionScope = listOf(
+        BuildConfig.APPLICATION_ID, BuildConfig.XINGDUN_APP_CODE, BuildConfig.XINGDUN_ENVIRONMENT,
+        BuildConfig.XINGDUN_RELEASE_CHANNEL, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+    ).joinToString("|")
+
+    private val versionGate by lazy {
+        val key = "xingdun.version.required.$versionScope"
+        XingDunVersionGate(
+            readRequired = { MMKV.defaultMMKV().decodeBool(key, false) },
+            writeRequired = { MMKV.defaultMMKV().encode(key, it) },
+        ) {
+            client.publicGet(
+                "version/check",
+                mapOf(
+                    "platform" to "android",
+                    "environment" to BuildConfig.XINGDUN_ENVIRONMENT,
+                    "current_version" to BuildConfig.VERSION_NAME,
+                    "current_build" to BuildConfig.VERSION_CODE.toString()
+                ),
+                JsonObject::class.java
+            )
+        }
+    }
+
+    internal fun updateRequired() = versionGate.required()
+    suspend fun checkVersion(): XingDunVersionCheckResult = try {
+        versionGate.check()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        throw IOException(appContext.getString(R.string.xingdun_about_update_failed), error)
+    }
 
     fun clear() {
         authenticationCommitGate.invalidateAndRun {

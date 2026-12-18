@@ -89,6 +89,10 @@ class XingDunApiClient(
             }
         }
         .build()
+    // Directory backups are not necessarily authoritative for /version/check.
+    private val versionClient = httpClient.newBuilder()
+        .followRedirects(false).followSslRedirects(false)
+        .callTimeout(XingDunVersionGate.BUDGET_MS, TimeUnit.MILLISECONDS).build()
     private val directoryClient = httpClient.newBuilder()
         .followRedirects(false).followSslRedirects(false)
         .callTimeout(3, TimeUnit.SECONDS).build()
@@ -256,6 +260,7 @@ class XingDunApiClient(
         val urlBuilder = endpointUrl(centralBaseUrl(), path).toHttpUrl().newBuilder()
         query.forEach { (key, value) -> if (value != null) urlBuilder.addQueryParameter(key, value) }
         val request = requestBuilder(urlBuilder.build().toString(), null).get().build()
+        if (path == "version/check") return executeOnce(request, responseType, versionClient.newCall(request))
         return execute(request, responseType)
     }
 

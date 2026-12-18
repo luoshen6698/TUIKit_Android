@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.login.BaseLoginActivity
@@ -55,6 +56,8 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
     private var didRestoreRememberedLogin = false
     private var autofilledAccount: String? = null
     private var isLoading = false
+    private var versionPending = true
+    private var versionDialog: AlertDialog? = null
     private var recoveryRouted = false
     private var codeVisible = true
     private var companyGeneration = 0
@@ -98,7 +101,9 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
         }
         switchEnterprise.setOnClickListener { switchEnterprise() }
         companyCode.setOnClickListener { switchEnterprise() }
-        findViewById<Button>(R.id.travel_auth_retry).setOnClickListener { loadLoginPolicy() }
+        findViewById<Button>(R.id.travel_auth_retry).setOnClickListener {
+            if (versionPending) checkVersionThenRestore() else loadLoginPolicy()
+        }
         updatePrimaryActionEnabled()
         refreshDeletionStatus()
         checkVersionThenRestore()
@@ -107,7 +112,7 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openInvitationRegistration(intent.data)
+        if (versionPending) pendingInvitation = intent.data else openInvitationRegistration(intent.data)
     }
 
     override fun applyThemeColors(colors: ColorTokens) {
@@ -240,6 +245,12 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
     }
 
     private fun restoreSession() {
+        if (isFinishing || isDestroyed) return
+        if (XingDunSessionManager.updateRequired()) {
+            requireVersionRetry(R.string.xingdun_force_update)
+            return
+        }
+        versionPending = false
         if (routeToRecoveryIfSessionExists()) return
         loadLoginPolicy()
     }
@@ -258,49 +269,59 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
         return true
     }
 
+    private fun requireVersionRetry(message: Int) {
+        setLoading(true, getString(message))
+        findViewById<Button>(R.id.travel_auth_retry).visibility = View.VISIBLE
+    }
+
     private fun checkVersionThenRestore() {
+        findViewById<Button>(R.id.travel_auth_retry).visibility = View.GONE
         setLoading(true, getString(R.string.xingdun_checking_version))
         lifecycleScope.launch {
-            val result = runCatching { XingDunSessionManager.checkVersion() }.getOrElse {
-                restoreSession()
-                return@launch
+            val result = try {
+                XingDunSessionManager.checkVersion()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
-            val version = result.latestVersion
-            if (!result.hasUpdate || version == null) {
-                restoreSession()
-                return@launch
-            }
-            val downloadUri = version.downloadUrl?.trim()?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                ?.takeIf { it.scheme == "https" && !it.host.isNullOrBlank() }
-            if (downloadUri == null) {
-                if (result.isForce) {
-                    setLoading(true, getString(R.string.xingdun_force_update_url_invalid))
-                } else {
+            lifecycle.withResumed {
+                if (isFinishing || isDestroyed || !versionPending) return@withResumed
+                if (result == null || !result.hasUpdate) {
                     restoreSession()
+                    return@withResumed
                 }
-                return@launch
-            }
-            setLoading(false)
-            AlertDialog.Builder(this@XingDunLaunchActivity)
-                .setTitle(if (result.isForce) R.string.xingdun_force_update else R.string.xingdun_update_available)
-                .setMessage(
-                    listOfNotNull(
-                        version.versionName?.takeIf(String::isNotBlank)
-                            ?: version.versionCode.takeIf(String::isNotBlank),
-                        version.updateLog?.takeIf(String::isNotBlank)
-                    ).joinToString("\n\n")
-                )
-                .setCancelable(!result.isForce)
-                .setPositiveButton(R.string.xingdun_update_now) { _, _ ->
-                    startActivity(Intent(Intent.ACTION_VIEW, downloadUri))
-                    if (!result.isForce) restoreSession()
+                val version = result.latestVersion
+                val downloadUri = version?.downloadUrl?.trim()?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?.takeIf { it.scheme == "https" && !it.host.isNullOrBlank() }
+                if (version == null || downloadUri == null) {
+                    if (result.isForce) requireVersionRetry(R.string.xingdun_force_update_url_invalid)
+                    else restoreSession()
+                    return@withResumed
                 }
-                .apply {
-                    if (!result.isForce) {
-                        setNegativeButton(R.string.xingdun_update_later) { _, _ -> restoreSession() }
+                if (result.isForce) requireVersionRetry(R.string.xingdun_force_update)
+                versionDialog = AlertDialog.Builder(this@XingDunLaunchActivity)
+                    .setTitle(if (result.isForce) R.string.xingdun_force_update else R.string.xingdun_update_available)
+                    .setMessage(
+                        listOfNotNull(
+                            version.versionName?.takeIf(String::isNotBlank)
+                                ?: version.versionCode.takeIf(String::isNotBlank),
+                            version.updateLog?.takeIf(String::isNotBlank)
+                        ).joinToString("\n\n")
+                    )
+                    .setCancelable(!result.isForce)
+                    .setPositiveButton(R.string.xingdun_update_now) { _, _ ->
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, downloadUri)) }
+                        if (!result.isForce) restoreSession()
                     }
-                }
-                .show()
+                    .apply {
+                        if (!result.isForce) {
+                            setNegativeButton(R.string.xingdun_update_later) { _, _ -> restoreSession() }
+                            setOnCancelListener { restoreSession() }
+                        }
+                    }
+                    .show()
+            }
         }
     }
 
@@ -448,7 +469,14 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
         }
     }
 
-    override fun onDestroy(){companyGeneration++;companySheet?.dismiss();companySheet=null;super.onDestroy()}
+    override fun onDestroy() {
+        companyGeneration++
+        versionDialog?.dismiss()
+        versionDialog = null
+        companySheet?.dismiss()
+        companySheet = null
+        super.onDestroy()
+    }
 
     companion object {
         const val EXTRA_NOTICE_RES_ID = "xingdun_authentication_notice_res_id"
