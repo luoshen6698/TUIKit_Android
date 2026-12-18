@@ -82,7 +82,9 @@ class XingDunStartupActivity : AppCompatActivity() {
     private var networkCallbackRegistered = false
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            runOnUiThread { if (waitingToRetry) retrySignals.trySend(Unit) }
+            // A connection can return while the failed attempt is still unwinding.
+            // The conflated channel wakes the next backoff without starting a second login.
+            retrySignals.trySend(Unit)
         }
     }
     private var incomingCallLaunch = false

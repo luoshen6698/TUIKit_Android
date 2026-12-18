@@ -7,6 +7,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class XingDunEnterpriseFallbackTest {
+    @Test fun gatewayUsesIpv4BeforeStalledDualStackButPreservesIpv6Only() {
+        val v4 = java.net.InetAddress.getByName("192.0.2.1")
+        val v6 = java.net.InetAddress.getByName("2001:db8::1")
+        var addresses = listOf(v6, v4)
+        val dns = TenantEdgeDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = addresses
+        })
+        assertEquals(listOf(v4, v6), dns.lookup(GW_158))
+        assertEquals(addresses, dns.lookup("api.xyf158158.bid"))
+        addresses = listOf(v6)
+        assertEquals(addresses, dns.lookup(GW_158))
+    }
+
+    @Test fun alternateEdgeStaysWithinGatewayDns() {
+        val first = java.net.InetAddress.getByName("192.0.2.1")
+        val second = java.net.InetAddress.getByName("192.0.2.2")
+        val dns = TenantEdgeDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(first, second)
+        })
+        dns.primaryAddress = first
+        assertEquals(listOf(second, first), dns.lookup(GW_158))
+        assertEquals(listOf(first, second), dns.lookup("api.xyf158158.bid"))
+    }
+
+    @Test fun tenant158OnlySelectsVerifiedRouteBeforePosting() = runBlocking {
+        val config = XingDunBootstrapConfiguration(companyCode = "158158", configured = true)
+        val seen = mutableListOf<String>()
+        val gateway = authenticationBase(API_158, config) {
+            assertEquals("GET", it.method)
+            assertNull(it.header("Authorization"))
+            assertEquals("android", it.header("X-XingDun-Client-Platform"))
+            seen.add(it.url.host)
+            if (seen.size == 1) throw java.net.SocketTimeoutException()
+            config
+        }
+        assertEquals(listOf("api.xyf158158.bid", GW_158), seen)
+        assertEquals("https://gw.xyf158158.bid/prod/im/v1", gateway)
+        assertEquals(gateway, retainedSessionRoute(API_158, gateway, emptyList()))
+        assertEquals(API_158, authenticationBase(API_158, config) { config })
+        assertTrue(runCatching { authenticationBase(API_158, config) { tenant } }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { authenticationBase(API_158, tenant) { error("wrong tenant") } }.exceptionOrNull() is IOException)
+    }
+
     private val url = "https://api.xuyinfang365.bid/prod/im/v1/config/bootstrap?company_code=666888&release_channel=universal"
     private fun request(address: String) = Request.Builder().url(address).header("Cache-Control", "no-cache").build()
 

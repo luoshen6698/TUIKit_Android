@@ -8,6 +8,7 @@ import androidx.annotation.StringRes
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.network.retainedSessionRoute
+import io.trtc.tuikit.chat.demo.xingdun.network.API_158
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAccountDeletionStatus
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiClient
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
@@ -417,9 +418,20 @@ object XingDunSessionManager {
         preferCachedCredentials: Boolean = false,
         retainCachedCredentialsOnFailure: Boolean = true,
     ): XingDunStoredSession? = refreshMutex.withLock {
-        val existing = store.loadBoundSession() ?: return null
-        val now = System.currentTimeMillis()
-        when (XingDunSessionRestorePolicy.plan(existing, now, preferCachedCredentials)) {
+        val bound = store.loadBoundSession() ?: return null
+        val plan = XingDunSessionRestorePolicy.plan(bound, System.currentTimeMillis(), preferCachedCredentials)
+        // Probe before rotating credentials. Never race or replay a refresh on two routes.
+        val enterprise = currentEnterprise()
+        val existing = if (bound.companyCode == "158158" && enterprise != null &&
+            XingDunTenantBoundary.matches(bound, enterprise) && resolveApiBaseUrl(enterprise) == API_158 &&
+            (plan == XingDunSessionRestorePlan.REFRESH_SESSION || plan == XingDunSessionRestorePlan.REFRESH_IM_CREDENTIAL)
+        ) {
+            val route = client.authenticationBaseUrl(API_158, enterprise)
+            currentCoroutineContext().ensureActive()
+            requireCurrentSession(bound)
+            bound.copy(apiBaseUrl = route)
+        } else bound
+        when (plan) {
             XingDunSessionRestorePlan.USE_CACHED -> existing
             XingDunSessionRestorePlan.EXPIRED -> {
                 store.clearSession()

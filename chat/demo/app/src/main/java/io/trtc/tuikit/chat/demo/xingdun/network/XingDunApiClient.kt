@@ -38,7 +38,9 @@ class XingDunApiClient(
     private val gson: Gson = GsonBuilder()
         .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
         .create()
+    private val edgeDns = TenantEdgeDns()
     private val httpClient = OkHttpClient.Builder()
+        .dns(edgeDns)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -58,6 +60,9 @@ class XingDunApiClient(
                     phase = "dns_resolved"
                 }
                 override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    if (proxy == Proxy.NO_PROXY && call.request().url.host == "api.xyf158158.bid") {
+                        edgeDns.primaryAddress = inetSocketAddress.address
+                    }
                     phase = "connecting"
                 }
                 override fun secureConnectStart(call: Call) { phase = "tls" }
@@ -77,6 +82,9 @@ class XingDunApiClient(
     private val directoryClient = httpClient.newBuilder()
         .followRedirects(false).followSslRedirects(false)
         .callTimeout(3, TimeUnit.SECONDS).build()
+    private val gatewayProbe = directoryClient.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS).build()
     private val groupDeleteHttpClient = XingDunGroupDeleteRequestPolicy.client(httpClient)
     private val passwordResetTransport = XingDunPasswordResetTransport(httpClient)
     private val authenticatedRequestExecutor = XingDunAuthenticatedRequestExecutor()
@@ -119,7 +127,11 @@ class XingDunApiClient(
         executeOnce(request, XingDunBootstrapConfiguration::class.java, directoryClient.newCall(request))
 
     internal suspend fun authenticationBaseUrl(primary: String, enterprise: XingDunBootstrapConfiguration): String {
-        return authenticationBase(primary, enterprise, ::readDirectory)
+        return authenticationBase(primary, enterprise) { request ->
+            if (request.url.host == GW_158) {
+                executeOnce(request, XingDunBootstrapConfiguration::class.java, gatewayProbe.newCall(request))
+            } else readDirectory(request)
+        }
     }
 
     suspend fun login(
