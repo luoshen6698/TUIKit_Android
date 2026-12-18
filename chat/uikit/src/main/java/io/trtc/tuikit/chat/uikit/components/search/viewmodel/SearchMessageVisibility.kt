@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 /** App-owned authoritative deletion filtering, shared by conversation and global search results. */
 object SearchMessageVisibility {
     @Volatile private var provider: (suspend (String, List<MessageInfo>) -> List<MessageInfo>)? = null
+    @Volatile private var directActionProvider: (suspend (String, List<MessageInfo>) -> List<MessageInfo>)? = null
     @Volatile private var deletedProvider: (String, String) -> Boolean = { _, _ -> false }
     @Volatile private var quoteHiddenProvider: ((String, String) -> Boolean)? = null
     @Volatile private var confirmedDeletedProvider: ((String, String) -> Boolean)? = null
@@ -37,6 +38,7 @@ object SearchMessageVisibility {
     val revision: StateFlow<Long> = revisionState
 
     fun setProvider(value: suspend (String, List<MessageInfo>) -> List<MessageInfo>) { provider = value }
+    fun setDirectActionProvider(value: (suspend (String, List<MessageInfo>) -> List<MessageInfo>)?) { directActionProvider = value }
     fun setDeletedProvider(value: (String, String) -> Boolean) { deletedProvider = value }
     fun setQuoteHiddenProvider(value: ((String, String) -> Boolean)?) { quoteHiddenProvider = value }
     fun setConfirmedDeletedProvider(value: ((String, String) -> Boolean)?) { confirmedDeletedProvider = value }
@@ -57,11 +59,22 @@ object SearchMessageVisibility {
 
     /** An action on a retained source snapshot needs a fresh successful read, unlike an already displayed safe row. */
     suspend fun messagesForAction(conversationID: String, messages: List<MessageInfo>): List<MessageInfo> {
+        if (conversationID.startsWith("c2c_")) {
+            val session = checkNotNull(currentSessionKey())
+            val checked = checkNotNull(directActionProvider)(conversationID, messages.filterNot(TypingMessageProtocol::isTypingMessage))
+            return recheckForForward(conversationID, session, checked)
+        }
         if (!conversationID.startsWith("group_")) return messages.filterNot(TypingMessageProtocol::isTypingMessage)
         val session = currentSessionKey() ?: error("Missing authentication instance")
         val checked = authoritativeMessages(conversationID, messages)
         check(session == currentSessionKey() && !verificationFailureProvider(conversationID)) { "Source verification unavailable" }
         return redactQuotes(conversationID, checked.filterNot { isDeleted(conversationID, it.msgID) })
+    }
+
+    /** Recheck local holds after destination authorization without another round trip. */
+    internal fun recheckForForward(conversationID: String, session: String, messages: List<MessageInfo>): List<MessageInfo> {
+        check(session == currentSessionKey() && messages.none { isDeleted(conversationID, it.msgID) })
+        return redactQuotes(conversationID, messages)
     }
 
     fun quoteForSend(conversationID: String, message: MessageInfo?): MessageInfo? = message?.takeUnless {

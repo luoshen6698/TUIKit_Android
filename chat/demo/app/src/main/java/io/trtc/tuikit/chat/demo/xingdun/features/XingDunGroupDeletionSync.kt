@@ -18,6 +18,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -62,20 +65,27 @@ internal object XingDunGroupDeletionSync {
                 do {
                     ensureCurrent(account, generation)
                     val page = conversationPage(sequence)
-                    for (conversation in page.conversationList.orEmpty()) {
-                        val group = XingDunGroupDeletionPolicy.group(conversation.conversationID) ?: continue
-                        try {
-                            ensureCurrent(account, generation)
-                            val last = conversation.lastMessage
-                            val raw = last?.customElem?.data?.toString(Charsets.UTF_8)
-                            if (raw?.let { XingDunCustomMessageParser.parse(it)?.type } == "remote_delete") onHint(context, conversation.conversationID, raw, last)
-                            val ids = listOfNotNull(last?.msgID).filter(XingDunGroupDeletionPolicy::validMessage).toSet() +
-                                XingDunPinnedMessageRepository.cachedIDs(conversation.conversationID)
-                            for (chunk in ids.chunked(100)) XingDunGroupDeletionRepository.check(context, conversation.conversationID, chunk.toSet())
-                            val deleted = XingDunGroupDeletionRepository.deletedIDs(context, conversation.conversationID)
-                            if (last != null && last.msgID in deleted) deleteLocally(last, account, generation)
-                        } catch (error: CancellationException) { throw error }
-                        catch (_: Exception) { /* A missed page is retried on reconnect, foreground or the next visible-page check. */ }
+                    val groups = page.conversationList.orEmpty().filter {
+                        XingDunGroupDeletionPolicy.group(it.conversationID) != null
+                    }
+                    for (batch in groups.chunked(32)) coroutineScope {
+                        batch.map { conversation -> async {
+                            try {
+                                ensureCurrent(account, generation)
+                                val last = conversation.lastMessage
+                                val raw = last?.customElem?.data?.toString(Charsets.UTF_8)
+                                val custom = raw?.let { XingDunCustomMessageParser.parse(it) }
+                                if (custom?.type == "remote_delete") onHint(context, conversation.conversationID, raw, last)
+                                val ids = listOfNotNull(last?.msgID?.takeUnless {
+                                    XingDunConversationPreviewPolicy.shouldSkipInConversationList(custom)
+                                }).filter(XingDunGroupDeletionPolicy::validMessage).toSet() +
+                                    XingDunPinnedMessageRepository.cachedIDs(conversation.conversationID)
+                                for (chunk in ids.chunked(100)) XingDunGroupDeletionRepository.check(context, conversation.conversationID, chunk.toSet())
+                                val deleted = XingDunGroupDeletionRepository.deletedIDs(context, conversation.conversationID)
+                                if (last != null && last.msgID in deleted) deleteLocally(last, account, generation)
+                            } catch (error: CancellationException) { throw error }
+                            catch (_: Exception) { /* Recheck on reconnect, foreground or the next visible-page check. */ }
+                        } }.awaitAll()
                     }
                     val next = page.nextSeq
                     if (page.isFinished || next == sequence) break

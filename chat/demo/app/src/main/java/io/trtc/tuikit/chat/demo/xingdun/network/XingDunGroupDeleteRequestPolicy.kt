@@ -27,7 +27,8 @@ internal object XingDunGroupDeleteRequestPolicy {
     }
 
     fun appliesTo(request: Request): Boolean = request.method == "POST" && request.url.encodedPath.endsWith("/message/groupDelete")
-    fun isRead(request: Request): Boolean = request.method == "POST" && listOf("/message/groupDeleted", "/message/groupDeletePermissions")
+    fun isRead(request: Request): Boolean = request.method == "POST" && listOf("/message/groupDeleted", "/message/groupDeletePermissions",
+        "/message/deletionSync", "/message/c2cDeleted", "/message/c2cPeerState")
         .any { request.url.encodedPath.endsWith(it) }
     fun client(base: OkHttpClient): OkHttpClient = base.newBuilder()
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()

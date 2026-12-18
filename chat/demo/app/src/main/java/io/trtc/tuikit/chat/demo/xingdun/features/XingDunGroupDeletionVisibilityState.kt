@@ -32,10 +32,24 @@ internal class XingDunGroupDeletionVisibilityState(private val clock: () -> Long
         return changed
     }
     fun isChecked(scope: String, id: String) = id in checked[scope].orEmpty()
-    fun hold(scope: String, ids: Set<String>) {
+    fun hold(scope: String, ids: Set<String>, waitMillis: Long = 11_000): Boolean {
         val targets = pending.getOrPut(scope) { ConcurrentHashMap() }
-        val deadline = clock() + 11_000
-        ids.forEach { id -> targets.merge(id, deadline, ::maxOf) }
+        val deadline = clock() + waitMillis
+        var changed = false
+        ids.forEach { id ->
+            if (targets.putIfAbsent(id, deadline) == null) changed = true
+            else targets.merge(id, deadline, ::maxOf)
+        }
+        return changed
+    }
+    fun release(scope: String, ids: Set<String>, started: Long): Boolean {
+        val targets = pending[scope] ?: return false
+        var changed = false
+        ids.forEach { id ->
+            val deadline = targets[id]
+            if (deadline != null && started >= deadline && targets.remove(id, deadline)) changed = true
+        }
+        return changed
     }
     fun isPending(scope: String, id: String) = pending[scope]?.containsKey(id) == true
 

@@ -51,17 +51,36 @@ internal object XingDunGroupDeletionRepository {
     }
 
     fun isDeleted(conversationID: String, id: String) = applicationContext?.let { id in deletedIDs(it, conversationID) } == true
-    fun isHidden(conversationID: String, id: String): Boolean = isDeleted(conversationID, id) ||
-        visibility.isPending(scopeKey(conversationID), id)
+    fun isHidden(conversationID: String, id: String): Boolean = isDeleted(conversationID, id) || isPending(conversationID, id)
+    fun isPending(conversationID: String, id: String): Boolean = visibility.isPending(scopeKey(conversationID), id)
     fun quoteHidden(conversationID: String, id: String): Boolean = XingDunGroupDeletionPolicy.group(conversationID) != null &&
         (isHidden(conversationID, id) || !visibility.isChecked(scopeKey(conversationID), id))
     fun verificationFailed(conversationID: String) = scopeKey(conversationID) in failedQueries
 
     fun holdHint(conversationID: String, ids: Set<String>) {
-        visibility.hold(scopeKey(conversationID), ids)
+        if (!visibility.hold(scopeKey(conversationID), ids)) return
+        visibilityChanged(conversationID)
+    }
+
+    private fun visibilityChanged(conversationID: String) {
         XingDunConversationPreviewResolver.clear()
-        XingDunPinnedMessageRepository.onGroupVisibilityChanged(conversationID)
+        if (conversationID.startsWith("group_")) XingDunPinnedMessageRepository.onGroupVisibilityChanged(conversationID)
+        else XingDunPinnedMessageRepository.onC2CDeletion(conversationID)
         SearchMessageVisibility.invalidate()
+    }
+
+    internal suspend fun readScoped(conversationID: String, ids: Set<String>, read: suspend () -> Set<String>): Set<String> {
+        val key = scopeKey(conversationID)
+        val started = System.currentTimeMillis()
+        val result = try { read() } catch (denied: XingDunDeletionReads.Rejected) {
+            if (key == scopeKey(conversationID) && visibility.hold(key, ids, 0)) visibilityChanged(conversationID)
+            throw denied
+        }
+        check(key == scopeKey(conversationID))
+        // Authoritative deletion is already persisted; a provisional hold is no longer needed.
+        if (result.isNotEmpty()) visibility.release(key, result, Long.MAX_VALUE)
+        if (conversationID.startsWith("c2c_") && visibility.release(key, ids, started)) visibilityChanged(conversationID)
+        return result
     }
 
     /** Only a genuine local Sending snapshot grants immediate display; historical SendSuccess has no exemption. */
@@ -78,7 +97,12 @@ internal object XingDunGroupDeletionRepository {
         val group = XingDunGroupDeletionPolicy.group(conversationID) ?: error("Not a group conversation")
         val key = scopeKey(conversationID)
         val requestStartedAt = System.currentTimeMillis()
-        val deleted = withTimeoutOrNull(12_000) { requests(context).check(group, ids) } ?: throw IOException("Deletion lookup unavailable")
+        val known = deletedIDs(context, conversationID).intersect(ids)
+        val missing = ids - known
+        if (missing.isEmpty()) return@withContext known
+        val deleted = withTimeoutOrNull(12_000) {
+            readScoped(conversationID, missing) { requests(context).check(group, missing) }
+        } ?: throw IOException("Deletion lookup unavailable")
         check(key == scopeKey(conversationID)) { "Authentication instance changed" }
         val changed = visibility.checked(key, ids, requestStartedAt,
             watchedIDs = XingDunPinnedMessageRepository.cachedIDs(conversationID)) {
@@ -89,7 +113,7 @@ internal object XingDunGroupDeletionRepository {
             SearchMessageVisibility.invalidate()
         }
         failedQueries.remove(key)
-        deleted
+        known + deleted
     }
 
     suspend fun allowed(context: Context, conversationID: String, senders: Set<String>): Set<String> = withContext(Dispatchers.IO) {
@@ -148,11 +172,7 @@ internal object XingDunGroupDeletionRepository {
         return XingDunGroupDeletionRequests(
             account = XingDunC2CDeletionRepository::accountKey,
             session = XingDunSessionManager::currentAuthenticationGeneration,
-            query = { group, ids ->
-                val response = XingDunSessionManager.apiClient().post<JsonObject>(requireNotNull(XingDunSessionManager.currentSession()),
-                    "message/groupDeleted", mapOf("group_id" to group, "message_ids" to ids.toList()), JsonObject::class.java)
-                XingDunGroupDeletionPolicy.deleted(group, ids, response)
-            },
+            query = { group, ids -> XingDunDeletionReads.shared.query("group_$group", ids) },
             permissions = { group, senders ->
                 val response = XingDunSessionManager.apiClient().post<JsonObject>(requireNotNull(XingDunSessionManager.currentSession()),
                     "message/groupDeletePermissions", mapOf("group_id" to group, "sender_ids" to senders.toList()), JsonObject::class.java)

@@ -23,14 +23,14 @@ internal class XingDunMessageDisplayFilter(
         val deleted = deletedIDs(conversationID, source).toSet()
         val key = source.groupKey(conversationID)
         val visible = messages.filter { message ->
-            if (!group) message.msgID !in deleted else {
+            if (!group) message.msgID !in deleted && !visibility.isPending(key, message.msgID) else {
                 val own = message.isSentBySelf && message.from.userID == source.selfUserID
                 visibility.canDisplay(key, message.msgID, message.msgID in deleted,
                     own && message.status == MessageStatus.SENDING, own && message.status == MessageStatus.SEND_FAIL)
             }
         }.map { message ->
             val quote = message.quoteInfo ?: return@map message
-            if (quote.msgID in deleted || group && (visibility.isPending(key, quote.msgID) || !visibility.isChecked(key, quote.msgID))) {
+            if (quote.msgID in deleted || visibility.isPending(key, quote.msgID) || group && !visibility.isChecked(key, quote.msgID)) {
                 message.copy(quoteInfo = quote.copy(status = MessageStatus.DELETED, messagePayload = null))
             } else message
         }

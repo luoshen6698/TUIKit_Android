@@ -548,6 +548,6 @@ data class XingDunUploadFile(
 private val QA_OPERATIONS = setOf(
     "team/detail", "friend/setBlacklist", "user/detail", "user/batch", "user/searchForFriend",
     "friend/applyUnreadCount", "team/invitationUnreadCount", "cs/identity", "message/c2cPeerState",
-    "message/c2cDeleted", "message/groupDeleted", "message/groupDeletePermissions", "message/pins",
+    "message/c2cDeleted", "message/groupDeleted", "message/deletionSync", "message/groupDeletePermissions", "message/pins",
     "config/bootstrap", "friend/presence", "team/invitations", "friend/receivedApply", "friend/sentApply",
 )

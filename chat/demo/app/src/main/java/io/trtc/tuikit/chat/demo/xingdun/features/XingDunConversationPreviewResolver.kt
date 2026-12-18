@@ -90,6 +90,23 @@ internal object XingDunConversationPreviewResolver {
                 else { pending[key] = mutableListOf(completion); true }
             }
             if (!shouldLoad) return@launch
+            // The SDK usually already has the latest row. Verify just its ID and quote first,
+            // allowing the active page and foreground scan to join the same tenant read.
+            val id = conversation.conversationID
+            val last = conversation.lastMessage?.let { it.copy(quoteInfo = it.quoteInfo?.copy()) }
+            if (id.startsWith("group_") && last != null && XingDunGroupDeletionPolicy.validMessage(last.msgID) &&
+                !XingDunGroupDeletionRepository.isHidden(id, last.msgID) &&
+                !XingDunConversationPreviewPolicy.shouldSkipInConversationList(XingDunCustomMessageParser.parse(last)) &&
+                !XingDunGroupNoticeVisibility.hides(id, last)) {
+                val visible = XingDunMessageDeletionVisibility.filterMessages(storeContext(), id, listOf(last))
+                if (!current()) { synchronized(lock) { pending.remove(key) }; return@launch }
+                val revision = SearchMessageVisibility.revision.value
+                val preview = XingDunGroupDeletionRepository.mapReadScope(storeContext(), source, id, visible).singleOrNull()
+                if (preview != null || XingDunGroupDeletionRepository.verificationFailed(id)) {
+                    complete(key, preview, ::current, revision, cacheEmpty = false)
+                    return@launch
+                }
+            }
             // Preserve SDK admission on Main; only the bound read and filtering move to IO.
             withContext(Dispatchers.Main.immediate) {
                 if (!current()) { synchronized(lock) { pending.remove(key) }; return@withContext }
@@ -130,11 +147,11 @@ internal object XingDunConversationPreviewResolver {
     private fun storeContext() = applicationContext
 
     private fun complete(key: String, preview: MessageInfo?, isCurrent: () -> Boolean,
-                         displayRevision: Long = SearchMessageVisibility.revision.value) {
+                         displayRevision: Long = SearchMessageVisibility.revision.value, cacheEmpty: Boolean = true) {
         if (!isCurrent() || displayRevision != SearchMessageVisibility.revision.value) {
             synchronized(lock) { pending.remove(key) }; return
         }
-        if (preview == null) emptyKeys += key else cache[key] = preview
+        if (preview != null) cache[key] = preview else if (cacheEmpty) emptyKeys += key
         val callbacks = synchronized(lock) { pending.remove(key).orEmpty() }
         mainHandler.post {
             if (isCurrent() && displayRevision == SearchMessageVisibility.revision.value) callbacks.forEach { it(preview) }

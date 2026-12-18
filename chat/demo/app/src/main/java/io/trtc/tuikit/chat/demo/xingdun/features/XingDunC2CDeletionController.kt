@@ -3,7 +3,7 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 import android.content.Context
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
-import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,10 +26,10 @@ internal class XingDunC2CDeletionController(
     private val store: MessageListStore,
 ) {
     private val context = context.applicationContext
-    private val account = XingDunC2CDeletionRepository.accountKey()
+    private val account = XingDunSessionManager.currentUiSession()?.scopeKey
     private val mutex = Mutex()
     private var job: Job? = null
-    private val checkedAt = mutableMapOf<String, Long>()
+    private val checks = XingDunDeletionCandidates(60_000L)
     private val listener: (String) -> Unit = { changed ->
         if (changed == conversationID && job?.isActive == true) scope.launch { reconcile() }
     }
@@ -38,9 +38,9 @@ internal class XingDunC2CDeletionController(
         if (job?.isActive == true || account == null) return
         XingDunC2CDeletionRepository.addListener(listener)
         job = scope.launch {
-            withContext(Dispatchers.IO) { mutex.withLock { checkedAt.clear() } }
+            mutex.withLock { checks.clear() }
             launch { store.state.messageList.collect { reconcile() } }
-            while (isActive && account == withContext(Dispatchers.IO) { XingDunC2CDeletionRepository.accountKey() }) {
+            while (isActive && account == XingDunSessionManager.currentUiSession()?.scopeKey) {
                 reconcile()
                 delay(15_000)
             }
@@ -55,23 +55,28 @@ internal class XingDunC2CDeletionController(
 
     private suspend fun reconcile() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (account != XingDunC2CDeletionRepository.accountKey()) return@withLock
+            val user = XingDunSessionManager.currentUiSession() ?: return@withLock
+            if (account != user.scopeKey) return@withLock
             try {
                 val messages = store.state.messageList.value.toList()
                 val now = System.currentTimeMillis()
-                val known = XingDunC2CDeletionRepository.deletedIDs(context, conversationID)
-                val candidates = SearchMessageVisibility.candidateIDs(messages) +
-                    listOfNotNull(XingDunPinnedMessageRepository.directPin(context, conversationID)?.messageId)
-                val ids = candidates.filter(XingDunC2CDeletionPolicy::validID)
-                    .filter { it !in known && (checkedAt[it]?.let { time -> now - time !in 0L until 60_000L } ?: true) }.toSet()
+                val pins = setOfNotNull(XingDunPinnedMessageRepository.directPin(context, conversationID)?.messageId)
+                val ids = checks.due(messages, user.timUserId, pins, now, { row ->
+                    val custom = XingDunCustomMessageParser.parse(row)
+                    if (custom?.type == "remote_delete") {
+                        XingDunC2CDeletionSync.onHint(context, conversationID, custom.values)
+                    }
+                    custom?.isControl == true
+                }, { XingDunGroupDeletionRepository.isPending(conversationID, it) })
+                    .filter(XingDunC2CDeletionPolicy::validID)
                 try {
                     for (chunk in ids.chunked(100)) {
                         XingDunC2CDeletionRepository.check(context, conversationID, chunk.toSet())
-                        chunk.forEach { checkedAt[it] = now }
+                        checks.verified(chunk, now)
                     }
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) { /* Known tombstones stay hidden while a failed lookup retries. */ }
-                if (account != XingDunC2CDeletionRepository.accountKey()) return@withLock
+                if (account != XingDunSessionManager.currentUiSession()?.scopeKey) return@withLock
                 val deleted = XingDunC2CDeletionRepository.deletedIDs(context, conversationID)
                 val due = messages.filter { it.msgID in deleted }
                 if (due.isNotEmpty()) withContext(Dispatchers.Main.immediate) {

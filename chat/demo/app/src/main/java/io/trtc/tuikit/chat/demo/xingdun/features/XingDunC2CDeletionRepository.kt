@@ -26,20 +26,19 @@ internal object XingDunC2CDeletionRepository {
         }
     }
 
-    suspend fun sendRestriction(context: Context, conversationID: String): String? {
+    suspend fun sendRestriction(context: Context, conversations: List<String>): String? {
         val owner = XingDunSessionManager.currentUiSession()
         val state = try {
             checkNotNull(owner)
-            val id = peer(conversationID)
             withContext(Dispatchers.IO) {
+                val ids = conversations.map { requireNotNull(XingDunC2CDeletionPolicy.peer(it, owner.timUserId)) }
                 val session = XingDunSessionManager.currentSession() ?: error("Missing session")
                 check(owner == XingDunSessionManager.currentUiSession() && session.timUserId == owner.timUserId &&
                     session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
-                val response = XingDunSessionManager.apiClient().post<JsonObject>(
-                    session, "message/c2cPeerState", mapOf("peer_user_id" to id), JsonObject::class.java,
-                )
-                check(response.get("peer_user_id").asString == id)
-                response.get("state").asString
+                XingDunForwardPeerState.check(ids) { body ->
+                    check(owner == XingDunSessionManager.currentUiSession())
+                    XingDunSessionManager.apiClient().post(session, "message/c2cPeerState", body, JsonObject::class.java)
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
@@ -75,23 +74,38 @@ internal object XingDunC2CDeletionRepository {
 
     suspend fun check(context: Context, conversationID: String, messageIDs: Set<String>): Set<String> = withContext(Dispatchers.IO) {
         val peer = peer(conversationID)
-        requests(context).check(peer, messageIDs)
+        val known = deletedIDs(context, conversationID).intersect(messageIDs)
+        val missing = messageIDs - known
+        if (missing.isEmpty()) return@withContext known
+        known + XingDunGroupDeletionRepository.readScoped(conversationID, missing) {
+            requests(context).check(peer, missing)
+        }
     }
 
     suspend fun delete(context: Context, conversationID: String, messageID: String) = withContext(Dispatchers.IO) {
         requests(context).delete(peer(conversationID), messageID)
     }
 
-    suspend fun filterMessages(context: Context, conversationID: String, messages: List<MessageInfo>): List<MessageInfo> {
+    suspend fun filterMessages(context: Context, conversationID: String, messages: List<MessageInfo>,
+                               strict: Boolean = false): List<MessageInfo> {
         if (!conversationID.startsWith("c2c_")) return messages
-        val account = accountKey() ?: return emptyList()
+        val owner = XingDunSessionManager.currentUiSession()?.scopeKey ?: return emptyList()
         val candidates = SearchMessageVisibility.candidateIDs(messages).filter(XingDunC2CDeletionPolicy::validID).toSet()
-        try { candidates.chunked(100).forEach { check(context, conversationID, it.toSet()) } }
+        if (strict) require(messages.all { it.msgID in candidates && it.quoteInfo?.msgID?.let { id -> id in candidates } != false })
+        try { candidates.chunked(100).forEach {
+            check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
+            check(context, conversationID, it.toSet())
+        } }
         catch (error: CancellationException) { throw error }
-        catch (_: Exception) { /* An unavailable lookup must not hide all existing history. */ }
-        if (accountKey() != account) return emptyList()
+        catch (error: Exception) {
+            // Browsing retains known history offline. Forwarding requires a fresh successful read.
+            if (strict) throw error
+        }
+        if (owner != XingDunSessionManager.currentUiSession()?.scopeKey) return emptyList()
         val deleted = deletedIDs(context, conversationID)
-        return SearchMessageVisibility.redactQuotes(conversationID, messages.filterNot { it.msgID in deleted })
+        return SearchMessageVisibility.redactQuotes(conversationID, messages.filterNot {
+            it.msgID in deleted || XingDunGroupDeletionRepository.isPending(conversationID, it.msgID)
+        })
     }
 
     fun addListener(listener: (String) -> Unit) { listeners += listener }
@@ -109,14 +123,7 @@ internal object XingDunC2CDeletionRepository {
         val appContext = context.applicationContext
         return XingDunC2CDeletionRequests(
             account = ::accountKey,
-            query = { peer, ids ->
-                val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-                val response = XingDunSessionManager.apiClient().post<JsonObject>(
-                    session, "message/c2cDeleted",
-                    mapOf("peer_user_id" to peer, "message_ids" to ids.toList()), JsonObject::class.java,
-                )
-                XingDunC2CDeletionPolicy.deletedIDs(peer, ids, response)
-            },
+            query = { peer, ids -> XingDunDeletionReads.shared.query("c2c_$peer", ids) },
             remove = { peer, messageID ->
                 val session = XingDunSessionManager.currentSession() ?: error("Missing session")
                 val response = XingDunSessionManager.apiClient().post<JsonObject>(

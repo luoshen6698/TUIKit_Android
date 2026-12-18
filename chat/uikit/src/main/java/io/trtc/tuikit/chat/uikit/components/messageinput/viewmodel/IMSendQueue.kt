@@ -9,6 +9,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -25,6 +28,7 @@ class IMSendQueue(
     private val timing: (String, Long) -> Unit = { _, _ -> },
     private val onWaiting: () -> Unit = {},
     private val cachedGroupMemberRestriction: suspend (String) -> String? = { null },
+    private val forwardRestriction: (suspend (List<String>) -> String?)? = null,
 ) {
     companion object {
         @Volatile var current: IMSendQueue? = null
@@ -88,6 +92,31 @@ class IMSendQueue(
     fun invalidateGroup(conversation: String) {
         if (ordinaryGrant?.first == conversation) ordinaryGrant = null
         groupVersions[conversation] = (groupVersions[conversation] ?: 0L) + 1
+    }
+
+    /** Check a single explicit forwarding selection. Group checks and source reads precede peer authorization. */
+    suspend fun checkForwardTargets(targets: List<String>): String? {
+        val (peers, groups) = targets.distinct().partition { it.startsWith("c2c_") }
+        while (lifetime.isActive) {
+            val versions = groups.associateWith { groupVersions[it] }
+            for (group in groups) checkRestriction(group)?.let { return it }
+            val revision = peerRevision
+            val responses = coroutineScope {
+                peers.chunked(32).map { batch ->
+                    async {
+                        val error = if (batch.size > 1 && forwardRestriction != null) forwardRestriction.invoke(batch)
+                            else batch.firstNotNullOfOrNull { checkPeer(it, null) }
+                        error to System.nanoTime()
+                    }
+                }.awaitAll()
+            }
+            if (!lifetime.isActive) break
+            if (revision != peerRevision || groups.any { versions[it] != groupVersions[it] }) continue
+            val now = System.nanoTime()
+            if (responses.any { now - it.second !in 0L until 1_000_000_000L }) break
+            return responses.firstNotNullOfOrNull { it.first }
+        }
+        return "" // Caller presents its localized session-change error.
     }
 
     suspend fun checkRestriction(conversation: String): String? {

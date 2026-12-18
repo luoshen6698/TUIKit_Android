@@ -12,15 +12,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SearchMessageVisibilityTest {
-    @Before fun prepare() { restore(); SearchMessageVisibility.setSessionProvider { "test-session" } }
+    @Before fun prepare() {
+        restore()
+        SearchMessageVisibility.setSessionProvider { "test-session" }
+        SearchMessageVisibility.setDirectActionProvider { _, rows -> rows }
+    }
     @After fun restore() {
         SearchMessageVisibility.setDisplayProvider(null)
+        SearchMessageVisibility.setDirectActionProvider(null)
         SearchMessageVisibility.setProvider { _, messages -> messages }
         SearchMessageVisibility.setDeletedProvider { _, _ -> false }
         SearchMessageVisibility.setQuoteHiddenProvider(null)
         SearchMessageVisibility.setConfirmedDeletedProvider(null)
         SearchMessageVisibility.setVerificationFailureProvider { false }
         SearchMessageVisibility.setSessionProvider { null }
+    }
+
+    @Test fun directForwardMustCheckOnceAndRejectDeletionOrAccountChangeDuringAuthorization() = runBlocking {
+        var calls = 0
+        var held = false
+        val id = "c2c_peer"
+        val items = listOf(MessageInfo(msgID = "M", quoteInfo = MessageQuoteInfo(msgID = "Q")))
+        SearchMessageVisibility.setDirectActionProvider { _, rows -> calls++; rows }
+        SearchMessageVisibility.setDeletedProvider { _, target -> held && target == "M" }
+        val checked = SearchMessageVisibility.messagesForAction(id, items)
+        assertEquals(1, calls)
+        held = true
+        assertTrue(runCatching { SearchMessageVisibility.recheckForForward(id, "test-session", checked) }.isFailure)
+        held = false
+        SearchMessageVisibility.setSessionProvider { "next-session" }
+        assertTrue(runCatching { SearchMessageVisibility.recheckForForward(id, "test-session", checked) }.isFailure)
+        assertEquals(1, calls)
+        SearchMessageVisibility.setDirectActionProvider { _, _ -> error("unavailable") }
+        assertTrue(runCatching { SearchMessageVisibility.messagesForAction(id, items) }.isFailure)
     }
 
     @Test fun `unloaded quote targets are included in authoritative page queries`() {

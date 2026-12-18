@@ -2,9 +2,10 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 
 import android.content.Context
 import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
+import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
+import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
-import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -29,13 +30,13 @@ internal class XingDunGroupDeletionController(
     private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
     private val mutex = Mutex()
     private var job: Job? = null
-    private val checkedAt = mutableMapOf<String, Long>()
+    private val checks = XingDunDeletionCandidates(45_000L)
     private val listener: (String) -> Unit = { changed ->
         if (changed == conversationID && job?.isActive == true) scope.launch { reconcile() }
     }
     fun start() {
         if (job?.isActive == true) return
-        checkedAt.clear()
+        checks.clear()
         XingDunGroupDeletionRepository.addListener(listener)
         job = scope.launch {
             launch { store.state.messageList.collect { reconcile() } }
@@ -53,31 +54,36 @@ internal class XingDunGroupDeletionController(
             }
         }
     }
-    fun retry() { checkedAt.clear(); scope.launch { reconcile() } }
+    fun retry() { checks.clear(); scope.launch { reconcile() } }
     fun stop() { job?.cancel(); job = null; XingDunGroupDeletionRepository.removeListener(listener) }
 
     private suspend fun reconcile() = mutex.withLock {
         if (generation == null || generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return@withLock
         val messages = store.state.messageList.value.toList()
-        messages.forEach { message ->
+        val controls = mutableListOf<MessageInfo>()
+        val now = System.currentTimeMillis()
+        val self = XingDunSessionManager.currentUiSession()?.timUserId ?: return@withLock
+        val ids = checks.due(messages, self, XingDunPinnedMessageRepository.cachedIDs(conversationID), now, { message ->
             val custom = XingDunCustomMessageParser.parse(message)
-            if (custom?.type == "remote_delete") XingDunGroupDeletionSync.onHint(context, conversationID,
-                (message.messagePayload as? io.trtc.tuikit.atomicxcore.api.message.CustomMessagePayload)?.customData)
-        }
-        val controls = messages.filter { XingDunCustomMessageParser.parse(it)?.type == "remote_delete" }
+            if (custom?.type == "remote_delete") {
+                controls.add(message)
+                XingDunGroupDeletionSync.onHint(context, conversationID,
+                    (message.messagePayload as? io.trtc.tuikit.atomicxcore.api.message.CustomMessagePayload)?.customData)
+            }
+            if (message.status == MessageStatus.SENDING)
+                XingDunGroupDeletionRepository.canDisplay(conversationID, message)
+            custom?.isControl == true
+        }, { XingDunGroupDeletionRepository.isPending(conversationID, it) })
+            .filter(XingDunGroupDeletionPolicy::validMessage)
         if (controls.isNotEmpty()) store.deleteMessages(controls, object : CompletionHandler {
             override fun onSuccess() = Unit
             override fun onFailure(code: Int, desc: String) = Unit
         })
-        val candidates = SearchMessageVisibility.candidateIDs(messages) + XingDunPinnedMessageRepository.cachedIDs(conversationID)
-        val now = System.currentTimeMillis()
-        val ids = candidates.filter(XingDunGroupDeletionPolicy::validMessage)
-            .filter { (checkedAt[it]?.let { time -> now - time !in 0L until 45_000L } ?: true) }.toSet()
         var failed = false
         try {
             for (chunk in ids.chunked(100)) {
                 XingDunGroupDeletionRepository.check(context, conversationID, chunk.toSet())
-                chunk.forEach { checkedAt[it] = now }
+                checks.verified(chunk, now)
             }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { failed = true }

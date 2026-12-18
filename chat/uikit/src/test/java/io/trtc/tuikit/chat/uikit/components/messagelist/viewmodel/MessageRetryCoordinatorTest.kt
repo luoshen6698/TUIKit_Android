@@ -49,6 +49,41 @@ class MessageRetryCoordinatorTest {
         assertEquals(2, refreshes)
     }
 
+    @Test fun localOrCloudSuccessAndUnknownHistoryNeverCallTenant() {
+        var calls = 0
+        for (result in listOf(null, Record(false), original)) {
+            retries.retry<Record>(key, { _, done -> done(result) }, { it.failed },
+                { _, done -> done(false) }, { _, _ -> fail() }, { refreshes++ },
+                authorize = { calls++; it(true) })
+        }
+        assertEquals(0, calls)
+        assertEquals(3, refreshes)
+    }
+
+    @Test fun retryRequiresFreshAuthorizationAndStillFailedRecordAfterHistory() {
+        var calls = 0
+        lateinit var permit: (Boolean) -> Unit
+        fun start() = retries.retry<Record>(key, { _, done -> done(original) }, { it.failed },
+            { _, done -> done(true) }, { row, finish -> submitted.add(row); finish() }, { refreshes++ },
+            authorize = { calls++; permit = it })
+        start()
+        start()
+        assertEquals(1, calls)
+        permit(false)
+        permit(true)
+        assertTrue(submitted.isEmpty())
+        start()
+        original.failed = false
+        permit(true)
+        assertTrue(submitted.isEmpty())
+        original.failed = true
+        start()
+        permit(true)
+        permit(true)
+        assertSame(original, submitted.single())
+        assertEquals(3, calls)
+    }
+
     @Test fun duplicateTapAndCallbackDuringLookupCannotResubmit() {
         lateinit var ready: (Record?) -> Unit
         retries.retry<Record>(key, { _, resolve -> ready = resolve }, { it.failed }, { _, done -> done(true) },

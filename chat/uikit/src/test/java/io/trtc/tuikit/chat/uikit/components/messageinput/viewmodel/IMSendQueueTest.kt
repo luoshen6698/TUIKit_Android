@@ -31,6 +31,30 @@ class IMSendQueueTest {
         }
     }
 
+    @Test fun forwardBatchesOnlyThisExplicitSelectionAndRechecksOnPeerChange() = runBlocking {
+        val targets = (1..100).map { "c2c_$it" }
+        val batches = mutableListOf<Int>()
+        var groups = 0
+        val queue = IMSendQueue(this, { true }, {}, groupRestriction = { groups++; null },
+            forwardRestriction = { batch -> batches.add(batch.size); null })
+        try {
+            assertEquals(null, queue.checkForwardTargets(targets + "c2c_1" + "group_g"))
+            assertEquals(listOf(32, 32, 32, 4), batches)
+            assertEquals(1, groups)
+            assertEquals(null, queue.checkForwardTargets(targets.take(2)))
+            assertEquals(5, batches.size)
+        } finally { queue.close() }
+        lateinit var changed: IMSendQueue
+        var calls = 0
+        changed = IMSendQueue(this, { true }, {}, forwardRestriction = {
+            if (++calls == 1) { changed.invalidatePeers(); null } else "blocked"
+        })
+        try {
+            assertEquals("blocked", changed.checkForwardTargets(targets.take(2)))
+            assertEquals(2, calls)
+        } finally { changed.close() }
+    }
+
     @Test fun disconnectedOrBlacklistedDuringCheckNeverDispatchesTheStaleGrant() = runBlocking {
         for (reconnect in listOf(false, true)) {
             var checks = 0

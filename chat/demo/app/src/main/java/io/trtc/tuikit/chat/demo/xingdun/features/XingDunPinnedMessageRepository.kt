@@ -176,7 +176,7 @@ internal object XingDunPinnedMessageRepository {
         return runCatching { gson.fromJson(raw, XingDunPinnedMessage::class.java) }
             .getOrNull()
             ?.takeIf { it.conversationId == conversationID && it.isPinned && it.messageId.isNotBlank() }
-            ?.takeUnless { it.messageId in XingDunC2CDeletionRepository.deletedIDs(context, conversationID) }
+            ?.takeUnless { XingDunMessageDeletionVisibility.isDeleted(conversationID, it.messageId) }
     }
 
     fun isPinned(context: Context, conversationID: String, messageID: String): Boolean =

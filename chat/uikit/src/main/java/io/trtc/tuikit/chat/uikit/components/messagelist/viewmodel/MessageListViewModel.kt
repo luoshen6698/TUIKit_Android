@@ -236,6 +236,7 @@ class MessageListViewModel(
     val translationAtUserNameMessageIds: SharedFlow<String> = _translationAtUserNameMessageIds.asSharedFlow()
 
     private val _auxiliaryTextForwardContent = MutableStateFlow<String?>(null)
+    private var auxiliaryForwardSource: MessageInfo? = null
     val auxiliaryTextForwardContent: StateFlow<String?> = _auxiliaryTextForwardContent.asStateFlow()
 
     val reactionDetailMessage: StateFlow<MessageInfo?> = dialogStateStore.reactionDetailMessage
@@ -554,12 +555,7 @@ class MessageListViewModel(
 
     fun retrySendMessage(message: MessageInfo) {
         val queue = IMSendQueue.current
-        viewModelScope.launch {
-            if ((queue != null || !conversationID.startsWith("c2c_")) && queue?.checkRestriction(conversationID) == null && queue === IMSendQueue.current) retryChecked(message)
-        }
-    }
-
-    private fun retryChecked(message: MessageInfo) {
+        if (queue == null && conversationID.startsWith("c2c_")) return
         if (!message.isSentBySelf || message.status != MessageStatus.SEND_FAIL) return
         val account = V2TIMManager.getInstance().loginUser ?: return
         val receiver = ConversationIDUtil.userIdOrNull(conversationID)
@@ -589,7 +585,7 @@ class MessageListViewModel(
                 })
             },
             stillFailed = { original ->
-                V2TIMManager.getInstance().loginUser == account &&
+                queue === IMSendQueue.current && V2TIMManager.getInstance().loginUser == account &&
                     original.isSelf && original.sender == account &&
                     original.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL &&
                     (if (group != null) original.groupID == group
@@ -621,6 +617,18 @@ class MessageListViewModel(
                     }
                     override fun onError(code: Int, desc: String?) { complete(false) }
                 })
+            },
+            authorize = { complete ->
+                // A lost ACK is not a new send. Only a genuine retry requires a fresh permission check.
+                viewModelScope.launch {
+                    var allowed = false
+                    try {
+                        allowed = queue === IMSendQueue.current && queue?.checkRestriction(conversationID) == null &&
+                            queue === IMSendQueue.current
+                    } finally {
+                        complete(allowed)
+                    }
+                }
             },
             submit = { original, finish ->
                 // Retry the SDK record itself. Rebuilding its payload loses the original
@@ -765,6 +773,7 @@ class MessageListViewModel(
     }
 
     fun clearAuxiliaryTextForward() {
+        auxiliaryForwardSource = null
         _auxiliaryTextForwardContent.value = null
     }
 
@@ -773,15 +782,16 @@ class MessageListViewModel(
         conversationIDList: List<String>,
         completion: CompletionHandler? = null
     ) {
-        viewModelScope.launch {
+        val source = auxiliaryForwardSource
+        if (source == null || text != _auxiliaryTextForwardContent.value) {
+            completion?.onFailure(-1, getLocalizedString(R.string.group_deletion_forward_unavailable))
+            return
+        }
+        withCheckedForwardTargets(listOf(source), conversationIDList, completion) { _, _ ->
             var successCount = 0
             var failureCount = 0
-            val queue = IMSendQueue.current
+            check(source === auxiliaryForwardSource && text == _auxiliaryTextForwardContent.value)
             conversationIDList.forEach { conversationId ->
-                if ((queue == null && conversationId.startsWith("c2c_")) || queue?.checkRestriction(conversationId) != null || queue !== IMSendQueue.current) {
-                    completion?.onFailure(-1, getLocalizedString(R.string.group_deletion_forward_unavailable))
-                    return@launch
-                }
                 val inputStore = MessageInputStore.create(conversationId)
                 val payload = SendMessagePayload.TextSendMessagePayload(text = text)
                 val placeholderMessage = MessageInfo().apply {
@@ -862,6 +872,7 @@ class MessageListViewModel(
     fun forwardAsrText(message: MessageInfo) {
         val asrText = (message.messagePayload as? AudioMessagePayload)?.asrText ?: return
         if (asrText.isNotBlank()) {
+            auxiliaryForwardSource = message
             _auxiliaryTextForwardContent.value = asrText
         }
     }
@@ -1018,6 +1029,7 @@ class MessageListViewModel(
     fun forwardTranslatedText(message: MessageInfo) {
         val translatedText = getTranslatedDisplayText(message) ?: return
         if (translatedText.isNotBlank()) {
+            auxiliaryForwardSource = message
             _auxiliaryTextForwardContent.value = translatedText
         }
     }
@@ -1146,53 +1158,47 @@ class MessageListViewModel(
         dialogStateStore.clearEmojiPicker()
     }
 
-    private val groupForwardSourceSession = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.currentSessionKey()
+    private val forwardSourceSession = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.currentSessionKey()
     fun forwardMessages(
         messageList: List<MessageInfo>,
         conversationIDList: List<String>,
         completion: CompletionHandler? = null
+    ) = withCheckedForwardTargets(messageList, conversationIDList, completion) { checked, session ->
+        performForwardMessages(checked, conversationIDList, completion, session)
+    }
+
+    private fun withCheckedForwardTargets(
+        messageList: List<MessageInfo>,
+        conversationIDList: List<String>,
+        completion: CompletionHandler?,
+        send: (List<MessageInfo>, String) -> Unit,
     ) {
         val queue = IMSendQueue.current
         viewModelScope.launch {
-            for (target in conversationIDList) {
-                val reason = queue?.checkRestriction(target)
-                if (reason != null || queue !== IMSendQueue.current || (queue == null && target.startsWith("c2c_"))) {
-                    completion?.onFailure(-1, reason ?: getLocalizedString(R.string.group_deletion_forward_unavailable))
+            val visibility = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
+            val unavailable = getLocalizedString(R.string.group_deletion_forward_unavailable)
+            try {
+                val session = checkNotNull(visibility.currentSessionKey())
+                check(session == forwardSourceSession)
+                val checked = visibility.messagesForAction(conversationID, messageList)
+                check(checked.size == messageList.size && checked.isNotEmpty())
+                check(queue === IMSendQueue.current && (queue != null || conversationIDList.none { it.startsWith("c2c_") }))
+                val reason = queue?.checkForwardTargets(conversationIDList)
+                if (reason != null || queue !== IMSendQueue.current) {
+                    completion?.onFailure(-1, reason?.takeIf { it.isNotBlank() } ?: unavailable)
                     return@launch
                 }
-            }
-            forwardChecked(messageList, conversationIDList, completion)
+                send(visibility.recheckForForward(conversationID, session, checked), session)
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+            catch (_: Exception) { completion?.onFailure(-1, unavailable) }
         }
-    }
-
-    private fun forwardChecked(messageList: List<MessageInfo>, conversationIDList: List<String>, completion: CompletionHandler?) {
-        if (conversationID.startsWith("group_")) {
-            viewModelScope.launch {
-                try {
-                    val visibility = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
-                    val session = visibility.currentSessionKey() ?: error("Missing authentication instance")
-                    check(session == groupForwardSourceSession) { "Source authentication instance changed" }
-                    val checked = visibility.messagesForAction(conversationID, messageList)
-                    check(checked.size == messageList.size && checked.isNotEmpty() && session == visibility.currentSessionKey())
-                    performForwardMessages(checked, conversationIDList, completion, session)
-                } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-                catch (_: Exception) { completion?.onFailure(-1, getLocalizedString(R.string.group_deletion_forward_unavailable)) }
-            }
-            return
-        }
-        performForwardMessages(messageList, conversationIDList, completion)
     }
 
     private fun performForwardMessages(messageList: List<MessageInfo>, conversationIDList: List<String>, completion: CompletionHandler?,
-                                       sourceSession: String? = null) {
+                                       sourceSession: String) {
         conversationIDList.forEach { tempConversationID ->
             val visibility = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
-            val sourceMessages = if (sourceSession == null) messageList else visibility.redactQuotes(conversationID,
-                messageList.filterNot { visibility.isDeleted(conversationID, it.msgID) })
-            if (sourceSession != null && (sourceSession != visibility.currentSessionKey() || sourceMessages.size != messageList.size)) {
-                completion?.onFailure(-1, getLocalizedString(R.string.group_deletion_forward_unavailable))
-                return@forEach
-            }
+            val sourceMessages = visibility.recheckForForward(conversationID, sourceSession, messageList)
             val sortedMessageList = forwardCoordinator.prepareMessagesForForward(
                 messages = sourceMessages,
                 conversationID = tempConversationID,

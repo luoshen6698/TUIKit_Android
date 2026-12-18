@@ -34,9 +34,13 @@ internal object XingDunMessageDeletionVisibility {
             true
         }
         SearchMessageVisibility.setProvider { conversation, messages -> filterMessages(context, conversation, messages) }
+        SearchMessageVisibility.setDirectActionProvider { conversation, messages ->
+            XingDunC2CDeletionRepository.filterMessages(context.applicationContext, conversation, messages, strict = true)
+        }
     }
     fun isDeleted(conversation: String, id: String) = if (conversation.startsWith("group_"))
-        XingDunGroupDeletionRepository.isHidden(conversation, id) else XingDunC2CDeletionRepository.isDeleted(conversation, id)
+        XingDunGroupDeletionRepository.isHidden(conversation, id) else
+        XingDunC2CDeletionRepository.isDeleted(conversation, id) || XingDunGroupDeletionRepository.isPending(conversation, id)
     suspend fun filterMessages(context: Context, conversation: String, messages: List<MessageInfo>) = if (conversation.startsWith("group_"))
         XingDunGroupDeletionRepository.filterMessages(context, conversation, messages)
         else XingDunC2CDeletionRepository.filterMessages(context, conversation, messages)

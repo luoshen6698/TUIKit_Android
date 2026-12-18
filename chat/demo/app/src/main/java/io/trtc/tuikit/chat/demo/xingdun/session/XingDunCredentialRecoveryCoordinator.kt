@@ -189,7 +189,9 @@ internal object XingDunCredentialRecoveryCoordinator {
         IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
         }, restriction = { conversation ->
-            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversation)
+            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation))
+        }, forwardRestriction = { conversations ->
+            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversations)
         }, groupRestriction = { conversation ->
             groupSendRestriction(conversation, cachedGroup = false)
         }, cachedGroupMemberRestriction = { conversation ->

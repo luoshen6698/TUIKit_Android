@@ -11,11 +11,13 @@ internal class MessageRetryCoordinator {
         stillFailed: (T) -> Boolean,
         verifyHistory: (T, (Boolean) -> Unit) -> Unit,
         submit: (T, () -> Unit) -> Unit,
-        refresh: () -> Unit
+        refresh: () -> Unit,
+        authorize: ((Boolean) -> Unit) -> Unit = { it(true) },
     ) {
         if (key.account.isBlank() || key.conversation.isBlank() || key.id.isBlank()) return
         val reading = Any()
         val checking = Any()
+        val authorizing = Any()
         val sending = Any()
         synchronized(pending) {
             if (pending.containsKey(key)) return
@@ -48,11 +50,23 @@ internal class MessageRetryCoordinator {
                     verifyHistory(original) history@{ canRetry ->
                         synchronized(pending) {
                             if (pending[key] !== checking) return@history
-                            pending[key] = sending
+                            pending[key] = authorizing
                         }
-                        guarded(sending) {
-                            if (canRetry && stillFailed(original)) submit(original) { finish(sending) }
-                            else finish(sending)
+                        guarded(authorizing) checkCloud@{
+                            if (!canRetry || !stillFailed(original)) {
+                                finish(authorizing)
+                                return@checkCloud
+                            }
+                            authorize permission@{ allowed ->
+                                synchronized(pending) {
+                                    if (pending[key] !== authorizing) return@permission
+                                    pending[key] = sending
+                                }
+                                guarded(sending) {
+                                    if (allowed && stillFailed(original)) submit(original) { finish(sending) }
+                                    else finish(sending)
+                                }
+                            }
                         }
                     }
                 }
