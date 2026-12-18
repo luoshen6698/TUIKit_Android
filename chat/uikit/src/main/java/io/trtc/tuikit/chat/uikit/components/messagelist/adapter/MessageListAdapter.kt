@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.adapter
+import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
@@ -115,6 +116,7 @@ class MessageListAdapter internal constructor(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = getItem(position)
+        if (!message.isSentBySelf) MediaTiming.bound(message.msgID, message.messageType.toString())
         when (holder) {
             is MessageViewHolder -> holder.bind(message, position)
             is CustomCellViewHolder -> holder.bind(message)

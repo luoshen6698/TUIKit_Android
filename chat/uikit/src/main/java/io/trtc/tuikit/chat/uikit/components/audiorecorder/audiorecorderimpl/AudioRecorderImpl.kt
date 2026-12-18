@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.audiorecorder.audiorecorderimpl
+import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.os.Looper
 import android.util.Log
 import com.tencent.cloud.tuikit.engine.common.ContextProvider
@@ -37,6 +38,7 @@ class AudioRecorderImpl {
     private val _recordTimeMs = MutableStateFlow(0)
     internal val currentPowerFlow = _currentPower.asStateFlow()
     internal val recordTimeMsFlow = _recordTimeMs.asStateFlow()
+    private var stopStarted: Long? = null
     private var isRecording = false
     private var isCancelRecord = false
     private var audioFilePath: String? = null
@@ -92,6 +94,7 @@ class AudioRecorderImpl {
             onRecordingComplete(AudioRecorderResultCode.ERROR_RECORDING, "", 0)
             return
         }
+        stopStarted = null
         isRecording = true
         isCancelRecord = false
 
@@ -116,6 +119,7 @@ class AudioRecorderImpl {
         Log.i(TAG, "stop record")
         runOnMainThread {
             if (isRecording) {
+                stopStarted = System.nanoTime()
                 recorder?.stopRecord()
                 isRecording = false
             }
@@ -150,6 +154,8 @@ class AudioRecorderImpl {
         recordDuration: Int
     ) {
         runOnMainThread {
+            stopStarted?.let { MediaTiming.record("audio-finalize", it) }
+            stopStarted = null
             val current = this.listener
             this.listener = null
             current?.onCompleted(

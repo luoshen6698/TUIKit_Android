@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
+import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -157,14 +158,14 @@ class MessageInputViewModel(
                     AlbumPickerProcessingMessageStore.remove(conversationID, media.id)
                 },
                 onSendProcessedMedia = { media, path ->
-                    sendAlbumPickerMedia(context, media, path)
+                    enqueueMedia { sendAlbumPickerMedia(context, media, path) }
                 },
                 onSendOriginalMedia = { media ->
                     Log.w(TAG, "AlbumPicker media processing error: id=${media.id}")
                     sendOriginalAlbumPickerMedia(context, media)
                 },
                 onSendText = { text ->
-                    sendTextMessage(context, text, emptyList())
+                    enqueueMedia { withContext(Dispatchers.Main.immediate) { sendTextMessage(context, text, emptyList()) } }
                 },
                 shouldProcessMedia = { media ->
                     isAlbumPickerMediaWithinSizeLimit(context, media)
@@ -176,30 +177,42 @@ class MessageInputViewModel(
         )
     }
 
-    private fun sendAlbumPickerMedia(context: Context, media: AlbumMedia, path: String) {
+    // Serialize local preparation through SDK submission, not through network completion.
+    private var mediaTail: kotlinx.coroutines.Job? = null
+
+    @Synchronized
+    private fun enqueueMedia(block: suspend () -> Unit) {
+        val previous = mediaTail
+        mediaTail = viewModelScope.launch(Dispatchers.IO) {
+            previous?.join()
+            block()
+        }
+    }
+
+    private suspend fun sendAlbumPickerMedia(context: Context, media: AlbumMedia, path: String) {
         if (media.mediaType == AlbumMediaType.VIDEO) {
-            sendVideoMessage(context, path)
+            prepareVideoMessage(context, path)
         } else {
-            sendImageMessage(context, path)
+            prepareImageMessage(context, path)
         }
     }
 
     private fun sendOriginalAlbumPickerMedia(context: Context, media: AlbumMedia) {
-        viewModelScope.launch(Dispatchers.IO) {
+        enqueueMedia {
             val mediaPath = media.mediaPath?.takeIf { it.isNotBlank() }
             if (mediaPath != null) {
                 if (!isAlbumPickerPathWithinSizeLimit(context, media, mediaPath)) {
                     showFileTooLarge(context)
-                    return@launch
+                    return@enqueueMedia
                 }
                 sendAlbumPickerMedia(context, media, mediaPath)
-                return@launch
+                return@enqueueMedia
             }
 
             val uri = media.uri
             if (uri == null) {
                 showSendFailed(context)
-                return@launch
+                return@enqueueMedia
             }
             val resolvedFile = attachmentFileResolver.resolveFileForSend(
                 context = context,
@@ -308,16 +321,22 @@ class MessageInputViewModel(
     }
 
     private fun submitMessage(payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler): Boolean {
+        fun timed(handler: CompletionHandler): CompletionHandler = when (payload) {
+            is SendMessagePayload.ImageSendMessagePayload -> MediaTiming.completion("image", handler)
+            is SendMessagePayload.VideoSendMessagePayload -> MediaTiming.completion("video", handler)
+            is SendMessagePayload.AudioSendMessagePayload -> MediaTiming.completion("audio", handler)
+            else -> handler
+        }
         val queue = sendQueue
         if (queue == null) {
             if (IMSendQueue.current != null || conversationID.startsWith("c2c_")) {
                 callback.onFailure(-1, "Session changed")
                 return false
             }
-            messageInputStore.sendMessage(payload, option, callback)
+            messageInputStore.sendMessage(payload, option, timed(callback))
             return true
         }
-        return queue.submit(conversationID, callback) { messageInputStore.sendMessage(payload, option, it) }
+        return queue.submit(conversationID, callback) { messageInputStore.sendMessage(payload, option, timed(it)) }
     }
 
     fun sendTextMessage(
@@ -393,110 +412,120 @@ class MessageInputViewModel(
     }
 
     fun sendImageMessage(context: Context, filePath: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
-                showSendFailed(context)
-                return@launch
-            }
-            val prepared = OutgoingImagePreparer.prepare(File(filePath), File(context.cacheDir, DOCUMENTS_DIR))
-            if (prepared == null) {
-                showSendFailed(context)
-                return@launch
-            }
-            val path = prepared.file.absolutePath
-            val fileSize = attachmentFileResolver.getFileSize(path)
-            val fileName = attachmentFileResolver.getFileName(path) ?: ""
-            val fileExtension = attachmentFileResolver.getFileExtensionFromUrl(fileName)
-            val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileExtension)
-            if (TextUtils.equals(mimeType, "image/gif")) {
-                if (fileSize > GIF_IMAGE_MAX_SIZE) {
-                    showFileTooLarge(context)
-                    return@launch
-                }
-            } else if (fileSize > IMAGE_MAX_SIZE) {
-                showFileTooLarge(context)
-                return@launch
-            }
-            val payload = SendMessagePayload.ImageSendMessagePayload(
-                imagePath = path,
-                imageWidth = prepared.width,
-                imageHeight = prepared.height
-            )
-            val option = createSendMessageOption(context, payload)
-            withContext(Dispatchers.Main.immediate) {
-                submitMessage(payload, option, object : CompletionHandler {
-                    override fun onSuccess() {}
+        enqueueMedia { prepareImageMessage(context, filePath) }
+    }
 
-                    override fun onFailure(code: Int, desc: String) {
-                        showSendFailed(context)
-                    }
-                })
+    private suspend fun prepareImageMessage(context: Context, filePath: String) {
+        if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
+            showSendFailed(context)
+            return
+        }
+        val imageStart = System.nanoTime()
+        val prepared = OutgoingImagePreparer.prepare(File(filePath), File(context.cacheDir, DOCUMENTS_DIR))
+        MediaTiming.record("image-prepare", imageStart)
+        if (prepared == null) {
+            showSendFailed(context)
+            return
+        }
+        val path = prepared.file.absolutePath
+        val fileSize = attachmentFileResolver.getFileSize(path)
+        val fileName = attachmentFileResolver.getFileName(path) ?: ""
+        val fileExtension = attachmentFileResolver.getFileExtensionFromUrl(fileName)
+        val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileExtension)
+        if (TextUtils.equals(mimeType, "image/gif")) {
+            if (fileSize > GIF_IMAGE_MAX_SIZE) {
+                showFileTooLarge(context)
+                return
             }
+        } else if (fileSize > IMAGE_MAX_SIZE) {
+            showFileTooLarge(context)
+            return
+        }
+        val payload = SendMessagePayload.ImageSendMessagePayload(
+            imagePath = path,
+            imageWidth = prepared.width,
+            imageHeight = prepared.height
+        )
+        val option = createSendMessageOption(context, payload)
+        withContext(Dispatchers.Main.immediate) {
+            submitMessage(payload, option, object : CompletionHandler {
+                override fun onSuccess() {}
+
+                override fun onFailure(code: Int, desc: String) {
+                    showSendFailed(context)
+                }
+            })
         }
     }
 
     fun sendVideoMessage(context: Context, filePath: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
-                showSendFailed(context)
-                return@launch
-            }
-            val fileSize = attachmentFileResolver.getFileSize(filePath)
-            if (fileSize > VIDEO_MAX_SIZE) {
-                showFileTooLarge(context)
-                return@launch
-            }
-            val compatiblePath = try {
-                VideoSendNormalizer.normalize(filePath, File(context.filesDir, "atomicx_data/video"))
-            } catch (error: Exception) {
-                Log.e(TAG, "Video normalization failed: ${error.javaClass.simpleName}")
-                showSendFailed(context)
-                return@launch
-            }
-            val videoFrameInfo = VideoFrameExtractor.extractVideoFrameInfo(compatiblePath)
-            if (videoFrameInfo == null) {
-                Log.e(TAG, "build video message, extract video frame failed.")
-                showSendFailed(context)
-                return@launch
-            }
-            val bitmap = videoFrameInfo.bitmap
-            try {
-                val bitmapWidth = bitmap.width
-                val bitmapHeight = bitmap.height
-                val snapshot = OutgoingJpegCache.write(File(context.filesDir, "atomicx_data/image"), "video-") {
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, it)
-                }
-                if (snapshot == null) {
-                    Log.e(TAG, "build video message, save bitmap failed.")
-                    showSendFailed(context)
-                    return@launch
-                }
-                val payload = SendMessagePayload.VideoSendMessagePayload(
-                    videoFilePath = compatiblePath,
-                    videoType = "mp4",
-                    duration = (videoFrameInfo.durationMs / 1000f).roundToInt(),
-                    snapshotPath = snapshot.absolutePath,
-                    snapshotWidth = bitmapWidth,
-                    snapshotHeight = bitmapHeight
-                )
-                val option = createSendMessageOption(context, payload)
-                // Preparation stays on IO; serialize send-begin with SDK callbacks on Main.
-                withContext(Dispatchers.Main.immediate) {
-                    submitMessage(payload, option, object : CompletionHandler {
-                        override fun onSuccess() {
-                            Log.i(TAG, "send video message success.")
-                        }
+        enqueueMedia { prepareVideoMessage(context, filePath) }
+    }
 
-                        override fun onFailure(code: Int, desc: String) {
-                            Log.e(TAG, "send video message failed, code: $code, desc: $desc.")
-                            showSendFailed(context)
-                        }
-                    })
-                }
-            } finally {
-                if (!bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
+    private suspend fun prepareVideoMessage(context: Context, filePath: String) {
+        if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
+            showSendFailed(context)
+            return
+        }
+        val fileSize = attachmentFileResolver.getFileSize(filePath)
+        if (fileSize > VIDEO_MAX_SIZE) {
+            showFileTooLarge(context)
+            return
+        }
+        val videoStart = System.nanoTime()
+        val compatiblePath = try {
+            VideoSendNormalizer.normalize(filePath, File(context.filesDir, "atomicx_data/video"))
+        } catch (error: Exception) {
+            Log.e(TAG, "Video normalization failed: ${error.javaClass.simpleName}")
+            showSendFailed(context)
+            return
+        }
+        MediaTiming.record("video-normalize", videoStart)
+        val coverStart = System.nanoTime()
+        val videoFrameInfo = VideoFrameExtractor.extractVideoFrameInfo(compatiblePath)
+        if (videoFrameInfo == null) {
+            Log.e(TAG, "build video message, extract video frame failed.")
+            showSendFailed(context)
+            return
+        }
+        val bitmap = videoFrameInfo.bitmap
+        try {
+            val bitmapWidth = bitmap.width
+            val bitmapHeight = bitmap.height
+            val snapshot = OutgoingJpegCache.write(File(context.filesDir, "atomicx_data/image"), "video-") {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, it)
+            }
+            if (snapshot == null) {
+                Log.e(TAG, "build video message, save bitmap failed.")
+                showSendFailed(context)
+                return
+            }
+            MediaTiming.record("video-cover", coverStart)
+            val payload = SendMessagePayload.VideoSendMessagePayload(
+                videoFilePath = compatiblePath,
+                videoType = "mp4",
+                duration = (videoFrameInfo.durationMs / 1000f).roundToInt(),
+                snapshotPath = snapshot.absolutePath,
+                snapshotWidth = bitmapWidth,
+                snapshotHeight = bitmapHeight
+            )
+            val option = createSendMessageOption(context, payload)
+            // Preparation stays on IO; serialize send-begin with SDK callbacks on Main.
+            withContext(Dispatchers.Main.immediate) {
+                submitMessage(payload, option, object : CompletionHandler {
+                    override fun onSuccess() {
+                        Log.i(TAG, "send video message success.")
+                    }
+
+                    override fun onFailure(code: Int, desc: String) {
+                        Log.e(TAG, "send video message failed, code: $code, desc: $desc.")
+                        showSendFailed(context)
+                    }
+                })
+            }
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
             }
         }
     }

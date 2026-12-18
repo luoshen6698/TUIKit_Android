@@ -1,4 +1,6 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.ui
+import io.trtc.tuikit.atomicxcore.api.message.MessageType
+import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.content.res.ColorStateList
 import android.content.Context
 import android.util.AttributeSet
@@ -730,6 +732,11 @@ class MessageListView @JvmOverloads constructor(
             viewModel.messageEvent.collect { event ->
                 when (event) {
                     is MessageEvent.OnReceiveNewMessage -> {
+                        val incoming = event.message
+                        if (!incoming.isSentBySelf && when (incoming.messageType) {
+                            MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO -> true
+                            else -> false
+                        }) MediaTiming.received(incoming.msgID)
                         scheduleDebouncedUnreadClear()
                         val isLatestVisible = locateCoordinator.isLatestMessageCompletelyVisible()
                         if (isLatestVisible) {

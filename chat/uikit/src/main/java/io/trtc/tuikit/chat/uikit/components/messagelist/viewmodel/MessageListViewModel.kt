@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel
+import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.util.Log
@@ -624,10 +625,20 @@ class MessageListViewModel(
             submit = { original, finish ->
                 // Retry the SDK record itself. Rebuilding its payload loses the original
                 // ID, quote and delivery state, and can create a second failed row.
+                val start = System.nanoTime()
+                val kind = when (message.messageType) {
+                    MessageType.IMAGE -> "image"
+                    MessageType.AUDIO -> "audio"
+                    MessageType.VIDEO -> "video"
+                    else -> null
+                }
                 manager.sendMessage(original, receiver, group, original.priority, false, original.offlinePushInfo,
                     object : V2TIMSendCallback<V2TIMMessage> {
-                        override fun onProgress(progress: Int) = Unit
+                        override fun onProgress(progress: Int) {
+                            if (kind != null && progress == 100) MediaTiming.record("$kind-upload-progress100", start)
+                        }
                         override fun onSuccess(value: V2TIMMessage?) {
+                            if (kind != null) MediaTiming.record("$kind-sdk-ack", start)
                             confirmSent()
                             finish()
                         }

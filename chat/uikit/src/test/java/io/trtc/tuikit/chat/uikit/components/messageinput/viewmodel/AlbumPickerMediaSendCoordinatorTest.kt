@@ -20,6 +20,18 @@ class AlbumPickerMediaSendCoordinatorTest {
         onMediaRejected = { events += "reject:${it.id}" }
     )
 
+    @Test fun outOfOrderResultsKeepSelectionOrderAndOriginalFallbackOnce() {
+        val sender = coordinator()
+        val second = media.copy(id = 2uL)
+        sender.onPickConfirm(listOf(media, second), null)
+        sender.onMediaProcessing(second, 1f, true)
+        sender.onMediaProcessing(second, 1f, false)
+        assertEquals(listOf("start:1", "start:2"), events)
+        sender.onMediaProcessing(media, 1f, false)
+        sender.onMediaProcessed()
+        assertEquals(listOf("start:1", "start:2", "finish:1", "send:1", "finish:2", "original:2"), events)
+    }
+
     @Test fun completedMediaCannotRecreateProcessingBubbleWithLateProgress() {
         val sender = coordinator()
         sender.onPickConfirm(listOf(media), null)

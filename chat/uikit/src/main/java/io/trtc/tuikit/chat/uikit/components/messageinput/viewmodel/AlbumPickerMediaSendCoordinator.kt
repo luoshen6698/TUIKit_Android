@@ -14,6 +14,8 @@ internal class AlbumPickerMediaSendCoordinator(
     private val onMediaRejected: (AlbumMedia) -> Unit = {}
 ) : AlbumPickerListener {
     private val pendingMedia = linkedMapOf<ULong, AlbumMedia>()
+    // A completed item waits for earlier selections, including original-file fallback.
+    private val completed = mutableMapOf<ULong, Boolean>()
     private var selectionConfirmed = false
     private var closed = false
     private var pendingText: String? = null
@@ -43,10 +45,10 @@ internal class AlbumPickerMediaSendCoordinator(
         error: Boolean
     ) {
         // Completed/cancelled items must not be reinserted by delayed progress callbacks.
-        if (closed || albumMedia.id !in pendingMedia) return
+        if (closed || albumMedia.id !in pendingMedia || albumMedia.id in completed) return
         pendingMedia[albumMedia.id] = albumMedia
         if (error) {
-            finishMedia(albumMedia, useOriginal = true)
+            markReady(albumMedia, useOriginal = true)
             return
         }
 
@@ -55,7 +57,16 @@ internal class AlbumPickerMediaSendCoordinator(
             return
         }
 
-        finishMedia(albumMedia)
+        markReady(albumMedia, useOriginal = false)
+    }
+
+    private fun markReady(media: AlbumMedia, useOriginal: Boolean) {
+        completed[media.id] = useOriginal
+        while (pendingMedia.isNotEmpty()) {
+            val next = pendingMedia.values.first()
+            val original = completed.remove(next.id) ?: break
+            finishMedia(next, original)
+        }
     }
 
     @Synchronized
@@ -63,7 +74,7 @@ internal class AlbumPickerMediaSendCoordinator(
         if (closed) return
         closed = true
         // The batch is terminal even when an individual 100% callback was not delivered.
-        pendingMedia.values.toList().forEach { finishMedia(it) }
+        pendingMedia.values.toList().forEach { finishMedia(it, completed.remove(it.id) ?: false) }
         val text = pendingText
         pendingText = null
         if (!text.isNullOrEmpty()) {
@@ -77,6 +88,7 @@ internal class AlbumPickerMediaSendCoordinator(
         closed = true
         val cancelledMedia = pendingMedia.values.toList()
         pendingMedia.clear()
+        completed.clear()
         pendingText = null
         cancelledMedia.forEach(onProcessingFinished)
     }
