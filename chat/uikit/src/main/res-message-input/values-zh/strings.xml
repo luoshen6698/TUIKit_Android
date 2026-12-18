@@ -8,6 +8,9 @@
     <string name="message_input_audio_call">语音通话</string>
     <string name="message_input_video_call">视频通话</string>
     <string name="message_input_send_failed">发送失败</string>
+    <string name="message_input_peer_rejected">对方拒收了你的消息。</string>
+    <string name="message_input_friend_required">当前好友关系不允许发送消息，请确认好友关系。</string>
+    <string name="message_input_chat_restricted">当前会话暂时无法发送消息。</string>
     <string name="message_input_cancel">取消</string>
     <string name="message_input_more">更多</string>
     <string name="message_input_back">返回</string>

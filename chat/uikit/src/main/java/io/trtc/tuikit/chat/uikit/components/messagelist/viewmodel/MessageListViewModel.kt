@@ -650,7 +650,19 @@ class MessageListViewModel(
                             confirmSent()
                             finish()
                         }
-                        override fun onError(code: Int, desc: String?) = finish()
+                        override fun onError(code: Int, desc: String?) {
+                            viewModelScope.launch {
+                                if (queue != null && queue === IMSendQueue.current && receiver != null) {
+                                    queue.invalidatePeers()
+                                    val hint = IMSendQueue.rejectionHint(conversationID, code)
+                                    val context = ContextProvider.getApplicationContext()
+                                    if (hint != null && context != null) {
+                                        AtomicToast.show(context, context.getString(hint), style = AtomicToast.Style.WARNING)
+                                    }
+                                }
+                            }
+                            finish()
+                        }
                     })
             },
             refresh = {
@@ -790,6 +802,7 @@ class MessageListViewModel(
         withCheckedForwardTargets(listOf(source), conversationIDList, completion) { _, _ ->
             var successCount = 0
             var failureCount = 0
+            var lastFailure = getLocalizedString(R.string.message_list_forward_failed_tip)
             check(source === auxiliaryForwardSource && text == _auxiliaryTextForwardContent.value)
             conversationIDList.forEach { conversationId ->
                 val inputStore = MessageInputStore.create(conversationId)
@@ -802,25 +815,26 @@ class MessageListViewModel(
                     needReadReceipt = AppBuilderConfig.shouldRequestReadReceipt(conversationId),
                     offlinePushInfo = createOfflinePushInfoForConversation(conversationId, placeholderMessage)
                 )
-                inputStore.sendMessage(payload, option, object : CompletionHandler {
+                inputStore.sendMessage(payload, option, forwardingResult(conversationId, object : CompletionHandler {
                     override fun onSuccess() {
                         successCount++
                         if (successCount + failureCount == conversationIDList.size) {
                             if (failureCount == 0) {
                                 completion?.onSuccess()
                             } else {
-                                completion?.onFailure(-1, "Some messages failed to send")
+                                completion?.onFailure(-1, lastFailure)
                             }
                         }
                     }
 
                     override fun onFailure(code: Int, desc: String) {
                         failureCount++
+                        if (desc.isNotBlank()) lastFailure = desc
                         if (successCount + failureCount == conversationIDList.size) {
                             completion?.onFailure(code, desc)
                         }
                     }
-                })
+                }))
             }
         }
     }
@@ -1194,6 +1208,21 @@ class MessageListViewModel(
         }
     }
 
+    private fun forwardingResult(target: String, completion: CompletionHandler?): CompletionHandler {
+        val queue = IMSendQueue.current
+        return object : CompletionHandler {
+            override fun onSuccess() { completion?.onSuccess() }
+            override fun onFailure(code: Int, desc: String) {
+                viewModelScope.launch {
+                    if (queue !== IMSendQueue.current) return@launch
+                    if (target.startsWith("c2c_")) queue?.invalidatePeers()
+                    val hint = IMSendQueue.rejectionHint(target, code)
+                    completion?.onFailure(code, if (hint == null) desc else getLocalizedString(hint))
+                }
+            }
+        }
+    }
+
     private fun performForwardMessages(messageList: List<MessageInfo>, conversationIDList: List<String>, completion: CompletionHandler?,
                                        sourceSession: String) {
         conversationIDList.forEach { tempConversationID ->
@@ -1229,7 +1258,7 @@ class MessageListViewModel(
                     sendMessageOption = sendMessageOption
                 ),
                 conversationID = tempConversationID,
-                completion = completion
+                completion = forwardingResult(tempConversationID, completion)
             )
         }
     }

@@ -320,7 +320,8 @@ class MessageInputViewModel(
         )
     }
 
-    private fun submitMessage(payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler): Boolean {
+    private fun submitMessage(payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler,
+                              directText: Boolean = false): Boolean {
         fun timed(handler: CompletionHandler): CompletionHandler = when (payload) {
             is SendMessagePayload.ImageSendMessagePayload -> MediaTiming.completion("image", handler)
             is SendMessagePayload.VideoSendMessagePayload -> MediaTiming.completion("video", handler)
@@ -336,7 +337,17 @@ class MessageInputViewModel(
             messageInputStore.sendMessage(payload, option, timed(callback))
             return true
         }
-        return queue.submit(conversationID, callback, payload is SendMessagePayload.TextSendMessagePayload) { messageInputStore.sendMessage(payload, option, timed(it)) }
+        val completion = object : CompletionHandler by callback {
+            override fun onFailure(code: Int, desc: String) {
+                val hint = IMSendQueue.rejectionHint(conversationID, code)
+                val context = ContextProvider.getApplicationContext()
+                if (hint == null || context == null) callback.onFailure(code, desc)
+                else showErrorOnMain(context, context.getString(hint))
+            }
+        }
+        return queue.submit(conversationID, completion, directText && payload is SendMessagePayload.TextSendMessagePayload) {
+            messageInputStore.sendMessage(payload, option, timed(it))
+        }
     }
 
     fun sendTextMessage(
@@ -344,19 +355,20 @@ class MessageInputViewModel(
         text: String,
         mentionList: List<MentionInfo>,
         quotedMessage: MessageInfo? = null,
+        directText: Boolean = false,
         onSuccess: (() -> Unit)? = null,
         onSubmitted: (() -> Unit)? = null,
     ): Boolean {
         var submitted = false
         val synchronous = withAuthorizedQuote(context, quotedMessage) { quote ->
-            submitted = performTextSend(context, text, mentionList, quote, onSuccess)
+            submitted = performTextSend(context, text, mentionList, quote, directText, onSuccess)
             if (submitted) onSubmitted?.invoke()
         }
         return synchronous && submitted
     }
 
     private fun performTextSend(context: Context?, text: String, mentionList: List<MentionInfo>,
-                                quotedMessage: MessageInfo?, onSuccess: (() -> Unit)?): Boolean {
+                                quotedMessage: MessageInfo?, directText: Boolean, onSuccess: (() -> Unit)?): Boolean {
         if (!MentionAllPermissionPolicy.canSend(messageInputConfig.canMentionAll, mentionList)) {
             context?.let { showMentionAllNotAllowed(it) }
             return false
@@ -377,7 +389,7 @@ class MessageInputViewModel(
             override fun onFailure(code: Int, desc: String) {
                 context?.let { showSendFailed(it) }
             }
-        })
+        }, directText = directText && quotedMessage == null && mentionList.isEmpty())
     }
 
     fun sendFaceMessage(

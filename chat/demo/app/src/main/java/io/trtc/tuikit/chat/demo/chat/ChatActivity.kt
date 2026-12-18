@@ -1491,6 +1491,7 @@ class ChatActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         if (::conversationID.isInitialized) getUserID(conversationID)?.let { peer ->
+            IMSendQueue.current?.enterPeer(conversationID)
             io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.observe(this, peer) {
                 peerPresence = it
                 renderPresenceTitle()
@@ -1528,6 +1529,7 @@ class ChatActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        if (::conversationID.isInitialized) IMSendQueue.current?.leavePeer(conversationID)
         if (trackingGroup) {
             trackingGroup = false
             V2TIMManager.getInstance().removeGroupListener(nativePermissions)

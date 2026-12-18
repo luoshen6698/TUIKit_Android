@@ -13,6 +13,29 @@ class XingDunForwardPeerStateTest {
         addProperty("state", value)
     }
 
+    @Test fun onlyAnExplicitActiveIntegerWindowIsReusable() = runBlocking {
+        for (request in listOf(true, false)) {
+            for (status in listOf("active", "deactivated", "unavailable")) {
+                val answer = XingDunForwardPeerState.single("QA", request) { body ->
+                    assertEquals(if (request) mapOf("peer_user_id" to "QA", "send_window" to 1)
+                        else mapOf("peer_user_id" to "QA"), body)
+                    state("QA", status).apply { addProperty("send_window_ms", 5000) }
+                }
+                assertEquals(status, answer.state)
+                assertEquals(if (request && status == "active") 5000L else null, answer.windowMillis)
+            }
+        }
+        assertNull(XingDunForwardPeerState.single("QA", true) { state("QA") }.windowMillis)
+        for (raw in listOf("0", "-1", "1.0", "1e3", "5001", "99999999999999999999", "null", "true", "\"1\"", "[1]")) {
+            assertTrue(runCatching {
+                XingDunForwardPeerState.single("QA", true) {
+                    state("QA").apply { add("send_window_ms", com.google.gson.JsonParser.parseString(raw)) }
+                }
+            }.isFailure)
+        }
+        assertTrue(runCatching { XingDunForwardPeerState.single("QA", true) { state("other") } }.isFailure)
+    }
+
     @Test fun oneExplicitSelectionOneReadAndNoReusableGrant() = runBlocking {
         val targets = (1..32).map { "QA$it" }
         var calls = 0

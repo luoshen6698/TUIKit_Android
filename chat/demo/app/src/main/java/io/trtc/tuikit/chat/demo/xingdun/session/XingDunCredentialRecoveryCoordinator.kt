@@ -9,6 +9,7 @@ import android.os.Build
 import android.widget.Toast
 import android.os.SystemClock
 import com.tencent.imsdk.v2.V2TIMUserStatus
+import com.tencent.imsdk.v2.V2TIMUserFullInfo
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.util.Log
@@ -18,11 +19,13 @@ import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.qcloud.tuicore.TUILogin
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.atomicxcore.api.contact.ContactStore
 import io.trtc.tuikit.atomicxcore.api.login.LoginListener
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallSessionInitializer
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunLaunchActivity
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupRecoveryPolicy
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
@@ -113,12 +116,17 @@ internal object XingDunCredentialRecoveryCoordinator {
         watchdog = scope.launch {
             while (foreground) {
                 delay(30_000)
-                if (checkConnection()) IMSendQueue.current?.resume()
+                if (checkConnection()) IMSendQueue.current?.wakeWaitingSends()
             }
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                val sender = this
+                scope.launch { if (networkCallback === sender) IMSendQueue.current?.invalidatePeers() }
+            }
+
             override fun onAvailable(network: Network) {
                 val sender = this
                 scope.launch {
@@ -162,6 +170,9 @@ internal object XingDunCredentialRecoveryCoordinator {
         override fun onBlackListDeleted(ids: List<String>?) = changed()
         override fun onFriendListAdded(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) = changed()
         override fun onFriendListDeleted(ids: List<String>?) = changed()
+        override fun onFriendInfoChanged(users: List<com.tencent.imsdk.v2.V2TIMFriendInfo>?) {
+            scope.launch { users.orEmpty().forEach { IMSendQueue.current?.peerProfileChanged(it.userID) } }
+        }
     }
 
     private suspend fun groupSendRestriction(conversation: String, cachedGroup: Boolean): String? {
@@ -189,9 +200,16 @@ internal object XingDunCredentialRecoveryCoordinator {
         IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
         }, restriction = { conversation ->
-            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation))
+            XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation)).reason
+        }, textRestriction = { conversation ->
+            XingDunC2CDeletionRepository.sendRestriction(appContext, listOf(conversation), requestWindow = true)
+        }, eligiblePeer = { conversation ->
+            val id = conversation.removePrefix("c2c_")
+            val contacts = ContactStore.shared.state
+            foreground && ownsSession() && contacts.blackList.value.none { it.userID == id } &&
+                contacts.friendList.value.any { it.userID == id }
         }, forwardRestriction = { conversations ->
-            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversations)
+            XingDunC2CDeletionRepository.sendRestriction(appContext, conversations).reason
         }, groupRestriction = { conversation ->
             groupSendRestriction(conversation, cachedGroup = false)
         }, cachedGroupMemberRestriction = { conversation ->
@@ -204,6 +222,10 @@ internal object XingDunCredentialRecoveryCoordinator {
         V2TIMManager.getFriendshipManager().addFriendListener(friendListener)
         observeLogin()
         val listener = object : V2TIMSDKListener() {
+            override fun onSelfInfoUpdated(info: V2TIMUserFullInfo?) = dispatch { IMSendQueue.current?.invalidatePeers() }
+            override fun onUserInfoChanged(list: MutableList<V2TIMUserFullInfo>?) = dispatch {
+                list.orEmpty().forEach { IMSendQueue.current?.peerProfileChanged(it.userID) }
+            }
             override fun onUserSigExpired() = dispatch { requireLogin("usersig_callback") }
             override fun onKickedOffline() = dispatch { XingDunCredentialRecoveryCoordinator.onKickedOffline() }
             override fun onConnecting() = update(false, connecting = true)
@@ -293,6 +315,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     fun onAppBackground() {
         foreground = false
+        IMSendQueue.current?.invalidatePeers()
         stopWatchdog()
         cancelTransportRetry()
         scheduledRefreshJob?.cancel()

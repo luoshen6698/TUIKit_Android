@@ -78,6 +78,7 @@ internal class MessageInputTextController(
                 text = text,
                 mentionList = mentionList,
                 quotedMessage = quotedMessage,
+                directText = quotedMessage == null && mentionList.isEmpty(),
                 onSuccess = {
                     if (viewModelProvider()?.conversationID?.startsWith("group_") != true ||
                         (isCoordinatorInitialized() && currentState().overlay.quoteMessage?.messageId == quotedMessage?.msgID)) clearQuote()

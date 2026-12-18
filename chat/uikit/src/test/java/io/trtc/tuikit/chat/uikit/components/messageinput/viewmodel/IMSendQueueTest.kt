@@ -7,6 +7,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +16,187 @@ class IMSendQueueTest {
         val results = mutableListOf<Int>()
         override fun onSuccess() { results += 0 }
         override fun onFailure(code: Int, desc: String) { results += code }
+    }
+
+    private suspend fun IMSendQueue.direct(peer: String = "c2c_qa", text: Boolean = true, code: Int = 0): Int {
+        val callback = Callback()
+        submit(peer, callback, text) { if (code == 0) it.onSuccess() else it.onFailure(code, "") }
+        withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+        return callback.results.single()
+    }
+
+    @Test fun foregroundWindowIsBoundedByRequestStartAndNeverSlides() = runBlocking {
+        for (duration in listOf(null, 5000L)) {
+            var now = 10L
+            var reads = 0
+            val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { now }, eligiblePeer = { true },
+                textRestriction = { reads++; now += 40; IMSendQueue.PeerCheck(null, duration) })
+            try {
+                queue.enterPeer("c2c_qa")
+                repeat(10) {
+                    assertEquals(0, queue.direct())
+                    queue.wakeWaitingSends()
+                    now += 200
+                }
+                assertEquals(if (duration == null) 10 else 1, reads)
+                now = 5009L
+                assertEquals(0, queue.direct())
+                assertEquals(if (duration == null) 11 else 1, reads)
+                now = 5010L
+                assertEquals(0, queue.direct())
+                assertEquals(if (duration == null) 12 else 2, reads)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun newLoginCannotUsePreviousLoginWindowEvenWithTheSamePeer() = runBlocking {
+        var checks = 0
+        repeat(2) {
+            val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 20L }, eligiblePeer = { true },
+                textRestriction = { checks++; IMSendQueue.PeerCheck(if (checks == 1) null else "unavailable", 4000) })
+            try {
+                queue.enterPeer("c2c_qa")
+                assertEquals(if (it == 0) 0 else -1, queue.direct())
+            } finally { queue.close() }
+        }
+        assertEquals(2, checks)
+    }
+
+    @Test fun attachmentRetryForwardPauseAndRelationshipChangesNeverInheritAWindow() = runBlocking {
+        var trusted = true
+        var checks = 0
+        var grants = 0
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 1L }, eligiblePeer = { trusted },
+            restriction = { checks++; null }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
+        try {
+            queue.enterPeer("c2c_qa")
+            assertEquals(0, queue.direct())
+            queue.peerProfileChanged("other")
+            assertEquals(0, queue.direct())
+            assertEquals(1, grants)
+            for (invalidate in listOf<() -> Unit>({ queue.peerProfileChanged("qa") }, { queue.invalidatePeers() },
+                { queue.resume() }, { queue.leavePeer("c2c_qa"); queue.enterPeer("c2c_qa") })) {
+                val before = grants
+                invalidate()
+                assertEquals(0, queue.direct())
+                assertEquals(before + 1, grants)
+            }
+            assertEquals(0, queue.direct(text = false))
+            assertEquals(0, queue.direct())
+            assertNull(queue.checkRestriction("c2c_qa"))
+            assertEquals(0, queue.direct())
+            assertNull(queue.checkForwardTargets(listOf("c2c_qa")))
+            assertEquals(0, queue.direct())
+            assertEquals(0, queue.direct(peer = "c2c_else"))
+            trusted = false
+            assertEquals(0, queue.direct())
+            queue.leavePeer("c2c_qa")
+            trusted = true
+            assertEquals(0, queue.direct())
+            assertEquals(6, checks)
+            assertEquals(8, grants)
+        } finally { queue.close() }
+    }
+
+    @Test fun slowOrRevokedResponseNeverDispatchesWithoutNewAuthority() = runBlocking {
+        for (changed in listOf(true, false)) {
+            var now = 50L
+            var sends = 0
+            val gate = CompletableDeferred<IMSendQueue.PeerCheck>()
+            val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { now }, eligiblePeer = { true },
+                restriction = { "deactivated" }, textRestriction = { gate.await() })
+            try {
+                queue.enterPeer("c2c_qa")
+                val callback = Callback()
+                queue.submit("c2c_qa", callback, true) { sends++; it.onSuccess() }
+                yield()
+                if (changed) queue.peerProfileChanged("qa") else now += 5000
+                gate.complete(IMSendQueue.PeerCheck(null, 5000))
+                withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+                assertEquals(0, sends)
+                assertTrue(callback.results.single() != 0)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun offlineAndAuthenticationReplaysCannotSeedANewGrant() = runBlocking {
+        var online = false
+        var checks = 0
+        var grants = 0
+        var attempts = 0
+        lateinit var queue: IMSendQueue
+        queue = IMSendQueue(this, { online }, { queue.resume() }, elapsedMillis = { 20L }, eligiblePeer = { true },
+            restriction = { checks++; null }, textRestriction = { grants++; IMSendQueue.PeerCheck(null, 5000L) })
+        try {
+            val callback = Callback()
+            queue.enterPeer("c2c_qa")
+            repeat(3) { queue.submit("c2c_qa", callback, true) { it.onSuccess() } }
+            yield()
+            online = true
+            queue.resume()
+            withTimeout(1500) { while (callback.results.size < 3) yield() }
+            assertEquals(3, checks)
+            assertEquals(0, grants)
+            queue.submit("c2c_qa", callback, true) {
+                if (++attempts == 1) it.onFailure(6014, "") else it.onSuccess()
+            }
+            withTimeout(1500) { while (callback.results.size < 4) yield() }
+            assertEquals(4, checks)
+            assertEquals(1, grants)
+            assertEquals(0, queue.direct())
+            assertEquals(2, grants)
+        } finally { queue.close() }
+    }
+
+    @Test fun explicitRejectionsCannotRetryOrReuseAnActiveGrant() = runBlocking {
+        var checks = 0
+        val queue = IMSendQueue(this, { true }, { error("unexpected recovery") }, elapsedMillis = { 1L },
+            eligiblePeer = { true }, textRestriction = { checks++; IMSendQueue.PeerCheck(null, 5000L) })
+        try {
+            queue.enterPeer("c2c_qa")
+            for (code in listOf(20003, 20006, 20007, 20009, 20010, 20011, 20012)) {
+                assertTrue(IMSendQueue.rejectionHint("c2c_qa", code) != null)
+                assertNull(IMSendQueue.rejectionHint("group_x", code))
+                val before = checks
+                assertEquals(code, queue.direct(code = code))
+                assertEquals(before + 1, checks)
+            }
+        } finally { queue.close() }
+    }
+
+    @Test fun profileChangesDuringManualRetryOrForwardCannotLetAStaleResultThrough() = runBlocking {
+        for (batch in listOf(false, true)) {
+            for (denied in listOf(false, true)) {
+                var reads = 0
+                lateinit var queue: IMSendQueue
+                fun read(): String? {
+                    if (++reads == 1) {
+                        queue.peerProfileChanged("qa")
+                        return if (denied) "deactivated" else null
+                    }
+                    return "unavailable"
+                }
+                queue = IMSendQueue(this, { true }, {}, restriction = { read() }, forwardRestriction = { read() })
+                try {
+                    queue.enterPeer("c2c_another")
+                    val result = if (batch) queue.checkForwardTargets(listOf("c2c_another", "c2c_qa"))
+                        else queue.checkRestriction("c2c_qa")
+                    assertEquals(if (denied) "deactivated" else "unavailable", result)
+                    assertEquals(if (denied) 1 else 2, reads)
+                } finally { queue.close() }
+            }
+        }
+    }
+
+    @Test fun invalidationBetweenPreflightAndSdkStopsDispatch() = runBlocking {
+        lateinit var queue: IMSendQueue
+        queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 1L }, eligiblePeer = { true },
+            timing = { phase, _ -> if (phase == "preflight") queue.invalidatePeers() },
+            textRestriction = { IMSendQueue.PeerCheck(null, 5000L) })
+        try {
+            queue.enterPeer("c2c_qa")
+            assertEquals(-1, queue.direct())
+        } finally { queue.close() }
     }
 
     @Test fun textBurstChecksOnceOnlyForAlreadyQueuedMessages() = runBlocking {

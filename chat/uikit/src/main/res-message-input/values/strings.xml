@@ -8,6 +8,9 @@
     <string name="message_input_audio_call">Audio Call</string>
     <string name="message_input_video_call">Video Call</string>
     <string name="message_input_send_failed">Failed to send</string>
+    <string name="message_input_peer_rejected">This recipient is not accepting your messages.</string>
+    <string name="message_input_friend_required">Check that you are still friends before sending.</string>
+    <string name="message_input_chat_restricted">You cannot send messages in this chat right now.</string>
     <string name="message_input_cancel">Cancel</string>
     <string name="message_input_more">More</string>
     <string name="message_input_back">Back</string>

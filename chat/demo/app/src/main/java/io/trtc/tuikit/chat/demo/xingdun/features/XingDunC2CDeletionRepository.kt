@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 
 /** Only server-confirmed C2C tombstones are persisted here; group/auto-delete state is separate. */
@@ -26,27 +27,32 @@ internal object XingDunC2CDeletionRepository {
         }
     }
 
-    suspend fun sendRestriction(context: Context, conversations: List<String>): String? {
+    suspend fun sendRestriction(context: Context, conversations: List<String>, requestWindow: Boolean = false): IMSendQueue.PeerCheck {
         val owner = XingDunSessionManager.currentUiSession()
-        val state = try {
+        val result = try {
             checkNotNull(owner)
             withContext(Dispatchers.IO) {
                 val ids = conversations.map { requireNotNull(XingDunC2CDeletionPolicy.peer(it, owner.timUserId)) }
                 val session = XingDunSessionManager.currentSession() ?: error("Missing session")
                 check(owner == XingDunSessionManager.currentUiSession() && session.timUserId == owner.timUserId &&
                     session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
-                XingDunForwardPeerState.check(ids) { body ->
+                val read: suspend (Map<String, Any>) -> JsonObject = { body ->
                     check(owner == XingDunSessionManager.currentUiSession())
                     XingDunSessionManager.apiClient().post(session, "message/c2cPeerState", body, JsonObject::class.java)
                 }
+                if (requestWindow) XingDunForwardPeerState.single(ids.single(), true, read)
+                else XingDunForwardPeerState.Peer(XingDunForwardPeerState.check(ids, read))
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
-        if (owner != null && owner == XingDunSessionManager.currentUiSession() && state == "active") return null
-        val reason = context.getString(if (state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
+        if (owner == null || owner != XingDunSessionManager.currentUiSession()) {
+            return IMSendQueue.PeerCheck(context.getString(io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable))
+        }
+        if (result?.state == "active") return IMSendQueue.PeerCheck(null, result.windowMillis)
+        val reason = context.getString(if (result?.state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
             else io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable)
         android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
-        return reason
+        return IMSendQueue.PeerCheck(reason)
     }
 
     fun isDeleted(conversationID: String, messageID: String): Boolean = applicationContext
