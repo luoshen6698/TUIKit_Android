@@ -26,6 +26,27 @@ internal object XingDunC2CDeletionRepository {
         }
     }
 
+    suspend fun sendRestriction(context: Context, conversationID: String): String? {
+        val owner = accountKey()
+        val state = try {
+            withContext(Dispatchers.IO) {
+                val session = XingDunSessionManager.currentSession() ?: error("Missing session")
+                val id = peer(conversationID)
+                val response = XingDunSessionManager.apiClient().post<JsonObject>(
+                    session, "message/c2cPeerState", mapOf("peer_user_id" to id), JsonObject::class.java,
+                )
+                check(response.get("peer_user_id").asString == id)
+                response.get("state").asString
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+        if (owner != null && owner == accountKey() && state == "active") return null
+        val reason = context.getString(if (state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
+            else io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable)
+        android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
+        return reason
+    }
+
     fun isDeleted(conversationID: String, messageID: String): Boolean = applicationContext
         ?.let { messageID in deletedIDs(it, conversationID) } == true
 

@@ -1,6 +1,9 @@
 package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
 
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.atomicxcore.api.message.MessageInputStore
+import io.trtc.tuikit.atomicxcore.api.message.SendMessagePayload
+import io.trtc.tuikit.atomicxcore.api.message.SendMessageOption
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,11 +20,17 @@ class IMSendQueue(
     private val ready: () -> Boolean,
     private val recover: (Int) -> Unit,
     private val timeoutMillis: Long = 120_000,
+    private val restriction: suspend (String) -> String? = { null },
     private val onWaiting: () -> Unit = {},
 ) {
     companion object {
         @Volatile var current: IMSendQueue? = null
             private set
+
+        fun sendChecked(conversation: String, payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler) {
+            val queue = current ?: return callback.onFailure(-1, "Session unavailable")
+            queue.submit(conversation, callback) { MessageInputStore.create(conversation).sendMessage(payload, option, it) }
+        }
 
         fun bind(queue: IMSendQueue?) {
             current?.close()
@@ -35,6 +44,9 @@ class IMSendQueue(
     private val tails = mutableMapOf<String, Job>()
     private var pending = 0
     private var waitingNotified = false
+
+    suspend fun checkRestriction(conversation: String): String? =
+        if (conversation.startsWith("c2c_")) restriction(conversation) else null
 
     fun checkConnection() { if (lifetime.isActive) ready() }
     fun resume() {
@@ -68,14 +80,14 @@ class IMSendQueue(
                     }
                     canSend
                 }
-                val first = attempt(send)
+                val first = attempt(conversation, send)
                 if (first.code in AUTH_FAILURES) {
                     val revision = changes.value
                     recover(first.code)
                     // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
                     if (first.code != KICKED) {
                         changes.first { it != revision && ready() }
-                        val retry = attempt(send)
+                        val retry = attempt(conversation, send)
                         if (retry.code in AUTH_FAILURES) recover(retry.code)
                         return@withTimeoutOrNull retry
                     }
@@ -95,7 +107,8 @@ class IMSendQueue(
         return true
     }
 
-    private suspend fun attempt(send: (CompletionHandler) -> Unit): Result {
+    private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit): Result {
+        checkRestriction(conversation)?.let { return Result(-1, it) }
         val reply = CompletableDeferred<Result>()
         try {
             send(object : CompletionHandler {

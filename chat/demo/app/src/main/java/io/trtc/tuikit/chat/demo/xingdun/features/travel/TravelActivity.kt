@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features.travel
 
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.app.DatePickerDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import io.trtc.tuikit.chat.app.R
@@ -217,7 +218,7 @@ class TravelActivity : BaseActivity() {
     private fun sendPlan(conversation:String,text:String) {
         if(busy || shareScope!=accountScope())return
         busy=true;enable(root,false)
-        MessageInputStore.create(conversation).sendMessage(SendMessagePayload.TextSendMessagePayload(text),SendMessageOption(),object:CompletionHandler {
+        IMSendQueue.sendChecked(conversation, SendMessagePayload.TextSendMessagePayload(text),SendMessageOption(),object:CompletionHandler {
             override fun onSuccess()=runOnUiThread {busy=false;enable(root,true);pendingShare=null;toast(R.string.plan_sent);ChatActivity.start(this@TravelActivity,conversation)}
             override fun onFailure(code:Int,desc:String)=runOnUiThread {busy=false;enable(root,true);toast(R.string.plan_send_failed)}
         })

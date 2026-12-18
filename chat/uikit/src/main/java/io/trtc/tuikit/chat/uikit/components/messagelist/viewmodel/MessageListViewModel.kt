@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -551,6 +552,13 @@ class MessageListViewModel(
     }
 
     fun retrySendMessage(message: MessageInfo) {
+        val queue = IMSendQueue.current
+        viewModelScope.launch {
+            if ((queue != null || !conversationID.startsWith("c2c_")) && queue?.checkRestriction(conversationID) == null && queue === IMSendQueue.current) retryChecked(message)
+        }
+    }
+
+    private fun retryChecked(message: MessageInfo) {
         if (!message.isSentBySelf || message.status != MessageStatus.SEND_FAIL) return
         val account = V2TIMManager.getInstance().loginUser ?: return
         val receiver = ConversationIDUtil.userIdOrNull(conversationID)
@@ -757,7 +765,12 @@ class MessageListViewModel(
         viewModelScope.launch {
             var successCount = 0
             var failureCount = 0
+            val queue = IMSendQueue.current
             conversationIDList.forEach { conversationId ->
+                if ((queue == null && conversationId.startsWith("c2c_")) || queue?.checkRestriction(conversationId) != null || queue !== IMSendQueue.current) {
+                    completion?.onFailure(-1, getLocalizedString(R.string.group_deletion_forward_unavailable))
+                    return@launch
+                }
                 val inputStore = MessageInputStore.create(conversationId)
                 val payload = SendMessagePayload.TextSendMessagePayload(text = text)
                 val placeholderMessage = MessageInfo().apply {
@@ -1128,6 +1141,20 @@ class MessageListViewModel(
         conversationIDList: List<String>,
         completion: CompletionHandler? = null
     ) {
+        val queue = IMSendQueue.current
+        viewModelScope.launch {
+            for (target in conversationIDList) {
+                val reason = queue?.checkRestriction(target)
+                if (reason != null || queue !== IMSendQueue.current || (queue == null && target.startsWith("c2c_"))) {
+                    completion?.onFailure(-1, reason ?: getLocalizedString(R.string.group_deletion_forward_unavailable))
+                    return@launch
+                }
+            }
+            forwardChecked(messageList, conversationIDList, completion)
+        }
+    }
+
+    private fun forwardChecked(messageList: List<MessageInfo>, conversationIDList: List<String>, completion: CompletionHandler?) {
         if (conversationID.startsWith("group_")) {
             viewModelScope.launch {
                 try {

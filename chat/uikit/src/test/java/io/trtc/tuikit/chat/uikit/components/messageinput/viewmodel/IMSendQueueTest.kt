@@ -17,6 +17,29 @@ class IMSendQueueTest {
         override fun onFailure(code: Int, desc: String) { results += code }
     }
 
+    @Test fun checkPeerAfterReconnectBeforeEverySubmission() = runBlocking {
+        var online = false
+        var retired = false
+        val queue = IMSendQueue(this, { online }, {}, restriction = {
+            if (retired) "deactivated" else null
+        })
+        val results = Callback()
+        var sent = 0
+        try {
+            repeat(3) { queue.submit("c2c_bob", results) { sent++; it.onSuccess() } }
+            yield()
+            retired = true
+            online = true
+            queue.resume()
+            withTimeout(2000) { while (results.results.size < 3) yield() }
+            assertEquals(0, sent)
+            assertEquals(listOf(-1, -1, -1), results.results)
+            queue.submit("group_qa", results) { sent++; it.onSuccess() }
+            withTimeout(2000) { while (results.results.size < 4) yield() }
+            assertEquals(1, sent)
+        } finally { queue.close() }
+    }
+
     @Test fun offlineMessagesWaitForConfirmationThenDrainInOrderOnce() = runBlocking {
         var ready = false
         var notices = 0

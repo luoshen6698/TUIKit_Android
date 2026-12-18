@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.chat
 
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -1230,7 +1231,7 @@ class ChatActivity : BaseActivity() {
                 avatar.takeIf(String::isNotEmpty)?.let { addProperty("avatar", it) }
             })
         }.toString()
-        MessageInputStore.create(conversationID).sendMessage(
+        IMSendQueue.sendChecked(conversationID,
             SendMessagePayload.CustomSendMessagePayload(payload, CONTACT_CARD_TYPE, ""),
             SendMessageOption(),
             object : CompletionHandler {

@@ -160,6 +160,8 @@ internal object XingDunCredentialRecoveryCoordinator {
         health = XingDunIMConnectionHealth()
         IMSendQueue.bind(IMSendQueue(scope, ::checkConnection, recover = { code ->
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
+        }, restriction = { conversation ->
+            io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversation)
         }, onWaiting = {
             Toast.makeText(appContext, R.string.xingdun_im_disconnected_notice, Toast.LENGTH_SHORT).show()
         }))

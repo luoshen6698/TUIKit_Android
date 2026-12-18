@@ -310,7 +310,7 @@ class MessageInputViewModel(
     private fun submitMessage(payload: SendMessagePayload, option: SendMessageOption, callback: CompletionHandler): Boolean {
         val queue = sendQueue
         if (queue == null) {
-            if (IMSendQueue.current != null) {
+            if (IMSendQueue.current != null || conversationID.startsWith("c2c_")) {
                 callback.onFailure(-1, "Session changed")
                 return false
             }

@@ -1461,4 +1461,6 @@
     <string name="xuyinfang_legal_source">Xuyinfang · Android · Simplified Chinese</string>
     <string name="xingdun_registration_code_requested">If this number is available, a registration code will arrive within 5 minutes.</string>
     <string name="xingdun_registration_policy_unavailable">Could not load registration options for this enterprise.</string>
+    <string name="xd_peer_deactivated">This account has been deactivated. Messages cannot be sent.</string>
+    <string name="xd_peer_unavailable">Cannot verify this account. Please try again.</string>
 </resources>

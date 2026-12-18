@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.Dialog
@@ -5962,7 +5963,7 @@ open class XingDunFeatureActivity : BaseActivity() {
     }
 
     private fun forwardFavoriteText(conversationID: String, text: String) {
-        MessageInputStore.create(conversationID).sendMessage(
+        IMSendQueue.sendChecked(conversationID,
             SendMessagePayload.TextSendMessagePayload(text),
             SendMessageOption(),
             object : CompletionHandler {

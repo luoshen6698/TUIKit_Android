@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -616,7 +617,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
         val openConversation = {
             ChatActivity.start(this@XingDunVerificationMessagesActivity, conversationID)
         }
-        MessageInputStore.create(conversationID).sendMessage(
+        IMSendQueue.sendChecked(conversationID,
             SendMessagePayload.TextSendMessagePayload(getString(R.string.xingdun_friend_accepted_auto_message)),
             SendMessageOption(),
             object : CompletionHandler {

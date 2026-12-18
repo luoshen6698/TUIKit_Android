@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -907,7 +908,7 @@ class XingDunContactDetailActivity : BaseActivity() {
         val remaining = AtomicInteger(conversationIDs.size)
         val failures = AtomicInteger(0)
         conversationIDs.forEach { conversationID ->
-            MessageInputStore.create(conversationID).sendMessage(
+            IMSendQueue.sendChecked(conversationID,
                 SendMessagePayload.CustomSendMessagePayload(payload, CONTACT_CARD_TYPE, ""),
                 SendMessageOption(),
                 object : CompletionHandler {
