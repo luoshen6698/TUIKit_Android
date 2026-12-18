@@ -7,6 +7,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class XingDunPinnedMessagePolicyTest {
+    @Test fun `unrelated checks never reload pins even when a batch repeats a verified pin`() {
+        val state = XingDunGroupDeletionVisibilityState()
+        var reads = 0
+        val pins = setOf("first", "second")
+        repeat(100) { i ->
+            assertTrue(state.checked("a", setOf("ordinary-$i"), watchedIDs = pins) { reads++ })
+        }
+        assertEquals(0, reads)
+        assertTrue(state.checked("a", pins, watchedIDs = pins) { reads++ })
+        assertEquals(1, reads)
+        assertTrue(state.checked("a", pins + "unrelated", watchedIDs = pins) { reads++ })
+        assertFalse(state.checked("a", pins, watchedIDs = pins) { reads++ })
+        assertEquals(1, reads)
+    }
+
+    @Test fun `pending deletion release refreshes even when the held pin is filtered from cache`() {
+        var now = 0L
+        val state = XingDunGroupDeletionVisibilityState { now }
+        val pin = setOf("pin")
+        state.checked("a", pin)
+        state.hold("a", pin)
+        var reads = 0
+        now = 11_001L
+        state.checked("a", pin, requestStartedAt = 9_000) { reads++ }
+        state.checked("another", pin) { reads++ }
+        assertEquals(0, reads)
+        assertTrue(state.isPending("a", "pin"))
+        state.checked("a", pin) { reads++ }
+        assertEquals(1, reads)
+        assertFalse(state.isPending("a", "pin"))
+        assertFalse(state.canDisplay("a", "pin", deleted = true, ownSending = false, ownFailed = false))
+    }
+
     @Test fun `pin permissions match iOS and server policy`() {
         assertTrue(XingDunPinnedMessagePolicy.canManage("member", false, 1))
         assertTrue(XingDunPinnedMessagePolicy.canManage("owner", false, 2))

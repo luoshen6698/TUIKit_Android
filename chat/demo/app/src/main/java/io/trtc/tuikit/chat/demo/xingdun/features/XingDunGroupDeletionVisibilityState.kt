@@ -8,13 +8,27 @@ internal class XingDunGroupDeletionVisibilityState(private val clock: () -> Long
     private val liveSending = ConcurrentHashMap<String, MutableSet<String>>()
     private val pending = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
 
-    fun checked(scope: String, ids: Set<String>, requestStartedAt: Long = clock()): Boolean {
-        var changed = checked.getOrPut(scope) { ConcurrentHashMap.newKeySet() }.addAll(ids)
-        // A pre-commit negative reply, or any failed read, must never release a hinted target.
+    fun checked(
+        scope: String, ids: Set<String>, requestStartedAt: Long = clock(),
+        watchedIDs: Set<String> = emptySet(), onWatchedChange: () -> Unit = {},
+    ): Boolean {
+        val verified = checked.getOrPut(scope) { ConcurrentHashMap.newKeySet() }
+        var changed = false
+        var refresh = false
         ids.forEach { id ->
+            if (verified.add(id)) {
+                changed = true
+                if (id in watchedIDs) refresh = true
+            }
+            // A hint can temporarily remove a pin from the cache. Recheck it on release
+            // even when it no longer appears amongst the currently visible pin IDs.
             val deadline = pending[scope]?.get(id)
-            if (deadline != null && requestStartedAt >= deadline && pending[scope]?.remove(id, deadline) == true) changed = true
+            if (deadline != null && requestStartedAt >= deadline && pending[scope]?.remove(id, deadline) == true) {
+                changed = true
+                refresh = true
+            }
         }
+        if (refresh) onWatchedChange()
         return changed
     }
     fun isChecked(scope: String, id: String) = id in checked[scope].orEmpty()

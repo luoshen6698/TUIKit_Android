@@ -80,10 +80,12 @@ internal object XingDunGroupDeletionRepository {
         val requestStartedAt = System.currentTimeMillis()
         val deleted = withTimeoutOrNull(12_000) { requests(context).check(group, ids) } ?: throw IOException("Deletion lookup unavailable")
         check(key == scopeKey(conversationID)) { "Authentication instance changed" }
-        val changed = visibility.checked(key, ids, requestStartedAt)
+        val changed = visibility.checked(key, ids, requestStartedAt,
+            watchedIDs = XingDunPinnedMessageRepository.cachedIDs(conversationID)) {
+            XingDunPinnedMessageRepository.onGroupVisibilityChanged(conversationID)
+        }
         if (changed) {
             XingDunConversationPreviewResolver.invalidateResolved()
-            XingDunPinnedMessageRepository.onGroupVisibilityChanged(conversationID)
             SearchMessageVisibility.invalidate()
         }
         failedQueries.remove(key)

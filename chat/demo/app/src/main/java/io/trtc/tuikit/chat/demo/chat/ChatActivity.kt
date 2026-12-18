@@ -517,6 +517,7 @@ class ChatActivity : BaseActivity() {
             groupDeletionController = XingDunGroupDeletionController(
                 this, conversationID, requireNotNull(activityScope), requireNotNull(chatPageView.messageStore()),
                 requireNotNull(groupDeletionActions),
+                refreshPins = { loadPinnedMessages() },
             ) { failed -> retryStatus.visibility = if (failed) View.VISIBLE else View.GONE }
         }
         V2TIMManager.getMessageManager().addAdvancedMsgListener(groupPermissionListener)
@@ -527,7 +528,7 @@ class ChatActivity : BaseActivity() {
 
         if (messagePinEnabled) {
             XingDunPinnedMessageRepository.addListener(pinnedRepositoryListener)
-            loadPinnedMessages()
+            if (groupDeletionController == null) loadPinnedMessages()
         }
 
         activityScope?.launch {

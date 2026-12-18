@@ -22,6 +22,7 @@ internal class XingDunGroupDeletionController(
     private val scope: CoroutineScope,
     private val store: MessageListStore,
     private val actions: XingDunGroupDeletionActions,
+    private val refreshPins: () -> Unit,
     private val onVerificationFailure: (Boolean) -> Unit,
 ) {
     private val context = context.applicationContext
@@ -38,8 +39,17 @@ internal class XingDunGroupDeletionController(
         XingDunGroupDeletionRepository.addListener(listener)
         job = scope.launch {
             launch { store.state.messageList.collect { reconcile() } }
+            var nextPinCheck = 0L
             while (isActive && generation != null && generation == XingDunSessionManager.currentUiSession()?.authenticationGeneration) {
-                reconcile(); delay(15_000)
+                // Reuse the foreground tick for missed pin events. The repository
+                // serves a fresh cached page on rapid returns to the conversation.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now >= nextPinCheck) {
+                    nextPinCheck = now + 120_000L
+                    refreshPins()
+                }
+                reconcile()
+                delay(15_000)
             }
         }
     }
