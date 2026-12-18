@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -162,6 +163,24 @@ internal object XingDunCredentialRecoveryCoordinator {
             if (code == 6208) onKickedOffline() else requireLogin("send_rejected")
         }, restriction = { conversation ->
             io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository.sendRestriction(appContext, conversation)
+        }, groupRestriction = { conversation ->
+            val id = conversation.removePrefix("group_")
+            val before = XingDunSessionManager.currentUiSession()
+            val reason = try {
+                val session = checkNotNull(XingDunSessionManager.currentSession())
+                check(before != null && ownsSession() && before.timUserId == session.timUserId &&
+                    before.sdkAppId == session.sdkAppId && before.companyCode == session.companyCode)
+                val detail = XingDunSessionManager.apiClient().get<XingDunGroupDetail>(session, "team/detail", mapOf("team_id" to id),
+                    XingDunGroupDetail::class.java)
+                check(ownsSession() && detail.groupId == id && detail.muteAllLevel in 0..2 &&
+                    detail.muteAll == (detail.muteAllLevel > 0) &&
+                    detail.currentUserRole in setOf("owner", "administrator", "member"))
+                if (detail.canSendMessages) null else R.string.xingdun_group_sending_disabled
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { R.string.xingdun_group_sending_permission_unavailable }
+            reason?.let { appContext.getString(it) }
+        }, timing = { stage, nanos ->
+            if (Log.isLoggable("IMSendQueue", Log.DEBUG)) Log.d("IMSendQueue", "$stage us=${nanos / 1000}")
         }, onWaiting = {
             Toast.makeText(appContext, R.string.xingdun_im_disconnected_notice, Toast.LENGTH_SHORT).show()
         }))

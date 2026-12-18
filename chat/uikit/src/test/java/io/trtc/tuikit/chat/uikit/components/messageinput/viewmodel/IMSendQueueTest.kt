@@ -17,6 +17,42 @@ class IMSendQueueTest {
         override fun onFailure(code: Int, desc: String) { results += code }
     }
 
+    @Test fun onlyFreshForegroundGrantsAreReusable() = runBlocking {
+        val queue = IMSendQueue(this, { true }, {}, groupRestriction = { "denied" })
+        try {
+            queue.confirmOrdinaryGroup("group_a", System.nanoTime())
+            assertEquals(null, queue.checkRestriction("group_a"))
+            assertEquals("denied", queue.checkRestriction("group_b"))
+            queue.invalidateGroup("group_a")
+            assertEquals("denied", queue.checkRestriction("group_a"))
+            queue.confirmOrdinaryGroup("group_a", System.nanoTime() - 5_000_000_000L)
+            assertEquals("denied", queue.checkRestriction("group_a"))
+            queue.confirmOrdinaryGroup("group_a", System.nanoTime())
+            queue.resume()
+            assertEquals("denied", queue.checkRestriction("group_a"))
+        } finally { queue.close() }
+    }
+
+    @Test fun staleGroupGrantIsCheckedAgainBeforeDispatch() = runBlocking {
+        val pending = CompletableDeferred<String?>()
+        var reads = 0
+        val stages = mutableListOf<String>()
+        val queue = IMSendQueue(this, { true }, {}, groupRestriction = {
+            if (++reads == 1) pending.await() else "muted"
+        }, timing = { name, _ -> stages += name })
+        val callback = Callback()
+        try {
+            queue.submit("group_qa", callback) { error("stale grant") }
+            withTimeout(2000) { while (reads == 0) yield() }
+            queue.invalidateGroup("group_qa")
+            pending.complete(null)
+            withTimeout(2000) { while (callback.results.isEmpty()) yield() }
+            assertEquals(listOf(-1), callback.results)
+            assertEquals(2, reads)
+            assertEquals(listOf("queue", "preflight"), stages)
+        } finally { queue.close() }
+    }
+
     @Test fun checkPeerAfterReconnectBeforeEverySubmission() = runBlocking {
         var online = false
         var retired = false

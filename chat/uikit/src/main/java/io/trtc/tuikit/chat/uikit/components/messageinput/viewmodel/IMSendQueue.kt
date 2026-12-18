@@ -21,6 +21,8 @@ class IMSendQueue(
     private val recover: (Int) -> Unit,
     private val timeoutMillis: Long = 120_000,
     private val restriction: suspend (String) -> String? = { null },
+    private val groupRestriction: suspend (String) -> String? = { null },
+    private val timing: (String, Long) -> Unit = { _, _ -> },
     private val onWaiting: () -> Unit = {},
 ) {
     companion object {
@@ -45,11 +47,33 @@ class IMSendQueue(
     private var pending = 0
     private var waitingNotified = false
 
-    suspend fun checkRestriction(conversation: String): String? =
-        if (conversation.startsWith("c2c_")) restriction(conversation) else null
+    private val groupVersions = mutableMapOf<String, Long>()
+    // Owned by this login. Only a foreground chat with active group listeners can seed this.
+    private var ordinaryGrant: Pair<String, Long>? = null
+    fun confirmOrdinaryGroup(conversation: String, started: Long) {
+        ordinaryGrant = conversation to started
+    }
+    fun invalidateGroup(conversation: String) {
+        if (ordinaryGrant?.first == conversation) ordinaryGrant = null
+        groupVersions[conversation] = (groupVersions[conversation] ?: 0L) + 1
+    }
+
+    suspend fun checkRestriction(conversation: String): String? {
+        if (conversation.startsWith("c2c_")) return restriction(conversation)
+        if (!conversation.startsWith("group_")) return null
+        ordinaryGrant?.let { (id, time) ->
+            if (conversation == id && System.nanoTime() - time in 0L until 5_000_000_000L) return null
+        }
+        while (true) {
+            val version = groupVersions[conversation]
+            val result = groupRestriction(conversation)
+            if (version == groupVersions[conversation]) return result
+        }
+    }
 
     fun checkConnection() { if (lifetime.isActive) ready() }
     fun resume() {
+        ordinaryGrant = null
         waitingNotified = false
         changes.value++
     }
@@ -67,6 +91,7 @@ class IMSendQueue(
             callback.onFailure(-1, "Send unavailable")
             return false
         }
+        val queued = System.nanoTime()
         val previous = tails[conversation]
         pending++
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -80,6 +105,7 @@ class IMSendQueue(
                     }
                     canSend
                 }
+                timing("queue", System.nanoTime() - queued)
                 val first = attempt(conversation, send)
                 if (first.code in AUTH_FAILURES) {
                     val revision = changes.value
@@ -108,7 +134,12 @@ class IMSendQueue(
     }
 
     private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit): Result {
-        checkRestriction(conversation)?.let { return Result(-1, it) }
+        val start = System.nanoTime()
+        val reason = try { checkRestriction(conversation) } finally {
+            timing("preflight", System.nanoTime() - start)
+        }
+        if (reason != null) return Result(-1, reason)
+        if (!lifetime.isActive || !ready()) return Result(-1, "Session unavailable")
         val reply = CompletableDeferred<Result>()
         try {
             send(object : CompletionHandler {

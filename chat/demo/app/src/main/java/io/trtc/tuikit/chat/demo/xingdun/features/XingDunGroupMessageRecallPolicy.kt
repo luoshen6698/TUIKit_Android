@@ -10,7 +10,11 @@ internal data class XingDunGroupMessageRecallAuthorization(
     val memberRolesByUserID: Map<String, String>,
     val deleteMessageMode: Int? = null,
 ) {
-    fun canRecallOther(senderUserID: String): Boolean {
+    fun canRecallOther(senderUserID: String): Boolean =
+        mayRequestRecall(senderUserID) && (currentUserIsAssignedCustomerService ||
+            memberRolesByUserID[senderUserID.trim()] == "member")
+
+    fun mayRequestRecall(senderUserID: String): Boolean {
         if (deleteMessageMode !in listOf(1, 2)) return false
         val senderID = senderUserID.trim()
         if (senderID.isEmpty()) return false
@@ -18,8 +22,7 @@ internal data class XingDunGroupMessageRecallAuthorization(
         if (assignedCustomerServiceUserID?.trim() == senderID) return false
         val allowedRoles = if (deleteMessageMode == 1) setOf("owner", "administrator", "member")
             else setOf("owner", "administrator")
-        return currentUserRole in allowedRoles &&
-            memberRolesByUserID[senderID] == "member"
+        return currentUserRole in allowedRoles
     }
 
     companion object {

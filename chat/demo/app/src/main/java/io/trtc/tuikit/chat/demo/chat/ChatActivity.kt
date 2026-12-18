@@ -95,7 +95,7 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessageRepository
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunEmojiCompatibility
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagesActivity
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
-import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMemberPager
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMemberPage
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMember
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessage
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPinnedMessagePage
@@ -645,16 +645,42 @@ class ChatActivity : BaseActivity() {
 
             if (!message.isSentBySelf &&
                 conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX) &&
-                groupMessageRecallAuthorization?.canRecallOther(message.from.userID) == true) {
+                groupMessageRecallAuthorization?.mayRequestRecall(message.from.userID) == true) {
                 val recallAction = MessageCustomAction(
                     ID = MANAGEMENT_RECALL_ACTION_ID,
                     title = getString(R.string.xingdun_group_management_recall_action),
                     iconResID = R.drawable.xingdun_ic_message_recall,
-                    action = { confirmManagementRecall(it) },
+                    action = { checkManagementRecall(it) },
                     dangerous = true,
                 )
                 if (!insertBefore(MessageActionIDs.DELETE, recallAction)) add(recallAction)
             }
+        }
+    }
+
+    private fun checkManagementRecall(message: MessageInfo) {
+        val actor = groupMessageRecallAuthorization ?: return
+        val sender = message.from.userID
+        if (!actor.mayRequestRecall(sender)) return
+        val owner = XingDunSessionManager.currentUiSession() ?: return
+        val revision = groupPermissionRevision
+        val group = conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX)
+        activityScope?.launch {
+            val allowed = try {
+                val session = checkNotNull(XingDunSessionManager.currentSession())
+                check(owner == XingDunSessionManager.currentUiSession())
+                val page = XingDunSessionManager.apiClient().get<XingDunGroupMemberPage>(session, "team/members",
+                    mapOf("team_id" to group, "member_user_id" to sender, "pageSize" to "1"),
+                    XingDunGroupMemberPage::class.java)
+                val target = page.list.singleOrNull()
+                target != null && target.userId == sender &&
+                    actor.copy(memberRolesByUserID = mapOf(sender to target.role)).canRecallOther(sender)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { false }
+            if (revision != groupPermissionRevision || owner != XingDunSessionManager.currentUiSession() ||
+                group != conversationID.removePrefix(GROUP_CONVERSATION_ID_PREFIX) || isDestroyed || isFinishing) return@launch
+            if (allowed) confirmManagementRecall(message)
+            else Toast.makeText(this@ChatActivity, R.string.xingdun_group_management_recall_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1016,6 +1042,10 @@ class ChatActivity : BaseActivity() {
         if (::messageInputConfig.isInitialized) {
             messageInputConfig.canMentionAll = false
         }
+        val queue = IMSendQueue.current
+        queue?.invalidateGroup(conversationID)
+        val started = System.nanoTime()
+        groupMessageRecallAuthorization = null
         val revision = ++groupPermissionRevision
         val noticeScope = XingDunSessionManager.currentUiSession()?.scopeKey
         XingDunReadReceiptFeatureSynchronizer.updateGroupViewer(conversationID, noticeScope, null, null)
@@ -1032,10 +1062,15 @@ class ChatActivity : BaseActivity() {
                     mapOf("team_id" to groupID),
                     XingDunGroupDetail::class.java,
                 )
-                detail to session
+                check(detail.groupId == groupID && detail.currentUserRole in setOf("owner", "administrator", "member") &&
+                    detail.muteAllLevel in 0..2 && detail.muteAll == (detail.muteAllLevel > 0))
+                detail
             }
-            if (revision != groupPermissionRevision) return@launch
-            result.onSuccess { (detail, session) ->
+            if (revision != groupPermissionRevision || noticeScope != XingDunSessionManager.currentUiSession()?.scopeKey) return@launch
+            result.onSuccess { detail ->
+                if (!detail.muteAll && hasWindowFocus() && queue === IMSendQueue.current) {
+                    queue?.confirmOrdinaryGroup(conversationID, started)
+                }
                 if (detail.groupId == groupID) {
                     XingDunReadReceiptFeatureSynchronizer.updateGroupViewer(conversationID, noticeScope, detail.currentUserRole, detail.groupReceiptVisibility)
                     if (::chatPageView.isInitialized) chatPageView.refreshReadReceiptPresentation()
@@ -1053,20 +1088,7 @@ class ChatActivity : BaseActivity() {
                 chatPageView.setComposerRestriction(
                     getString(R.string.xingdun_group_sending_disabled).takeUnless { detail.canSendMessages },
                 )
-                val members = runCatching {
-                    XingDunGroupMemberPager.loadAll(
-                        XingDunSessionManager.apiClient(),
-                        session,
-                        groupID,
-                        getString(R.string.xingdun_group_members_pagination_failed),
-                    )
-                }.getOrElse {
-                    if (it is CancellationException) throw it
-                    null
-                }
-                if (revision == groupPermissionRevision && members != null) {
-                    groupMessageRecallAuthorization = XingDunGroupMessageRecallAuthorization.from(detail, members)
-                }
+                groupMessageRecallAuthorization = XingDunGroupMessageRecallAuthorization.from(detail, emptyList())
             }.onFailure {
                 if (it is CancellationException) throw it
                 groupMessageRecallAuthorization = null
@@ -1427,6 +1449,12 @@ class ChatActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        if (::conversationID.isInitialized && conversationID.startsWith(GROUP_CONVERSATION_ID_PREFIX)) {
+            IMSendQueue.current?.invalidateGroup(conversationID)
+            groupPermissionRevision++
+            groupPermissionJob?.cancel()
+            groupMessageRecallAuthorization = null
+        }
         if (permissionNetworkCallbackRegistered) {
             permissionNetworkCallbackRegistered = false
             runCatching {
