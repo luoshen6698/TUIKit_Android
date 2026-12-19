@@ -48,6 +48,17 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <Button
+        android:id="@+id/message_list_continue_older"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:text="@string/message_list_continue_older"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@+id/message_list_join_call_banner"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <ProgressBar
         android:id="@+id/message_list_loading_newer"
         style="?android:attr/progressBarStyleSmall"

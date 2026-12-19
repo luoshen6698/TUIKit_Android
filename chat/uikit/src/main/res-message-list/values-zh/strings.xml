@@ -116,6 +116,7 @@
     <string name="message_list_read_receipt_delivered_to">未读</string>
     <string name="message_list_read_receipt_all_read">全部已读</string>
     <string name="message_list_loading_more">加载更多</string>
+    <string name="message_list_continue_older">加载更早的消息</string>
     <string name="message_list_floating_back_to_latest">回到最新位置</string>
     <string name="message_list_floating_someone_mentioned_me">有人@我</string>
     <string name="message_list_floating_at_all">@所有人</string>

@@ -1,6 +1,8 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
+import io.trtc.tuikit.atomicxcore.api.message.CustomMessagePayload
+import io.trtc.tuikit.atomicxcore.api.message.MessageType
 import io.trtc.tuikit.atomicxcore.api.message.MessageQuoteInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageSenderInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
@@ -17,6 +19,7 @@ class XingDunMessageDisplayFilterTest {
     private class Fixture {
         var scope: XingDunMessageDisplayScope? = XingDunMessageDisplayScope("tenant-api-self", 1, "self")
         var revision = 0L
+        var ready = true
         var identityReads = 0
         var durableReads = 0
         val state = XingDunGroupDeletionVisibilityState()
@@ -24,7 +27,7 @@ class XingDunMessageDisplayFilterTest {
         val filter = XingDunMessageDisplayFilter(
             { identityReads++; scope },
             { conversation, owner -> durableReads++; deleted["${owner.account}:$conversation"].orEmpty() },
-            state, { revision },
+            state, { revision }, { ready },
         )
         fun install() { SearchMessageVisibility.setDisplayProvider(filter::map) }
         fun checked(conversation: String, vararg ids: String) { state.checked(scope!!.groupKey(conversation), ids.toSet()) }
@@ -46,6 +49,27 @@ class XingDunMessageDisplayFilterTest {
     }
     @Test fun `real display entry reads one scope and deletion set for twenty rows`() { constantReads(20) }
     @Test fun `real display entry keeps the same read bound for one hundred rows`() { constantReads(100) }
+
+    @Test fun `only confirmed deletions and control envelopes from this session may advance an empty direct page`() {
+        val f = Fixture()
+        assertNull(f.filter.directHistoryCheck("group_g"))
+        val canPage = requireNotNull(f.filter.directHistoryCheck("c2c_peer"))
+        val rows = (1..10).flatMap { index ->
+            val control = row("control$index").copy(messageType = MessageType.CUSTOM,
+                messagePayload = CustomMessagePayload(customData = """{"type":"remote_delete","data":{"message_id":"M$index"}}"""))
+            listOf(row("M$index"), control)
+        }
+        assertFalse(canPage(rows))
+        f.deleted["tenant-api-self:c2c_peer"] = (1..10).map { "M$it" }.toSet()
+        assertTrue(canPage(rows))
+        assertFalse(canPage(emptyList()))
+        assertFalse(canPage(rows + row("keep")))
+        f.ready = false
+        assertFalse(canPage(rows))
+        f.ready = true
+        f.scope = f.scope!!.copy(generation = 2)
+        assertFalse(canPage(rows))
+    }
 
     @Test fun `group unknown pending and durable deleted rows never receive a sending exemption`() {
         val f = Fixture(); f.checked("group_g", "safe", "hinted")

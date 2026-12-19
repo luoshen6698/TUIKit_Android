@@ -118,6 +118,7 @@
     <string name="message_list_read_receipt_delivered_to">Unread</string>
     <string name="message_list_read_receipt_all_read">Read by All</string>
     <string name="message_list_loading_more">Loading more</string>
+    <string name="message_list_continue_older">Load earlier messages</string>
     <string name="message_list_floating_back_to_latest">Back to latest</string>
     <string name="message_list_floating_someone_mentioned_me">Someone mentioned me</string>
     <string name="message_list_floating_at_all">@All</string>

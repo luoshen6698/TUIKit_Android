@@ -51,3 +51,27 @@ internal class MessageListBoundaryPagingPolicy(
         const val DEFAULT_EDGE_THRESHOLD = 2
     }
 }
+
+/** An empty adapter cannot trigger the normal scroll boundary. Limit automatic SDK paging per view. */
+internal class HiddenDirectHistoryPaging {
+    enum class Action { NONE, LOAD, MANUAL }
+
+    private var previous = emptySet<String>()
+    private var attempts = 0
+    private var failed = false
+
+    fun failed() { failed = true }
+
+    fun next(ids: Set<String>, verifiedHidden: Boolean, hasOlder: Boolean, manual: Boolean = false): Action {
+        if (ids.isEmpty() || !verifiedHidden || !hasOlder) return Action.NONE
+        if (manual) {
+            previous = emptySet()
+            attempts = 0
+            failed = false
+        }
+        if (failed || attempts >= 3 || previous.containsAll(ids)) return Action.MANUAL
+        previous = ids
+        attempts++
+        return Action.LOAD
+    }
+}

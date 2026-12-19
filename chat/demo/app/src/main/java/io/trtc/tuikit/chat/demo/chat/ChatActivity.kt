@@ -444,6 +444,10 @@ class ChatActivity : BaseActivity() {
             isGroupCallEnabled = featureAvailability.groupCall,
         )
         XingDunCustomMessagePresentation.configure(messageListConfig)
+        if (isC2CConversation && locateMessage == null && locateMessageID.isNullOrBlank()) {
+            messageListConfig.isHiddenDirectHistory = XingDunGroupDeletionRepository
+                .displayFilter(applicationContext).directHistoryCheck(conversationID)
+        }
         if (isC2CConversation) messageListConfig.addMessageExclusion(MessageMatcher { message ->
             !io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.hasDisplayProvider &&
                 message.msgID in XingDunC2CDeletionRepository.deletedIDs(this, conversationID)

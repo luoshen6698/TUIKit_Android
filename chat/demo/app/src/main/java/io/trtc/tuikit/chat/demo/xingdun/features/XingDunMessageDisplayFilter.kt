@@ -15,6 +15,18 @@ internal class XingDunMessageDisplayFilter(
     private val revision: () -> Long,
     private val directReady: (XingDunMessageDisplayScope) -> Boolean = { true },
 ) {
+    /** Only confirmed tombstones and control envelopes may advance a completely hidden SDK page. */
+    fun directHistoryCheck(conversationID: String): ((List<MessageInfo>) -> Boolean)? {
+        val owner = currentScope() ?: return null
+        if (XingDunC2CDeletionPolicy.peer(conversationID, owner.selfUserID) == null) return null
+        return check@{ rows ->
+            if (rows.isEmpty() || owner != currentScope() || !directReady(owner)) return@check false
+            val deleted = deletedIDs(conversationID, owner)
+            rows.all { it.msgID.isNotBlank() && (it.msgID in deleted || XingDunCustomMessageParser.parse(it)?.isControl == true) } &&
+                owner == currentScope()
+        }
+    }
+
     fun map(conversationID: String, messages: List<MessageInfo>, mapper: (List<MessageInfo>) -> List<MessageInfo>): List<MessageInfo> {
         if (!conversationID.startsWith("group_") && !conversationID.startsWith("c2c_")) return mapper(messages)
         val originalRevision = revision()

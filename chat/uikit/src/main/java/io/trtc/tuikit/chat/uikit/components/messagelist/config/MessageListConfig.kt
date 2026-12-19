@@ -248,6 +248,7 @@ private fun MessageBubbleSize?.mergeWith(override: MessageBubbleSize?): MessageB
 }
 
 class ChatMessageListConfig : MessageListConfigProtocol {
+    var isHiddenDirectHistory: ((List<MessageInfo>) -> Boolean)? = null
 
     private var _alignment: MessageAlignment? = null
     private var _isShowTimeMessage: Boolean? = null

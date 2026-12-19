@@ -102,6 +102,7 @@
     <string name="message_list_read_receipt_delivered_to">غير مقروء</string>
     <string name="message_list_read_receipt_all_read">تمت القراءة من الجميع</string>
     <string name="message_list_loading_more">جارٍ تحميل المزيد</string>
+    <string name="message_list_continue_older">تحميل الرسائل الأقدم</string>
     <string name="message_list_floating_back_to_latest">العودة إلى الأحدث</string>
     <string name="message_list_floating_someone_mentioned_me">أشار إليك شخص</string>
     <string name="message_list_floating_at_all">@الكل</string>

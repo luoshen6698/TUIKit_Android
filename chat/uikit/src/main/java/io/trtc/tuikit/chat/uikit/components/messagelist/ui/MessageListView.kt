@@ -43,6 +43,8 @@ import io.trtc.tuikit.chat.uikit.components.messagelist.model.MessageCustomActio
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.forward.ForwardTargetSelectorDialog
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListAlignmentController
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListBoundaryPagingPolicy
+import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.HiddenDirectHistoryPaging
+import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListItemAnimatorFactory
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListLocateCoordinator
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListLayoutManager
@@ -68,6 +70,7 @@ import io.trtc.tuikit.atomicxcore.api.message.MessageForwardType
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
 import io.trtc.tuikit.atomicxcore.api.message.MessageQuoteInfo
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -349,6 +352,7 @@ class MessageListView @JvmOverloads constructor(
     private var isHostResumed = false
     private var isResumedAndShown = false
     private var requestGroupRecovery: (() -> Unit)? = null
+    private var requestHiddenHistory: (() -> Unit)? = null
     private var hasPendingDebouncedUnreadClear = false
     private val debounceClearUnreadRunnable = Runnable {
         hasPendingDebouncedUnreadClear = false
@@ -633,6 +637,7 @@ class MessageListView @JvmOverloads constructor(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         viewScope = scope
         bindGroupRecovery(scope)
+        bindHiddenDirectHistory(scope)
         readReceiptController.scheduleRefresh()
         var previousProcessingAuxiliaryTextMessageIds = viewModel.processingAuxiliaryTextMessageIds.value
         var previousHiddenAuxiliaryTextMessageIds = viewModel.hiddenAuxiliaryTextMessageIds.value
@@ -880,6 +885,68 @@ class MessageListView @JvmOverloads constructor(
         }
     }
 
+    private fun bindHiddenDirectHistory(scope: CoroutineScope) {
+        val hidden = (config as? ChatMessageListConfig)?.isHiddenDirectHistory ?: return
+        val model = viewModel
+        val history = model.messageListState.messageList
+        val retry = findViewById<TextView>(R.id.message_list_continue_older)
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        val request: () -> Unit = { requests.trySend(Unit) }
+        requestHiddenHistory = request
+        val policy = HiddenDirectHistoryPaging()
+        var manual = false
+        retry.setOnClickListener { manual = true; request() }
+        scope.launch {
+            var sawHistory = false
+            var cleared = false
+            val observers = listOf(model.messageList, model.initialMessageLoadResult, model.hasMoreOlderMessage,
+                model.hasMoreNewerMessage, SearchMessageVisibility.revision).map { state ->
+                launch { state.collect { request() } }
+            } + launch {
+                history.collect { rows ->
+                    if (rows.isNotEmpty()) sawHistory = true else if (sawHistory) cleared = true
+                    request()
+                }
+            }
+            try {
+                for (signal in requests) {
+                    retry.visibility = View.GONE
+                    val clicked = manual
+                    manual = false
+                    val rows = history.value
+                    // One initial viewport only. Stop listening once scroll paging can take over or history was cleared.
+                    if (cleared || model.messageList.value.isNotEmpty()) break
+                    if (!isResumedAndShown || model.initialMessageLoadResult.value != true ||
+                        model.locateMessage != null || model.hasMoreNewerMessage.value || rows.isEmpty()) continue
+                    val ids = rows.mapTo(mutableSetOf()) { it.msgID }
+                    when (policy.next(ids, hidden(rows), model.hasMoreOlderMessage.value, clicked)) {
+                        HiddenDirectHistoryPaging.Action.NONE -> Unit
+                        HiddenDirectHistoryPaging.Action.MANUAL -> retry.visibility = View.VISIBLE
+                        HiddenDirectHistoryPaging.Action.LOAD -> {
+                            val done = CompletableDeferred<Boolean>()
+                            model.loadMoreOlderMessage(object : CompletionHandler {
+                                override fun onSuccess() { done.complete(true) }
+                                override fun onFailure(code: Int, desc: String) { done.complete(false) }
+                            })
+                            if (withTimeoutOrNull(10_000L) { done.await() } != true) policy.failed()
+                            // The SDK can publish its list just after the completion callback.
+                            delay(100)
+                            request()
+                        }
+                    }
+                }
+            } finally {
+                observers.forEach { it.cancel() }
+                if (requestHiddenHistory === request) {
+                    requestHiddenHistory = null
+                    retry.visibility = View.GONE
+                    retry.setOnClickListener(null)
+                }
+                requests.close()
+            }
+        }
+    }
+
     private fun bindGroupRecovery(scope: CoroutineScope) {
         val groupID = currentConversationID?.let(ConversationIDUtil::groupIdOrNull) ?: return
         val model = viewModel
@@ -1007,6 +1074,7 @@ class MessageListView @JvmOverloads constructor(
                 viewModel.syncConversationAsRead()
             }
             requestGroupRecovery?.invoke()
+            requestHiddenHistory?.invoke()
         } else {
             flushDebouncedUnreadClear()
         }
