@@ -275,8 +275,9 @@ class XingDunApiClient(
         session: XingDunStoredSession,
         path: String,
         body: Any,
-        responseType: Type
-    ): T = post(session.apiBaseUrl, path, body, session, responseType)
+        responseType: Type,
+        deletionReason: String? = null,
+    ): T = post(session.apiBaseUrl, path, body, session, responseType, deletionReason = deletionReason)
 
     // Older tenants returned an empty success envelope for the same action.
     suspend fun postOptional(session: XingDunStoredSession, path: String, body: Any): JsonElement? {
@@ -348,9 +349,12 @@ class XingDunApiClient(
         session: XingDunStoredSession?,
         responseType: Type,
         allowAuthenticatedRecovery: Boolean = true,
+        deletionReason: String? = null,
     ): T {
         val requestBody = gson.toJson(body).toRequestBody(JSON_MEDIA_TYPE)
-        val request = requestBuilder(endpointUrl(baseUrl, path), session).post(requestBody).build()
+        val builder = requestBuilder(endpointUrl(baseUrl, path), session).post(requestBody)
+        XingDunGroupDeleteRequestPolicy.deletionTag(path, deletionReason)?.let { builder.header("X-XYF-Deletion", it) }
+        val request = builder.build()
         return execute(
             request,
             responseType,
@@ -384,13 +388,13 @@ class XingDunApiClient(
     ): T {
         // Never redirect or replay a group deletion or authenticated revocation receipt.
         if (XingDunGroupDeleteRequestPolicy.appliesTo(request)) return executeGroupDeletionOnce(request, responseType)
-        val isGroupDeletionRead = XingDunGroupDeleteRequestPolicy.isRead(request)
+        val strictData = XingDunGroupDeleteRequestPolicy.requiresStrictData(request)
         return authenticatedRequestExecutor.execute(
             session = session,
-            initialRequest = { if (isGroupDeletionRead) executeGroupDeletionOnce(request, responseType) else executeOnce(request, responseType) },
+            initialRequest = { if (strictData) executeGroupDeletionOnce(request, responseType) else executeOnce(request, responseType) },
             replayRequest = { refreshed ->
                 val replayed = replayRequest(request, refreshed)
-                if (isGroupDeletionRead) executeGroupDeletionOnce(replayed, responseType) else executeOnce(replayed, responseType)
+                if (strictData) executeGroupDeletionOnce(replayed, responseType) else executeOnce(replayed, responseType)
             },
         )
     }
@@ -554,6 +558,6 @@ data class XingDunUploadFile(
 private val QA_OPERATIONS = setOf(
     "team/detail", "friend/setBlacklist", "user/detail", "user/batch", "user/searchForFriend",
     "friend/applyUnreadCount", "team/invitationUnreadCount", "cs/identity", "message/c2cPeerState", "message/c2cRevokeAck",
-    "message/c2cDeleted", "message/c2cDeletionDelta", "message/groupDeleted", "message/deletionSync", "message/groupDeletePermissions", "message/pins",
+    "message/c2cDelete", "message/c2cDeleted", "message/c2cDeletionDelta", "message/groupDeleted", "message/deletionSync", "message/groupDeletePermissions", "message/pins",
     "config/bootstrap", "friend/presence", "team/invitations", "friend/receivedApply", "friend/sentApply",
 )

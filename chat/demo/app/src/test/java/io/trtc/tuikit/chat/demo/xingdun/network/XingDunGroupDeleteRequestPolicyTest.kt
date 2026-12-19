@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
@@ -19,6 +20,29 @@ import org.junit.Test
 class XingDunGroupDeleteRequestPolicyTest {
     private fun request(url: String) = Request.Builder().url(url)
         .post("{\"group_id\":\"fixture\",\"message_server_id\":\"M1\"}".toRequestBody("application/json".toMediaType())).build()
+
+    @Test fun deletionTelemetryIsScopedAndContainsOnlyTheBuildAndTrigger() {
+        val prefix = "android/${BuildConfig.VERSION_NAME}-${BuildConfig.VERSION_CODE}-d2/"
+        fun tag(endpoint: String, reason: String? = null) =
+            XingDunGroupDeleteRequestPolicy.deletionTag("message/$endpoint", reason)
+        for (reason in listOf("init", "timer", "event", "resume", "retry", "manual")) {
+            assertEquals(prefix + reason, tag("c2cDeletionDelta", reason))
+        }
+        assertEquals(prefix + "other", tag("c2cDeletionDelta", "unsafe/peer"))
+        assertEquals(prefix + "verify", tag("c2cDeleted"))
+        assertEquals(prefix + "legacy", tag("c2cDeleted", "legacy"))
+        assertEquals(prefix + "batch", tag("deletionSync"))
+        assertNull(tag("c2cDelete"))
+        assertNull(tag("groupDeleted"))
+        assertNull(tag("c2cPeerState"))
+    }
+
+    @Test fun directDeletionRequiresStrictAcknowledgementAndKeepsSessionRecovery() {
+        val request = request("https://example.invalid/api/message/c2cDelete")
+        assertTrue(XingDunGroupDeleteRequestPolicy.requiresStrictData(request))
+        assertFalse(XingDunGroupDeleteRequestPolicy.isRead(request))
+        assertFalse(XingDunGroupDeleteRequestPolicy.appliesTo(request))
+    }
 
     @Test fun directDeletionDeltaUsesStrictReadEnvelopeRatherThanMutationPath() {
         val delta = request("https://example.invalid/prod/im/v1/message/c2cDeletionDelta")

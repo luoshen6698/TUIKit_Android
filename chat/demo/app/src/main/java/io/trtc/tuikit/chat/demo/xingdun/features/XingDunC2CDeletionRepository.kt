@@ -78,11 +78,13 @@ internal object XingDunC2CDeletionRepository {
         return markers(context).readForAccount(peer, account)
     }
 
-    fun rememberPage(context: Context, account: String, changes: Map<String, Set<String>>) =
-        markers(context).rememberPage(account, changes)
+    fun resumeCursor(context: Context, account: String) = markers(context).resumeCursor(account)
+
+    fun rememberPage(context: Context, account: String, changes: Map<String, Set<String>>, cursor: String) =
+        markers(context).rememberPage(account, changes, cursor)
 
     suspend fun check(context: Context, conversationID: String, messageIDs: Set<String>,
-                      strict: Boolean = false): Set<String> = withContext(Dispatchers.IO) {
+                      strict: Boolean = false, visible: Boolean = false): Set<String> = withContext(Dispatchers.IO) {
         val expected = checkNotNull(XingDunC2CDeletionSync.owner())
         val peer = requireNotNull(XingDunC2CDeletionPolicy.peer(conversationID, expected.selfUserID))
         if (!strict && (XingDunC2CDeletionSync.ready(expected) || XingDunC2CDeletionSync.ensure(expected))) {
@@ -93,6 +95,9 @@ internal object XingDunC2CDeletionRepository {
         val known = deletedIDs(context, conversationID).intersect(messageIDs)
         val missing = messageIDs - known
         if (missing.isEmpty()) return@withContext known
+        // Search, pins and conversation previews never fan out when the account read fails.
+        if (!strict && !visible) return@withContext known
+        check(strict || XingDunC2CDeletionSync.allowVisibleCheck(expected))
         val deleted = XingDunGroupDeletionRepository.readScoped(conversationID, missing) {
             requests(context).check(peer, missing)
         }
@@ -101,8 +106,12 @@ internal object XingDunC2CDeletionRepository {
         known + deleted
     }
 
-    suspend fun delete(context: Context, conversationID: String, messageID: String) = withContext(Dispatchers.IO) {
-        requests(context).delete(peer(conversationID), messageID)
+    suspend fun delete(context: Context, conversationID: String, messageID: String) {
+        val expected = checkNotNull(XingDunC2CDeletionSync.owner())
+        withContext(Dispatchers.IO) {
+            check(expected == XingDunC2CDeletionSync.owner())
+            requests(context).delete(peer(conversationID), messageID)
+        }
     }
 
     suspend fun filterMessages(context: Context, conversationID: String, messages: List<MessageInfo>,
@@ -156,6 +165,7 @@ internal object XingDunC2CDeletionRepository {
             },
             remember = { account, peer, ids -> markers(appContext).remember(account, peer, ids) },
             session = XingDunSessionManager::currentAuthenticationGeneration,
+            confirmed = { account, peer, id -> id in markers(appContext).readForAccount(peer, account) },
             commit = { generation, action ->
                 XingDunSessionManager.commitIfAuthenticationGeneration(generation as Long, action)
             },

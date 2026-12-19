@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -9,6 +10,21 @@ import com.google.gson.JsonParser
 
 /** Group deletion is reconciled by message ID. A transport must not silently retry or redirect its mutation. */
 internal object XingDunGroupDeleteRequestPolicy {
+    // Include only the app version and a fixed trigger code. Never include account or message IDs.
+    fun deletionTag(path: String, reason: String?): String? {
+        val label = when (path) {
+            "message/c2cDeletionDelta" -> when (reason) {
+                "init", "resume", "timer", "event", "retry", "manual" -> reason
+                else -> "other"
+            }
+            "message/c2cDeleted" -> if (reason == "legacy") "legacy" else "verify"
+            "message/deletionSync" -> "batch"
+            else -> return null
+        }
+        val version = BuildConfig.VERSION_NAME.filter { it.isLetterOrDigit() && it.code < 128 || it in "._-" }.take(20)
+        return "android/$version-${BuildConfig.VERSION_CODE}-d2/$label"
+    }
+
     /** Gson's missing Int default must not turn a malformed envelope into a successful deletion. */
     fun responseData(payload: String): JsonObject {
         val root = JsonParser.parseString(payload)
@@ -30,6 +46,10 @@ internal object XingDunGroupDeleteRequestPolicy {
         request.url.encodedPath.endsWith("/message/groupDelete") ||
             request.url.encodedPath.endsWith("/message/c2cRevokeAck")
         )
+    // Idempotent C2C deletion retains 401 recovery, but requires a strict envelope like reads.
+    fun requiresStrictData(request: Request): Boolean = isRead(request) ||
+        request.method == "POST" && request.url.encodedPath.endsWith("/message/c2cDelete")
+
     fun isRead(request: Request): Boolean = request.method == "POST" && listOf("/message/groupDeleted", "/message/groupDeletePermissions",
         "/message/deletionSync", "/message/c2cDeletionDelta", "/message/c2cDeleted", "/message/c2cPeerState")
         .any { request.url.encodedPath.endsWith(it) }

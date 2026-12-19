@@ -2,6 +2,7 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 
 import com.google.gson.JsonObject
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunUiSession
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -58,6 +59,7 @@ internal class XingDunC2CDeletionRequests(
     private val remove: suspend (String, String) -> Unit,
     private val remember: (String, String, Set<String>) -> Unit,
     private val session: () -> Any? = account,
+    private val confirmed: (String, String, String) -> Boolean = { _, _, _ -> false },
     private val commit: (Any, () -> Unit) -> Unit = { expected, action ->
         check(session() == expected) { "Authentication instance changed" }; action()
     },
@@ -92,8 +94,10 @@ internal class XingDunC2CDeletionRequests(
         val key = "$requestedAccount:$peer:$messageID"
         check(operations.add(key)) { "Deletion already in progress" }
         try {
-            if (messageID in queryFor(requestedAccount, requestedSession, peer, setOf(messageID))) return
+            // c2cDelete is idempotent. A durable positive mark is the only local fast path.
+            val known = confirmed(requestedAccount, peer, messageID)
             ensureCurrent(requestedAccount, requestedSession)
+            if (known) return
             try {
                 remove(peer, messageID)
                 persist(requestedAccount, requestedSession, peer, setOf(messageID))
@@ -101,12 +105,18 @@ internal class XingDunC2CDeletionRequests(
                 throw error
             } catch (error: Exception) {
                 ensureCurrent(requestedAccount, requestedSession)
+                if (error is XingDunApiException && (error.isUnauthorized ||
+                        error.httpStatus in DENIED || error.businessCode in DENIED)) throw error
                 // A lost response is never success unless the server's deletion record proves it.
                 if (messageID !in queryFor(requestedAccount, requestedSession, peer, setOf(messageID))) throw error
             }
         } finally {
             operations.remove(key)
         }
+    }
+
+    private companion object {
+        val DENIED = setOf(400, 403, 404, 405, 422, 429)
     }
 
     private fun ensureCurrent(requestedAccount: String, requestedSession: Any) {

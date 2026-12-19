@@ -121,7 +121,10 @@ internal class XingDunDeletionReads(
                 { XingDunSessionManager.currentUiSession()?.scopeKey }) { owner, path, body ->
                 val session = requireNotNull(XingDunSessionManager.currentSession())
                 check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
-                XingDunSessionManager.apiClient().post(session, path, body, JsonObject::class.java)
+                val fallback = path == "message/c2cDeleted" &&
+                    XingDunC2CDeletionSync.owner()?.let(XingDunC2CDeletionSync::allowVisibleCheck) == true
+                XingDunSessionManager.apiClient().post(session, path, body, JsonObject::class.java,
+                    deletionReason = if (fallback) "legacy" else null)
             }
         }
     }

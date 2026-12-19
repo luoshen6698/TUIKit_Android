@@ -1,6 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import com.google.gson.JsonParser
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageQuoteInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
@@ -114,7 +115,7 @@ class XingDunC2CDeletionTest {
         val remembered = mutableSetOf<String>()
         val requests = XingDunC2CDeletionRequests({ "account" }, { _, _ -> if (removed) setOf("M1") else emptySet() },
             { peer, id -> assertEquals("bob", peer); assertEquals("M1", id); removed = true; mutations++; throw IOException("lost response") },
-            { _, _, ids -> remembered += ids })
+            { _, _, ids -> remembered += ids }, confirmed = { _, _, id -> id in remembered })
         requests.delete("bob", "M1")
         requests.delete("bob", "M1")
         assertEquals(1, mutations)
@@ -135,10 +136,24 @@ class XingDunC2CDeletionTest {
         assertEquals(setOf("M1"), remembered)
     }
 
-    @Test fun `lookup unavailable refuses mutation and keeps local history intact`() = runBlocking {
-        val requests = XingDunC2CDeletionRequests({ "account" }, { _, _ -> throw IOException("not deployed") },
-            { _, _ -> fail("No write without authoritative lookup") }, { _, _, _ -> fail("No optimistic hide") })
-        try { requests.delete("bob", "M1"); fail("Should fail closed") } catch (_: IOException) { }
+    @Test fun `explicit deletion denials never trigger fallback reads or a success marker`() = runBlocking {
+        for (denied in listOf(XingDunApiException(400, 200, "denied"), XingDunApiException(null, 403, "denied"))) {
+            val requests = XingDunC2CDeletionRequests({ "account" }, { _, _ -> error("No read after denial") },
+                { _, _ -> throw denied }, { _, _, _ -> fail("No optimistic hide") })
+            assertSame(denied, runCatching { requests.delete("bob", "M1") }.exceptionOrNull())
+        }
+    }
+
+    @Test fun `successful delete needs no read even when lookup is unavailable`() = runBlocking {
+        var reads = 0
+        var writes = 0
+        val remembered = mutableSetOf<String>()
+        val requests = XingDunC2CDeletionRequests({ "account" }, { _, _ -> reads++; throw IOException("offline") },
+            { _, _ -> writes++ }, { _, _, ids -> remembered += ids })
+        requests.delete("bob", "M1")
+        assertEquals(0, reads)
+        assertEquals(1, writes)
+        assertEquals(setOf("M1"), remembered)
     }
 
     @Test fun `account switch rejects in flight result and never persists into the new account`() = runBlocking {
@@ -166,7 +181,8 @@ class XingDunC2CDeletionTest {
         var account = "tenant-sdk-alice"
         var mutations = 0
         fun coordinator() = XingDunC2CDeletionRequests({ account }, { _, _ -> setOf("M1") },
-            { _, _ -> mutations++ }, { key, peer, ids -> disk["$key:$peer"] = disk["$key:$peer"].orEmpty() + ids })
+            { _, _ -> mutations++ }, { key, peer, ids -> disk["$key:$peer"] = disk["$key:$peer"].orEmpty() + ids },
+            confirmed = { key, peer, id -> id in disk["$key:$peer"].orEmpty() })
         coordinator().check("bob", setOf("M1"))
         assertEquals(setOf("M1"), disk["tenant-sdk-alice:bob"])
         coordinator().delete("bob", "M1")
@@ -213,8 +229,9 @@ class XingDunC2CDeletionTest {
         var writes = 0
         var mutations = 0
         val requests = XingDunC2CDeletionRequests({ "stable-account" }, { _, _ ->
-            gate.invalidateAndRun { }; gate.begin(); setOf("M1")
+            fail("No pre-read"); emptySet()
         }, { _, _ -> mutations++ }, { _, _, _ -> writes++ }, session = gate::currentGeneration,
+            confirmed = { _, _, _ -> gate.invalidateAndRun { }; gate.begin(); false },
             commit = { expected, action -> gate.commit(expected as Long, action) })
         try { requests.delete("bob", "M1"); fail("Old login instance must not succeed") }
         catch (_: IllegalStateException) { }
@@ -232,6 +249,7 @@ class XingDunC2CDeletionTest {
             query = { _, _ -> if (deleted) setOf("photo-M1") else emptySet() },
             remove = { _, _ -> mutations++; deleted = true },
             remember = { _, _, ids -> remembered += ids },
+            confirmed = { _, _, id -> id in remembered },
             session = gate::currentGeneration,
             commit = { expected, action -> gate.commitLocalState(expected as Long, action) },
         )

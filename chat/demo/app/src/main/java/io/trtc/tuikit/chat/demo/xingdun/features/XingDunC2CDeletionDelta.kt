@@ -7,16 +7,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
+import java.io.IOException
 
 /**
- * Only positive marks survive process death. A cursor never outlives the complete set it covers.
+ * A durable cursor is only a starting point. Visibility always waits for a fresh, complete read.
  * All consumers share one account read. Events arriving during a read require one subsequent read.
  */
 internal class XingDunC2CDeletionDelta(
     private val current: () -> XingDunMessageDisplayScope?,
-    private val fetch: suspend (XingDunMessageDisplayScope, String) -> JsonObject,
-    private val persist: (XingDunMessageDisplayScope, Map<String, Set<String>>) -> Unit,
+    private val fetch: suspend (XingDunMessageDisplayScope, String, String) -> JsonObject,
+    private val persist: (XingDunMessageDisplayScope, Map<String, Set<String>>, String) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val restore: (XingDunMessageDisplayScope) -> String = { "" },
+    private val onRetry: (XingDunMessageDisplayScope, Long) -> Unit = { _, _ -> },
     private val onComplete: (XingDunMessageDisplayScope, Long, Boolean) -> Unit = { _, _, _ -> },
 ) {
     private data class State(
@@ -26,6 +29,8 @@ internal class XingDunC2CDeletionDelta(
         val expires: Long = 0,
         val retryAt: Long = 0,
         val unsupported: Boolean = false,
+        val transient: Boolean = false,
+        val failures: Int = 0,
     )
 
     private val lock = Mutex()
@@ -34,6 +39,14 @@ internal class XingDunC2CDeletionDelta(
 
     fun ready(owner: XingDunMessageDisplayScope): Boolean =
         state?.let { it.owner == owner && it.cursor.isNotEmpty() && clock() < it.expires } == true
+
+    fun nextDelay(owner: XingDunMessageDisplayScope): Long {
+        val current = state?.takeIf { it.owner == owner } ?: return PERIOD_MS
+        return (maxOf(current.retryAt, current.expires) - clock()).coerceIn(1L, PERIOD_MS)
+    }
+
+    fun allowVisibleCheck(owner: XingDunMessageDisplayScope): Boolean =
+        state?.let { it.owner == owner && (it.unsupported || it.transient && it.failures >= 2) } == true
 
     fun unsupported(owner: XingDunMessageDisplayScope): Boolean =
         state?.let { it.owner == owner && it.unsupported } == true
@@ -45,17 +58,25 @@ internal class XingDunC2CDeletionDelta(
             check(current() == owner)
             val base = state?.takeIf { it.owner == owner } ?: State(owner)
             val now = clock()
-            if (base.retryAt > now && (base.unsupported || !force || observed !== state)) return@withLock false
+            if (base.retryAt > now) return@withLock false
             if (ready(owner) && (base.through >= requested || !event && (!force || observed !== state))) return@withLock true
             try {
                 if (event || force) delay(120) // Gather SDK reconnect, revocation and control bursts.
                 check(current() == owner)
                 val through = serial.get()
                 val startedAt = System.currentTimeMillis()
-                var cursor = base.cursor
+                var cursor = base.cursor.ifEmpty { restore(owner) }
+                val reason = when {
+                    base.failures > 0 -> "retry"
+                    event -> "event"
+                    base.cursor.isEmpty() -> "init"
+                    now >= base.expires -> "timer"
+                    else -> "resume"
+                }
                 val seen = hashSetOf(cursor)
                 do {
-                    val page = fetch(owner, cursor)
+                    check(current() == owner)
+                    val page = fetch(owner, cursor, reason)
                     check(current() == owner)
                     require(page.keySet() == setOf("cursor", "has_more", "items"))
                     val next = string(page, "cursor")
@@ -80,7 +101,7 @@ internal class XingDunC2CDeletionDelta(
                             it.asString.also { id -> require(XingDunC2CDeletionPolicy.validID(id)) }
                         }
                     }
-                    if (changes.isNotEmpty()) persist(owner, changes)
+                    if (next != cursor) persist(owner, changes, next)
                     check(current() == owner)
                     cursor = next
                 } while (more.asBoolean)
@@ -93,8 +114,14 @@ internal class XingDunC2CDeletionDelta(
             } catch (error: Exception) {
                 check(current() == owner)
                 val legacy = error is XingDunApiException && !error.isUnauthorized && error.httpStatus in listOf(404, 405)
-                // Retry from the last completed cursor. Never interpret a failed read as zero deletions.
-                state = base.copy(expires = Long.MIN_VALUE, retryAt = clock() + if (legacy) PERIOD_MS else 15_000L, unsupported = legacy)
+                // A denial, malformed cursor page or disk failure never authorizes an alternate read.
+                val transient = error is IOException || error is XingDunApiException &&
+                    !error.isUnauthorized && (error.httpStatus ?: 0) in 500..599
+                // Force, reconnect and hint paths share the same retry window.
+                val wait = if (legacy) 300_000L else retryDelay(base.failures)
+                state = base.copy(expires = Long.MIN_VALUE, retryAt = clock() + wait, unsupported = legacy,
+                    transient = transient, failures = base.failures + 1)
+                onRetry(owner, wait)
                 false
             }
         }
@@ -106,5 +133,9 @@ internal class XingDunC2CDeletionDelta(
         return value.asString
     }
 
-    companion object { const val PERIOD_MS = 300_000L }
+    companion object {
+        const val PERIOD_MS = 600_000L
+        fun retryDelay(failures: Int): Long = RETRIES[failures.coerceAtMost(RETRIES.lastIndex)]
+        private val RETRIES = longArrayOf(2_000L, 10_000L, 30_000L, 60_000L)
+    }
 }

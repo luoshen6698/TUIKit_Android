@@ -26,14 +26,14 @@ class XingDunC2CDeletionDeltaTest {
     }
     private fun create(read: suspend (String) -> JsonObject) = XingDunC2CDeletionDelta(
         { current },
-        { _, cursor -> calls.add(cursor); read(cursor) },
-        { account, changes ->
+        { _, cursor, _ -> calls.add(cursor); read(cursor) },
+        { account, changes, _ ->
             assertEquals(current, account)
             changes.forEach { (peer, ids) -> deleted[peer] = deleted[peer].orEmpty() + ids }
         }, { time },
     )
 
-    @Test fun coldPagesThenOrdinaryReadsAreLocalUntilFiveMinutes() = runBlocking {
+    @Test fun coldPagesThenOrdinaryReadsAreLocalUntilTenMinutes() = runBlocking {
         val delta = create { cursor ->
             when (cursor) {
                 "" -> page("a", true, "\"M1\",\"M2\"")
@@ -44,7 +44,7 @@ class XingDunC2CDeletionDeltaTest {
         repeat(200) { assertTrue(delta.sync(first)) }
         assertEquals(listOf("", "a"), calls)
         assertEquals(setOf("M1", "M2", "M3"), deleted["bob"])
-        time += 299_999
+        time += 599_999
         assertTrue(delta.ready(first))
         time++
         assertFalse(delta.ready(first))
@@ -117,12 +117,41 @@ class XingDunC2CDeletionDeltaTest {
             assertTrue(deleted.isEmpty())
         }
         val delta = XingDunC2CDeletionDelta({ current },
-            { _, cursor -> assertEquals("", cursor); page("v1", ids = "\"M1\"") },
-            { _, _ -> error("disk full") }, { time })
+            { _, cursor, _ -> assertEquals("", cursor); page("v1", ids = "\"M1\"") },
+            { _, _, _ -> error("disk full") }, { time })
         repeat(2) {
             assertFalse(delta.sync(first))
             assertFalse(delta.ready(first))
             time += 16_000
+        }
+    }
+
+    @Test fun eventAndReconnectShareBackoffAfterTransportErrors() = runBlocking {
+        val delta = create { if (calls.size <= 2) error("offline") else page("v1") }
+        assertFalse(delta.sync(first))
+        for (interval in listOf(2_000L, 10_000L)) {
+            val before = calls.size
+            time += interval - 1L
+            assertFalse(delta.sync(first, force = true))
+            assertFalse(delta.sync(first, event = true))
+            assertEquals(before, calls.size)
+            time++
+            delta.sync(first)
+        }
+        assertTrue(delta.ready(first))
+        assertEquals(3, calls.size)
+    }
+
+    @Test fun visibleFallbackRequiresLegacyOrRepeatedNetworkFailureAndHasBoundedRetry() = runBlocking {
+        for (error in listOf(java.io.IOException("offline"), XingDunApiException(403, 200, "denied"),
+            IllegalStateException("invalid page"))) {
+            val delta = create { throw error }
+            for ((index, wait) in listOf(2_000L, 10_000L, 30_000L, 60_000L, 60_000L).withIndex()) {
+                assertFalse(delta.sync(first))
+                assertEquals(wait, delta.nextDelay(first))
+                assertEquals(index > 0 && error is java.io.IOException, delta.allowVisibleCheck(first))
+                time += wait
+            }
         }
     }
 
@@ -133,15 +162,18 @@ class XingDunC2CDeletionDeltaTest {
         }
         repeat(10) { assertFalse(delta.sync(first, force = true)) }
         assertTrue(delta.unsupported(first))
+        assertTrue(delta.allowVisibleCheck(first))
         assertFalse(delta.ready(first))
         assertEquals(1, calls.size)
         time += 300_000
         assertTrue(delta.sync(first))
         assertFalse(delta.unsupported(first))
+        assertFalse(delta.allowVisibleCheck(first))
+        assertEquals(600_000L, delta.nextDelay(first))
         assertEquals(listOf("", ""), calls)
     }
 
-    @Test fun pageRetentionHasNoSmallSetCutoffAndColdBootAlwaysRestartsAtEmptyCursor() = runBlocking {
+    @Test fun pageRetentionHasNoSmallSetCutoffAndMissingIndexRestartsAtEmptyCursor() = runBlocking {
         fun process() = create { cursor ->
             val index = cursor.toIntOrNull() ?: 0
             page((index + 1).toString(), index < 59,
@@ -156,6 +188,43 @@ class XingDunC2CDeletionDeltaTest {
         }
         assertEquals(120, calls.size)
         assertEquals("", calls[60])
+    }
+
+    @Test fun persistedCursorNeverGrantsVisibilityWithoutReverification() = runBlocking {
+        val disk = mutableMapOf<String, String>()
+        val triggers = mutableListOf<String>()
+        fun process() = XingDunC2CDeletionDelta({ current },
+            { owner, cursor, reason ->
+                assertEquals(owner, current)
+                triggers += reason
+                calls += cursor
+                if (calls.size == 2) error("offline")
+                when (cursor) {
+                    "" -> page("snapshot", ids = "\"original\"")
+                    "snapshot" -> page("recent", ids = "\"offline\"")
+                    else -> page("recent")
+                }
+            }, { owner, changes, cursor ->
+                changes.forEach { (peer, ids) -> deleted[peer] = deleted[peer].orEmpty() + ids }
+                disk[owner.account] = cursor
+            }, { time }, restore = { disk[it.account].orEmpty() })
+        assertTrue(process().sync(first))
+        val next = process()
+        assertFalse(next.ready(first))
+        assertFalse(next.sync(first))
+        assertFalse(next.ready(first))
+        assertFalse(next.allowVisibleCheck(first))
+        time += 2_000
+        assertTrue(next.sync(first))
+        assertEquals(setOf("original", "offline"), deleted["bob"])
+        assertTrue(next.sync(first, event = true))
+        assertTrue(next.sync(first, force = true))
+        time += 600_000
+        assertTrue(next.sync(first))
+        current = first.copy(account = "other")
+        assertTrue(next.sync(current))
+        assertEquals(listOf("", "snapshot", "snapshot", "recent", "recent", "recent", ""), calls)
+        assertEquals(listOf("init", "init", "retry", "event", "resume", "timer", "init"), triggers)
     }
 
     @Test fun verifiedAccountPageReleasesOnlyEarlierDirectHolds() {
