@@ -23,15 +23,31 @@ internal class XingDunC2CDeletionMarkerStore(
         return preferences.getStringSet("$account:$peer", emptySet()).orEmpty().toSet()
     }
 
-    fun remember(requestedAccount: String, peer: String, ids: Set<String>) {
-        require(XingDunC2CDeletionPolicy.validID(peer) && ids.all(XingDunC2CDeletionPolicy::validID))
-        synchronized(preferences) {
+    private var retryWrite = false
+
+    fun remember(requestedAccount: String, peer: String, ids: Set<String>) =
+        rememberPage(requestedAccount, mapOf(peer to ids))
+
+    fun rememberPage(requestedAccount: String, changes: Map<String, Set<String>>) {
+        val changed = mutableListOf<String>()
+        val persisted = synchronized(preferences) {
             check(account() == requestedAccount) { "Session changed" }
-            val key = "$requestedAccount:$peer"
-            val previous = preferences.getStringSet(key, emptySet()).orEmpty().toSet()
-            if (previous.containsAll(ids)) return
-            check(preferences.edit().putStringSet(key, previous + ids).commit()) { "Deletion state was not persisted" }
+            val editor = preferences.edit()
+            for ((peer, ids) in changes) {
+                require(XingDunC2CDeletionPolicy.validID(peer) && ids.all(XingDunC2CDeletionPolicy::validID))
+                val key = "$requestedAccount:$peer"
+                val previous = preferences.getStringSet(key, emptySet()).orEmpty()
+                if (previous.containsAll(ids)) continue
+                editor.putStringSet(key, previous + ids)
+                changed.add(peer)
+            }
+            // SharedPreferences may update memory even if commit fails. A retry must flush that memory.
+            if (retryWrite) editor.putLong("last_retry", System.nanoTime())
+            else if (changed.isEmpty()) return
+            retryWrite = true
+            editor.commit().also { retryWrite = !it }
         }
-        onChanged("c2c_$peer")
+        changed.forEach { onChanged("c2c_$it") }
+        check(persisted) { "Deletion state was not persisted" }
     }
 }

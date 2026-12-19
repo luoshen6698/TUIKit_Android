@@ -53,6 +53,16 @@ internal class XingDunGroupDeletionVisibilityState(private val clock: () -> Long
     }
     fun isPending(scope: String, id: String) = pending[scope]?.containsKey(id) == true
 
+    /** Only an account snapshot started after the hint can release it. Keep newer and other-owner holds. */
+    fun releaseDirect(owner: XingDunMessageDisplayScope, started: Long): Set<String> {
+        val prefix = owner.groupKey("")
+        val changed = mutableSetOf<String>()
+        pending.forEach { (key, ids) ->
+            if (key.startsWith(prefix + "c2c_") && release(key, ids.keys, started)) changed.add(key.removePrefix(prefix))
+        }
+        return changed
+    }
+
     fun canDisplay(scope: String, id: String, deleted: Boolean, ownSending: Boolean, ownFailed: Boolean): Boolean {
         if (deleted || isPending(scope, id)) return false
         if (ownSending) liveSending.getOrPut(scope) { ConcurrentHashMap.newKeySet() }.add(id)

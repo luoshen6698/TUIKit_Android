@@ -20,6 +20,12 @@ class XingDunGroupDeleteRequestPolicyTest {
     private fun request(url: String) = Request.Builder().url(url)
         .post("{\"group_id\":\"fixture\",\"message_server_id\":\"M1\"}".toRequestBody("application/json".toMediaType())).build()
 
+    @Test fun directDeletionDeltaUsesStrictReadEnvelopeRatherThanMutationPath() {
+        val delta = request("https://example.invalid/prod/im/v1/message/c2cDeletionDelta")
+        assertTrue(XingDunGroupDeleteRequestPolicy.isRead(delta))
+        assertFalse(XingDunGroupDeleteRequestPolicy.appliesTo(delta))
+    }
+
     @Test fun revocationAckCannotRedirectOrReplayOnOtherSessions() {
         val ack = request("https://example.invalid/api/message/c2cRevokeAck")
         assertTrue(XingDunGroupDeleteRequestPolicy.appliesTo(ack))

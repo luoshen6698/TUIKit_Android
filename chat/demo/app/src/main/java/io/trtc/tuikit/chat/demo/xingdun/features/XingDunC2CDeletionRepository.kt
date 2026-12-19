@@ -78,14 +78,27 @@ internal object XingDunC2CDeletionRepository {
         return markers(context).readForAccount(peer, account)
     }
 
-    suspend fun check(context: Context, conversationID: String, messageIDs: Set<String>): Set<String> = withContext(Dispatchers.IO) {
-        val peer = peer(conversationID)
+    fun rememberPage(context: Context, account: String, changes: Map<String, Set<String>>) =
+        markers(context).rememberPage(account, changes)
+
+    suspend fun check(context: Context, conversationID: String, messageIDs: Set<String>,
+                      strict: Boolean = false): Set<String> = withContext(Dispatchers.IO) {
+        val expected = checkNotNull(XingDunC2CDeletionSync.owner())
+        val peer = requireNotNull(XingDunC2CDeletionPolicy.peer(conversationID, expected.selfUserID))
+        if (!strict && (XingDunC2CDeletionSync.ready(expected) || XingDunC2CDeletionSync.ensure(expected))) {
+            check(expected == XingDunC2CDeletionSync.owner())
+            return@withContext markers(context).readForAccount(peer, expected.account).intersect(messageIDs)
+        }
+        check(expected == XingDunC2CDeletionSync.owner())
         val known = deletedIDs(context, conversationID).intersect(messageIDs)
         val missing = messageIDs - known
         if (missing.isEmpty()) return@withContext known
-        known + XingDunGroupDeletionRepository.readScoped(conversationID, missing) {
+        val deleted = XingDunGroupDeletionRepository.readScoped(conversationID, missing) {
             requests(context).check(peer, missing)
         }
+        check(expected == XingDunC2CDeletionSync.owner())
+        XingDunGroupDeletionRepository.directVerified(expected, conversationID, missing)
+        known + deleted
     }
 
     suspend fun delete(context: Context, conversationID: String, messageID: String) = withContext(Dispatchers.IO) {
@@ -95,23 +108,26 @@ internal object XingDunC2CDeletionRepository {
     suspend fun filterMessages(context: Context, conversationID: String, messages: List<MessageInfo>,
                                strict: Boolean = false): List<MessageInfo> {
         if (!conversationID.startsWith("c2c_")) return messages
-        val owner = XingDunSessionManager.currentUiSession()?.scopeKey ?: return emptyList()
+        val owner = XingDunC2CDeletionSync.owner() ?: return emptyList()
         val candidates = SearchMessageVisibility.candidateIDs(messages).filter(XingDunC2CDeletionPolicy::validID).toSet()
         if (strict) require(messages.all { it.msgID in candidates && it.quoteInfo?.msgID?.let { id -> id in candidates } != false })
         try { candidates.chunked(100).forEach {
-            check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
-            check(context, conversationID, it.toSet())
+            check(owner == XingDunC2CDeletionSync.owner())
+            check(context, conversationID, it.toSet(), strict = strict)
         } }
         catch (error: CancellationException) { throw error }
         catch (error: Exception) {
             // Browsing retains known history offline. Forwarding requires a fresh successful read.
             if (strict) throw error
         }
-        if (owner != XingDunSessionManager.currentUiSession()?.scopeKey) return emptyList()
-        val deleted = deletedIDs(context, conversationID)
-        return SearchMessageVisibility.redactQuotes(conversationID, messages.filterNot {
-            it.msgID in deleted || XingDunGroupDeletionRepository.isPending(conversationID, it.msgID)
+        if (owner != XingDunC2CDeletionSync.owner()) return emptyList()
+        val deleted = displayDeletedIDs(context, conversationID, owner.selfUserID, owner.account)
+        val synced = XingDunC2CDeletionSync.ready(owner)
+        val visible = SearchMessageVisibility.redactQuotes(conversationID, messages.filterNot {
+            it.msgID in deleted || XingDunGroupDeletionRepository.isPending(conversationID, it.msgID) ||
+                (!synced && !XingDunGroupDeletionRepository.directChecked(conversationID, it.msgID))
         })
+        return if (owner == XingDunC2CDeletionSync.owner()) visible else emptyList()
     }
 
     fun addListener(listener: (String) -> Unit) { listeners += listener }

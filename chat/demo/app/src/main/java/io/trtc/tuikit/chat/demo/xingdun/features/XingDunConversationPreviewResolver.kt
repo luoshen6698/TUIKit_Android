@@ -38,6 +38,9 @@ internal object XingDunConversationPreviewResolver {
                         XingDunGroupNoticeVisibility.hides(conversation.conversationID, it)
                     } == true ||
                     XingDunMessageDeletionVisibility.isDeleted(conversation.conversationID, conversation.lastMessage?.msgID.orEmpty()) ||
+                    (conversation.conversationID.startsWith("c2c_") && conversation.lastMessage?.let {
+                        !XingDunGroupDeletionRepository.directChecked(conversation.conversationID, it.msgID)
+                    } == true) ||
                     (conversation.conversationID.startsWith("group_") && conversation.lastMessage?.let {
                         !XingDunGroupDeletionRepository.canDisplay(conversation.conversationID, it)
                     } == true) ||
@@ -94,8 +97,9 @@ internal object XingDunConversationPreviewResolver {
             // allowing the active page and foreground scan to join the same tenant read.
             val id = conversation.conversationID
             val last = conversation.lastMessage?.let { it.copy(quoteInfo = it.quoteInfo?.copy()) }
-            if (id.startsWith("group_") && last != null && XingDunGroupDeletionPolicy.validMessage(last.msgID) &&
-                !XingDunGroupDeletionRepository.isHidden(id, last.msgID) &&
+            if (last != null && (id.startsWith("group_") && XingDunGroupDeletionPolicy.validMessage(last.msgID) ||
+                    id.startsWith("c2c_") && XingDunC2CDeletionPolicy.validID(last.msgID)) &&
+                !XingDunMessageDeletionVisibility.isDeleted(id, last.msgID) &&
                 !XingDunConversationPreviewPolicy.shouldSkipInConversationList(XingDunCustomMessageParser.parse(last)) &&
                 !XingDunGroupNoticeVisibility.hides(id, last)) {
                 val visible = XingDunMessageDeletionVisibility.filterMessages(storeContext(), id, listOf(last))

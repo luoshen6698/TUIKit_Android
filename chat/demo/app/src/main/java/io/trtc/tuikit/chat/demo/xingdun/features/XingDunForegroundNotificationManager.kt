@@ -11,6 +11,7 @@ import com.tencent.imsdk.v2.V2TIMAdvancedMsgListener
 import com.tencent.imsdk.v2.V2TIMConversation
 import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMMessage
+import com.tencent.imsdk.v2.V2TIMUserFullInfo
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallHistoryNotificationManager
@@ -58,6 +59,15 @@ internal object XingDunForegroundNotificationManager {
     private var activeConversationID: String? = null
 
     private val messageListener = object : V2TIMAdvancedMsgListener() {
+        override fun onRecvMessageRevoked(msgID: String?, user: V2TIMUserFullInfo?, reason: String?) {
+            XingDunC2CDeletionSync.onRecall(appContext, msgID)
+        }
+
+        @Deprecated("Legacy Tencent callback")
+        override fun onRecvMessageRevoked(msgID: String?) {
+            XingDunC2CDeletionSync.onRecall(appContext, msgID)
+        }
+
         override fun onRecvNewMessage(message: V2TIMMessage?) {
             message ?: return
             val conversationID = conversationID(message) ?: return
@@ -127,7 +137,10 @@ internal object XingDunForegroundNotificationManager {
             override fun onActivityStarted(activity: Activity) {
                 synchronized(this@XingDunForegroundNotificationManager) {
                     startedActivityCount += 1
-                    if (startedActivityCount == 1) XingDunGroupDeletionSync.setForeground(appContext, true)
+                    if (startedActivityCount == 1) {
+                        XingDunGroupDeletionSync.setForeground(appContext, true)
+                        XingDunC2CDeletionSync.foreground(appContext, true)
+                    }
                     // Do not scan all chats on every in-app navigation. Login can also
                     // complete during an activity transition, so check the session epoch.
                     XingDunC2CDeletionSync.refresh(appContext, force = startedActivityCount == 1)
@@ -137,7 +150,10 @@ internal object XingDunForegroundNotificationManager {
             override fun onActivityStopped(activity: Activity) {
                 synchronized(this@XingDunForegroundNotificationManager) {
                     startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-                    if (startedActivityCount == 0) XingDunGroupDeletionSync.setForeground(appContext, false)
+                    if (startedActivityCount == 0) {
+                        XingDunGroupDeletionSync.setForeground(appContext, false)
+                        XingDunC2CDeletionSync.foreground(appContext, false)
+                    }
                 }
             }
 

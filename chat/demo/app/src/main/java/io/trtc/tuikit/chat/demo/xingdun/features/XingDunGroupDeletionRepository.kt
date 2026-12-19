@@ -47,15 +47,39 @@ internal object XingDunGroupDeletionRepository {
             },
             visibility = visibility,
             revision = { SearchMessageVisibility.revision.value },
+            directReady = XingDunC2CDeletionSync::ready,
         )
     }
 
     fun isDeleted(conversationID: String, id: String) = applicationContext?.let { id in deletedIDs(it, conversationID) } == true
     fun isHidden(conversationID: String, id: String): Boolean = isDeleted(conversationID, id) || isPending(conversationID, id)
     fun isPending(conversationID: String, id: String): Boolean = visibility.isPending(scopeKey(conversationID), id)
-    fun quoteHidden(conversationID: String, id: String): Boolean = XingDunGroupDeletionPolicy.group(conversationID) != null &&
+    fun quoteHidden(conversationID: String, id: String): Boolean = if (conversationID.startsWith("c2c_")) {
+        !directChecked(conversationID, id)
+    } else XingDunGroupDeletionPolicy.group(conversationID) != null &&
         (isHidden(conversationID, id) || !visibility.isChecked(scopeKey(conversationID), id))
     fun verificationFailed(conversationID: String) = scopeKey(conversationID) in failedQueries
+
+    fun directChecked(conversationID: String, id: String): Boolean {
+        val owner = XingDunC2CDeletionSync.owner() ?: return false
+        return XingDunC2CDeletionSync.ready(owner) || visibility.isChecked(owner.groupKey(conversationID), id)
+    }
+
+    fun directVerified(owner: XingDunMessageDisplayScope, conversationID: String, ids: Set<String>) {
+        if (!XingDunC2CDeletionSync.ready(owner) &&
+            visibility.checked(owner.groupKey(conversationID), ids, Long.MIN_VALUE)) {
+            XingDunConversationPreviewResolver.invalidateResolved()
+            SearchMessageVisibility.invalidate()
+        }
+    }
+
+    fun releaseDirectHints(owner: XingDunMessageDisplayScope, started: Long) {
+        visibility.releaseDirect(owner, started).forEach(::visibilityChanged)
+    }
+
+    fun holdDirectHint(owner: XingDunMessageDisplayScope, conversationID: String, ids: Set<String>, legacy: Boolean) {
+        if (visibility.hold(owner.groupKey(conversationID), ids, if (legacy) 11_000 else 0)) visibilityChanged(conversationID)
+    }
 
     fun holdHint(conversationID: String, ids: Set<String>) {
         if (!visibility.hold(scopeKey(conversationID), ids)) return
@@ -142,6 +166,7 @@ internal object XingDunGroupDeletionRepository {
             else XingDunC2CDeletionRepository.displayDeletedIDs(context, conversation, display.selfUserID, display.account)
         },
         visibility = visibility, revision = { SearchMessageVisibility.revision.value },
+        directReady = XingDunC2CDeletionSync::ready,
     ).map(conversationID, messages) { it }
 
     suspend fun filterMessages(context: Context, conversationID: String, messages: List<MessageInfo>): List<MessageInfo> =

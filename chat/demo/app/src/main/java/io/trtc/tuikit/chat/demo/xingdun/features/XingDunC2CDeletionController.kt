@@ -3,6 +3,7 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 import android.content.Context
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
+import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
-/** Every loaded history page and foreground interval is checked, independently of auto-delete settings. */
+/** Account deltas are shared. Only old tenants and incomplete syncs still need per-page repair. */
 internal class XingDunC2CDeletionController(
     context: Context,
     private val conversationID: String,
@@ -41,8 +42,9 @@ internal class XingDunC2CDeletionController(
             mutex.withLock { checks.clear() }
             launch { store.state.messageList.collect { reconcile() } }
             while (isActive && account == XingDunSessionManager.currentUiSession()?.scopeKey) {
-                reconcile()
-                delay(15_000)
+                delay(60_000)
+                val owner = XingDunC2CDeletionSync.owner() ?: break
+                if (!XingDunC2CDeletionSync.ready(owner)) reconcile()
             }
         }
     }
@@ -60,14 +62,21 @@ internal class XingDunC2CDeletionController(
             try {
                 val messages = store.state.messageList.value.toList()
                 val now = System.currentTimeMillis()
-                val pins = setOfNotNull(XingDunPinnedMessageRepository.directPin(context, conversationID)?.messageId)
-                val ids = checks.due(messages, user.timUserId, pins, now, { row ->
+                val snapshot = XingDunMessageDisplayScope(user.accountKey, user.authenticationGeneration, user.timUserId)
+                val synced = XingDunC2CDeletionSync.ready(snapshot) || XingDunC2CDeletionSync.ensure(snapshot)
+                if (snapshot != XingDunC2CDeletionSync.owner()) return@withLock
+                val pins = if (synced) emptySet() else setOfNotNull(XingDunPinnedMessageRepository.directPin(context, conversationID)?.messageId)
+                val isControl = { row: MessageInfo ->
                     val custom = XingDunCustomMessageParser.parse(row)
                     if (custom?.type == "remote_delete") {
                         XingDunC2CDeletionSync.onHint(context, conversationID, custom.values)
                     }
                     custom?.isControl == true
-                }, { XingDunGroupDeletionRepository.isPending(conversationID, it) })
+                }
+                val ids = if (synced) {
+                    messages.forEach { isControl(it) }
+                    emptySet()
+                } else checks.due(messages, user.timUserId, pins, now, isControl, { XingDunGroupDeletionRepository.isPending(conversationID, it) })
                     .filter(XingDunC2CDeletionPolicy::validID)
                 try {
                     for (chunk in ids.chunked(100)) {
@@ -79,7 +88,8 @@ internal class XingDunC2CDeletionController(
                 if (account != XingDunSessionManager.currentUiSession()?.scopeKey) return@withLock
                 val deleted = XingDunC2CDeletionRepository.deletedIDs(context, conversationID)
                 val due = messages.filter { it.msgID in deleted }
-                if (due.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
+                if (due.isNotEmpty()) withContext(Dispatchers.Main.immediate) remove@{
+                    if (snapshot != XingDunC2CDeletionSync.owner()) return@remove
                     suspendCancellableCoroutine<Unit> { continuation ->
                         store.deleteMessages(due, object : CompletionHandler {
                             override fun onSuccess() { if (continuation.isActive) continuation.resume(Unit) }

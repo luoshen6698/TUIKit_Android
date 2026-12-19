@@ -225,7 +225,9 @@ internal object XingDunPinnedMessageRepository {
     }
 
     private fun directPage(context: Context, conversationID: String): XingDunPinnedMessagePage {
-        val items = listOfNotNull(directPin(context, conversationID))
+        val items = listOfNotNull(directPin(context, conversationID)?.takeIf {
+            XingDunGroupDeletionRepository.directChecked(conversationID, it.messageId)
+        })
         return XingDunPinnedMessagePage(items = items, total = items.size)
     }
 

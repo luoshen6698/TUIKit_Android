@@ -31,7 +31,7 @@ internal object XingDunGroupDeleteRequestPolicy {
             request.url.encodedPath.endsWith("/message/c2cRevokeAck")
         )
     fun isRead(request: Request): Boolean = request.method == "POST" && listOf("/message/groupDeleted", "/message/groupDeletePermissions",
-        "/message/deletionSync", "/message/c2cDeleted", "/message/c2cPeerState")
+        "/message/deletionSync", "/message/c2cDeletionDelta", "/message/c2cDeleted", "/message/c2cPeerState")
         .any { request.url.encodedPath.endsWith(it) }
     fun client(base: OkHttpClient): OkHttpClient = base.newBuilder()
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()

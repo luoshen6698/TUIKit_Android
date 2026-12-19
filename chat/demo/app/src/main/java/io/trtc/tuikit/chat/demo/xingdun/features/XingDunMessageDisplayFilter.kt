@@ -13,6 +13,7 @@ internal class XingDunMessageDisplayFilter(
     private val deletedIDs: (String, XingDunMessageDisplayScope) -> Set<String>,
     private val visibility: XingDunGroupDeletionVisibilityState,
     private val revision: () -> Long,
+    private val directReady: (XingDunMessageDisplayScope) -> Boolean = { true },
 ) {
     fun map(conversationID: String, messages: List<MessageInfo>, mapper: (List<MessageInfo>) -> List<MessageInfo>): List<MessageInfo> {
         if (!conversationID.startsWith("group_") && !conversationID.startsWith("c2c_")) return mapper(messages)
@@ -20,17 +21,18 @@ internal class XingDunMessageDisplayFilter(
         val source = currentScope() ?: return emptyList()
         if (source.account.isBlank() || source.selfUserID.isBlank()) return emptyList()
         val group = conversationID.startsWith("group_")
+        val requiresChecks = group || !directReady(source)
         val deleted = deletedIDs(conversationID, source).toSet()
         val key = source.groupKey(conversationID)
         val visible = messages.filter { message ->
-            if (!group) message.msgID !in deleted && !visibility.isPending(key, message.msgID) else {
+            if (!requiresChecks) message.msgID !in deleted && !visibility.isPending(key, message.msgID) else {
                 val own = message.isSentBySelf && message.from.userID == source.selfUserID
                 visibility.canDisplay(key, message.msgID, message.msgID in deleted,
                     own && message.status == MessageStatus.SENDING, own && message.status == MessageStatus.SEND_FAIL)
             }
         }.map { message ->
             val quote = message.quoteInfo ?: return@map message
-            if (quote.msgID in deleted || visibility.isPending(key, quote.msgID) || group && !visibility.isChecked(key, quote.msgID)) {
+            if (quote.msgID in deleted || visibility.isPending(key, quote.msgID) || requiresChecks && !visibility.isChecked(key, quote.msgID)) {
                 message.copy(quoteInfo = quote.copy(status = MessageStatus.DELETED, messagePayload = null))
             } else message
         }

@@ -8,10 +8,14 @@ import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMMessage
 import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.imsdk.v2.V2TIMValueCallback
+import com.google.gson.JsonObject
+import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -23,7 +27,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Reconnect/foreground repair checks actual history IDs, not just the last control envelope. */
+/** Account-level delta for normal clients. Only tenants without this route need SDK history scans. */
 internal object XingDunC2CDeletionSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val hints = ConcurrentHashMap.newKeySet<String>()
@@ -31,17 +35,96 @@ internal object XingDunC2CDeletionSync {
     private var initialized = false
     @Volatile private var lastScanOwner: String? = null
     private var rescan = false
+    private var timer: Job? = null
+    private lateinit var delta: XingDunC2CDeletionDelta
+
+    fun owner() = XingDunSessionManager.currentUiSession()?.let {
+        XingDunMessageDisplayScope(it.accountKey, it.authenticationGeneration, it.timUserId)
+    }
+
+    fun ready(account: XingDunMessageDisplayScope) = ::delta.isInitialized && delta.ready(account)
+
+    suspend fun ensure(account: XingDunMessageDisplayScope, force: Boolean = false, event: Boolean = false): Boolean {
+        if (!::delta.isInitialized) return false
+        val synced = delta.sync(account, force, event)
+        check(owner() == account)
+        return synced
+    }
 
     @Synchronized fun initialize(context: Context) {
         if (initialized) return
         initialized = true
         val appContext = context.applicationContext
+        delta = XingDunC2CDeletionDelta(::owner, { expected, cursor ->
+            val session = requireNotNull(XingDunSessionManager.currentSession())
+            check(expected == owner() && XingDunC2CDeletionRepository.accountKey(session) == expected.account)
+            XingDunSessionManager.apiClient().post(session, "message/c2cDeletionDelta",
+                mapOf("cursor" to cursor), JsonObject::class.java)
+        }, { expected, changes ->
+            XingDunSessionManager.commitIfAuthenticationGeneration(expected.generation) {
+                check(expected == owner())
+                XingDunC2CDeletionRepository.rememberPage(appContext, expected.account, changes)
+            }
+        }, onComplete = { expected, startedAt, notify ->
+            if (expected == owner()) {
+                XingDunGroupDeletionRepository.releaseDirectHints(expected, startedAt)
+                if (notify) {
+                    XingDunConversationPreviewResolver.clear()
+                    SearchMessageVisibility.invalidate()
+                }
+            }
+        })
         V2TIMManager.getInstance().addIMSDKListener(object : V2TIMSDKListener() {
             override fun onConnectSuccess() { refresh(appContext, force = true) }
         })
     }
 
-    @Synchronized fun refresh(context: Context, force: Boolean = false) {
+    @Synchronized fun foreground(context: Context, active: Boolean) {
+        if (!active) {
+            timer?.cancel()
+            timer = null
+            return
+        }
+        if (timer?.isActive == true) return
+        val app = context.applicationContext
+        timer = scope.launch {
+            while (isActive) {
+                delay(XingDunC2CDeletionDelta.PERIOD_MS)
+                refresh(app, force = true)
+            }
+        }
+    }
+
+    fun refresh(context: Context, force: Boolean = false, event: Boolean = false) {
+        val expected = owner() ?: return
+        if (!force && !event && ready(expected)) return
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                if (!ensure(expected, force, event) && delta.unsupported(expected) && !event) {
+                    legacyScan(app, force)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { Log.w("XDC2CDeletion", "Account reconciliation deferred") }
+        }
+    }
+
+    // SDK revocation has no conversation field. Do not turn a group recall into a tenant check.
+    fun onRecall(context: Context, messageID: String?) {
+        if (messageID == null || !XingDunC2CDeletionPolicy.validID(messageID)) return
+        val expected = owner() ?: return
+        V2TIMManager.getMessageManager().findMessages(listOf(messageID), object : V2TIMValueCallback<List<V2TIMMessage>> {
+            override fun onSuccess(value: List<V2TIMMessage>?) {
+                if (expected != owner() || value.orEmpty().any { it.msgID == messageID && !it.groupID.isNullOrBlank() }) return
+                refresh(context, event = true)
+            }
+            override fun onError(code: Int, desc: String?) {
+                if (expected == owner()) refresh(context, event = true)
+            }
+        })
+    }
+
+    @Synchronized private fun legacyScan(context: Context, force: Boolean) {
         val account = XingDunSessionManager.currentUiSession()?.scopeKey ?: return
         if (!force && lastScanOwner == account) return
         if (scanning) {
@@ -89,7 +172,7 @@ internal object XingDunC2CDeletionSync {
                     scanning = false
                     if (rescan) {
                         rescan = false
-                        refresh(appContext, force = true)
+                        if (account == XingDunSessionManager.currentUiSession()?.scopeKey) legacyScan(appContext, force = true)
                     }
                 }
             }
@@ -98,24 +181,36 @@ internal object XingDunC2CDeletionSync {
 
     fun onHint(context: Context, conversationID: String, values: Map<String, String>, control: V2TIMMessage? = null) {
         val user = XingDunSessionManager.currentUiSession() ?: return
+        val expected = XingDunMessageDisplayScope(user.accountKey, user.authenticationGeneration, user.timUserId)
         val account = user.scopeKey
         val peer = XingDunC2CDeletionPolicy.peer(conversationID, user.timUserId) ?: return
         if (control != null && (control.userID != peer || !control.groupID.isNullOrBlank())) return
         val ids = XingDunAutoDeletePolicy.remoteDeletedIDs(values["message_ids"])
             .filter(XingDunC2CDeletionPolicy::validID).toSet()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || ids.size > 100 || expected != owner()) return
+        if (XingDunC2CDeletionRepository.deletedIDs(context, conversationID).containsAll(ids)) {
+            if (control != null) scope.launch { if (expected == owner()) deleteLocally(control, account) }
+            return
+        }
         val key = "$account:$conversationID:${ids.sorted()}"
         if (!hints.add(key)) return
         val deadline = System.currentTimeMillis() + 11_000L
-        XingDunGroupDeletionRepository.holdHint(conversationID, ids)
+        XingDunGroupDeletionRepository.holdDirectHint(expected, conversationID, ids, delta.unsupported(expected))
         scope.launch {
             try {
+                ensureAccount(account)
+                if (ensure(expected, event = true)) {
+                    val confirmed = XingDunC2CDeletionRepository.deletedIDs(context, conversationID).intersect(ids)
+                    deleteIDs(confirmed, account, peer)
+                    if (control != null) deleteLocally(control, account)
+                    return@launch
+                }
                 for (chunk in ids.chunked(100)) {
                     for ((attempt, wait) in listOf(0L, 1_000L, 2_000L, 4_000L, 4_000L).withIndex()) {
                         delay(wait)
                         ensureAccount(account)
                         try {
-                            val confirmed = XingDunC2CDeletionRepository.check(context, conversationID, chunk.toSet())
+                            val confirmed = XingDunC2CDeletionRepository.check(context, conversationID, chunk.toSet(), strict = true)
                             deleteIDs(confirmed, account, peer)
                             if (confirmed.containsAll(chunk)) break
                         } catch (error: CancellationException) { throw error }
