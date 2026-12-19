@@ -36,19 +36,24 @@ val dedicatedVivoPushEnabled = offlinePushEnabled && clientReleaseChannel == "vi
 val dedicatedHonorPushEnabled = offlinePushEnabled && clientReleaseChannel == "honor"
 val otherVendorPushEnabled = offlinePushEnabled && clientReleaseChannel !in setOf("huawei", "xiaomi", "vivo", "oppo", "honor")
 
-// TIMPush 9.0.7652 ships vivo-vendor 4.1.0.1 without stack map frames.
-// Ask AGP to rebuild only this SDK's frames, leaving its instructions intact.
-abstract class VivoFrames : AsmClassVisitorFactory<InstrumentationParameters.None> {
-    override fun isInstrumentable(classData: ClassData): Boolean =
-        classData.className.startsWith("com.vivo.push.") || classData.className.startsWith("com.vivo.vms.")
+// TIMPush 9.0.7652 bundles vendor JARs missing stack map frames. Rebuild only
+// their frames, leaving method instructions and the original AARs intact.
+abstract class PushSdkFrames : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData): Boolean = with(classData.className) {
+        startsWith("com.vivo.push.") || startsWith("com.vivo.vms.") ||
+            startsWith("com.xiaomi.push.") || startsWith("com.xiaomi.mipush.") ||
+            startsWith("com.xiaomi.clientreport.") || startsWith("com.xiaomi.channel.commonutils.") ||
+            startsWith("com.heytap.mcssdk.") || startsWith("com.heytap.msp.push.") ||
+            startsWith("com.mcs.aidl.")
+    }
 
     override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
         object : ClassVisitor(instrumentationContext.apiVersion.get(), nextClassVisitor) {}
 }
 
-if (dedicatedVivoPushEnabled || otherVendorPushEnabled) {
+if (dedicatedVivoPushEnabled || dedicatedXiaomiPushEnabled || dedicatedOPPOPushEnabled || otherVendorPushEnabled) {
     androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
-        variant.instrumentation.transformClassesWith(VivoFrames::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(PushSdkFrames::class.java, InstrumentationScope.ALL) {}
         variant.instrumentation.setAsmFramesComputationMode(
             FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_CLASSES
         )
