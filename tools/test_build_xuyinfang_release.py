@@ -11,6 +11,26 @@ from unittest.mock import patch
 import build_xuyinfang_release as release
 
 
+class R8Tests(unittest.TestCase):
+    def build(self, log):
+        return release.run_gradle([sys.executable, '-c', 'import sys; print(sys.argv[1], file=sys.stderr)', log],
+                                  Path.cwd(), os.environ)
+
+    def test_fresh_and_cached(self):
+        task = '> Task :app:minifyReleaseWithR8'
+        self.assertEqual(self.build(task + '\nBUILD SUCCESSFUL'), 0)
+        for status in ('UP-TO-DATE', 'SKIPPED', 'FROM-CACHE', 'NO-SOURCE', ''):
+            with self.subTest(status=status), self.assertRaisesRegex(SystemExit, 'No fresh'):
+                self.build(task + ' ' + status if status else 'BUILD SUCCESSFUL')
+
+    def test_warnings_with_success_exit(self):
+        for warning in ('WARNING: vivo.jar: R8: Expected stack map table for method',
+                        'WARNING: R8: Missing class org.bouncycastle.crypto.BlockCipher',
+                        'WARNING: R8: new diagnostic'):
+            with self.subTest(warning=warning), self.assertRaisesRegex(SystemExit, 'diagnostics'):
+                self.build('> Task :app:minifyReleaseWithR8\n' + warning)
+
+
 class ReleaseSourceTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -69,7 +89,7 @@ class ReleaseSourceTests(unittest.TestCase):
 
     def test_unpublished_local_commit_cannot_start_build(self):
         self.git('-C', str(self.remote), 'update-ref', 'refs/heads/main', self.old)
-        with patch.object(subprocess, 'call') as gradle, self.assertRaisesRegex(SystemExit, self.old):
+        with patch.object(release, 'run_gradle') as gradle, self.assertRaisesRegex(SystemExit, self.old):
             self.invoke(self.current, ':app:assembleRelease')
         gradle.assert_not_called()
 
@@ -130,7 +150,7 @@ class ReleaseSourceTests(unittest.TestCase):
             return run(cmd, *args, **kwargs)
 
         self.start(patch.object(subprocess, 'run', side_effect=simulate))
-        self.start(patch.object(subprocess, 'call', side_effect=action))
+        self.gradle = self.start(patch.object(release, 'run_gradle', side_effect=action))
 
     def test_remote_changes_during_build(self):
         self.git('switch', '-q', '-C', 'main', self.old)
@@ -154,7 +174,15 @@ class ReleaseSourceTests(unittest.TestCase):
                 patch.object(release, 'record_artifact') as record:
             self.assertEqual(self.invoke(self.current, ':app:assembleRelease'), 0)
         self.assertEqual(live.call_count, 2)
-        record.assert_called_once_with(self.current, 'vivo', self.current, None, None)
+        self.assertEqual(self.gradle.call_args.args[0][-3:], [':app:minifyReleaseWithR8', '--rerun', '--no-build-cache'])
+        record.assert_called_once_with(self.current, 'vivo', self.current, None, None, True)
+
+    def test_failed_r8_check_cannot_leave_valid_marker(self):
+        self.mock_build(SystemExit('R8 failed'))
+        self.marker.write_text('previous')
+        with self.assertRaisesRegex(SystemExit, 'R8 failed'):
+            self.invoke(self.current, ':app:packageRelease')
+        self.assertFalse(self.marker.exists())
 
     def test_old_apk_cannot_be_relabelled(self):
         self.apk.write_bytes(b'old')
@@ -167,15 +195,18 @@ class ReleaseSourceTests(unittest.TestCase):
             (tool_dir / name).touch()
         manifest = 'A: name="com.xuyinfang.distribution.channel"\nA: value="vivo"'
         signer = 'certificate SHA-256 digest: a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff'
-        with patch.object(release, 'SDK', self.output), \
+        with patch.object(release, 'SDK', self.output), patch.object(release, 'verify_push') as verify, \
                 patch.object(subprocess, 'check_output', side_effect=[manifest, signer] * 3):
             with self.assertRaisesRegex(SystemExit, 'Unchanged APK'):
-                release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), b'old proof')
+                release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), b'old proof', True)
             self.assertFalse(self.marker.exists())
-            release.record_artifact(self.current, 'vivo', self.current, None, None)
+            release.record_artifact(self.current, 'vivo', self.current, None, None, True)
+            verify.assert_called_with(self.apk, self.output.parents[1] / 'mapping/release/configuration.txt',
+                                      'vivo', True, tool_dir)
             proof = self.marker.read_bytes()
             self.assertEqual(json.loads(proof)['originMain'], self.current)
-            release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), proof)
+            self.assertTrue(json.loads(proof)['r8Checked'])
+            release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), proof, True)
             self.assertEqual(self.marker.read_bytes(), proof)
 
 

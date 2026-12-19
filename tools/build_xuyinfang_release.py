@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from release_push_checks import verify_push
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path.home() / 'Documents/project/TUIKit_Android-xuyingfang'
 ORIGIN = 'https://github.com/luoshen6698/TUIKit_Android.git'
@@ -74,7 +76,27 @@ def apk_stamp():
     return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def record_artifact(commit, channel, remote, previous_stamp, previous_record):
+def run_gradle(command, cwd, env):
+    ran_r8 = False
+    warnings = 0
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, errors='replace') as process:
+        for line in process.stdout:
+            print(line, end='', flush=True)
+            if line.strip() == '> Task :app:minifyReleaseWithR8':
+                ran_r8 = True
+            if re.search(r'(?i)\b(?:warning|error)\b.*\bR8:|\bMissing class |Expected stack map table', line):
+                warnings += 1
+    if process.returncode:
+        return process.returncode
+    if not ran_r8:
+        raise SystemExit('No fresh release R8 execution. Cached or skipped checks cannot certify an APK.')
+    if warnings:
+        raise SystemExit(f'R8 reported {warnings} diagnostics. Inspect the build log before releasing.')
+    return 0
+
+
+def record_artifact(commit, channel, remote, previous_stamp, previous_record, push_enabled):
     apk = OUTPUT / 'app-release.apk'
     metadata = json.loads((OUTPUT / 'output-metadata.json').read_text())
     elements = metadata.get('elements', [])
@@ -93,13 +115,14 @@ def record_artifact(commit, channel, remote, previous_stamp, previous_record):
                                    env={**os.environ, 'JAVA_HOME': str(JDK)}, text=True)
     if 'certificate SHA-256 digest: a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff' not in cert:
         raise SystemExit('APK was not signed with the filed Xuyinfang certificate.')
+    verify_push(apk, OUTPUT.parents[1] / 'mapping/release/configuration.txt', channel, push_enabled, tool_dir)
     checksum = hashlib.sha256()
     with apk.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             checksum.update(chunk)
     record = dict(commit=commit, originMain=remote, channel=channel, package=PACKAGE,
                   versionName=elements[0]['versionName'], versionCode=elements[0]['versionCode'],
-                  sha256=checksum.hexdigest())
+                  offlinePush=push_enabled, r8Checked=True, sha256=checksum.hexdigest())
     encoded = (json.dumps(record, indent=2) + '\n').encode()
     # An up-to-date Gradle task may reuse an APK. Never assign it a different source.
     if previous_stamp == apk_stamp() and previous_record != encoded:
@@ -135,22 +158,23 @@ def main():
                XINGDUN_RELEASE_KEY_PASSWORD=password)
     tasks = tasks or [':app:testReleaseUnitTest', ':app:assembleRelease']
     channel = env.get('XINGDUN_RELEASE_CHANNEL', 'universal')
-    builds_release = any(task in ('assembleRelease', 'app:assembleRelease', ':app:assembleRelease') for task in tasks)
-    if builds_release:
-        marker = OUTPUT / 'xuyinfang-release-source.json'
-        previous_stamp = apk_stamp()
-        previous_record = marker.read_bytes() if marker.is_file() else None
-        marker.unlink(missing_ok=True)
+    if not any(task.split(':')[-1] in ('assembleRelease', 'packageRelease') for task in tasks):
+        raise SystemExit('Use :app:assembleRelease for a checked release APK or --source-only.')
+    marker = OUTPUT / 'xuyinfang-release-source.json'
+    previous_stamp = apk_stamp()
+    previous_record = marker.read_bytes() if marker.is_file() else None
+    marker.unlink(missing_ok=True)
+    # R8 diagnostics are emitted only when the shrinker actually runs.
+    tasks.extend([':app:minifyReleaseWithR8', '--rerun', '--no-build-cache'])
     command = ['./gradlew', '--no-daemon', '--max-workers=2', '--console=plain',
                '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8',
                '-Pkotlin.compiler.execution.strategy=in-process',
                '-PXINGDUN_HOME_ENABLED=true', '-PXINGDUN_OFFLINE_PUSH_ENABLED=' + push_enabled, *tasks]
-    result = subprocess.call(command, cwd=ROOT / 'chat/demo', env=env)
+    result = run_gradle(command, cwd=ROOT / 'chat/demo', env=env)
     if result != 0:
         return result
     remote = verify_source(args.commit)
-    if builds_release:
-        record_artifact(args.commit, channel, remote, previous_stamp, previous_record)
+    record_artifact(args.commit, channel, remote, previous_stamp, previous_record, push_enabled == 'true')
     return 0
 
 if __name__ == '__main__':

@@ -1,6 +1,13 @@
 import java.security.KeyStore
 import java.security.MessageDigest
 import groovy.json.JsonSlurper
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
+import org.objectweb.asm.ClassVisitor
 
 plugins {
     id("com.android.application")
@@ -28,6 +35,25 @@ val dedicatedOPPOPushEnabled = offlinePushEnabled && clientReleaseChannel == "op
 val dedicatedVivoPushEnabled = offlinePushEnabled && clientReleaseChannel == "vivo"
 val dedicatedHonorPushEnabled = offlinePushEnabled && clientReleaseChannel == "honor"
 val otherVendorPushEnabled = offlinePushEnabled && clientReleaseChannel !in setOf("huawei", "xiaomi", "vivo", "oppo", "honor")
+
+// TIMPush 9.0.7652 ships vivo-vendor 4.1.0.1 without stack map frames.
+// Ask AGP to rebuild only this SDK's frames, leaving its instructions intact.
+abstract class VivoFrames : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData): Boolean =
+        classData.className.startsWith("com.vivo.push.") || classData.className.startsWith("com.vivo.vms.")
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        object : ClassVisitor(instrumentationContext.apiVersion.get(), nextClassVisitor) {}
+}
+
+if (dedicatedVivoPushEnabled || otherVendorPushEnabled) {
+    androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+        variant.instrumentation.transformClassesWith(VivoFrames::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.setAsmFramesComputationMode(
+            FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_CLASSES
+        )
+    }
+}
 
 val releaseApplicationId = "com.xuyinfang.app"
 val pushConfigFile = file("src/main/assets/timpush-configs.json")
@@ -180,6 +206,15 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (offlinePushEnabled) {
+                // Restore both bridges' consumer rules except for global -ignorewarnings.
+                optimization.keepRules { ignoreFrom("com.tencent.timpush:huawei:9.0.7652") }
+                proguardFiles("timpush-huawei.pro")
+                if (dedicatedHonorPushEnabled || otherVendorPushEnabled) {
+                    optimization.keepRules { ignoreFrom("com.tencent.timpush:honor:9.0.7652") }
+                    proguardFiles("timpush-honor.pro")
+                }
+            }
             if (releaseSigningReady) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -310,6 +345,8 @@ dependencies {
     if (offlinePushEnabled) {
         implementation("com.tencent.timpush:timpush:9.0.7652")
         implementation("com.tencent.timpush:huawei:9.0.7652")
+        // HMS security-encrypt references lightweight BC APIs. No global provider registration.
+        implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     }
     if (dedicatedHonorPushEnabled || otherVendorPushEnabled) {
         implementation("com.tencent.timpush:honor:9.0.7652")

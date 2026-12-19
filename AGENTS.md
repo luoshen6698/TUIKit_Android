@@ -16,7 +16,8 @@
     python3 tools/build_xuyinfang_release.py --commit <40位提交> :app:assembleRelease
   ```
 
-- 出包后核对同目录的 `xuyinfang-release-source.json` 中的 `commit`、`originMain`、渠道、包名、版本和 APK 哈希，再复制或安装对应 APK。构建后复核失败时不得交付残留 APK。切换渠道须重新构建并校验本轮产物。
+- 正式出包须显式使用 `:app:assembleRelease` 或使用脚本默认任务。脚本强制重新执行 R8，发现警告、跳过压缩、全局屏蔽警告、成品推送组件或配置不符合渠道要求时停止。升级 TIMPush 时核对华为和荣耀桥接库的保留规则及 vivo 栈映射处理。
+- 出包后核对同目录的 `xuyinfang-release-source.json` 中的 `commit`、`originMain`、`offlinePush`、`r8Checked`、渠道、包名、版本和 APK 哈希，再复制或安装对应 APK。构建后复核失败时不得交付残留 APK。切换渠道须重新构建并校验本轮产物。
 
 ## 任务记录与验收资料
 
