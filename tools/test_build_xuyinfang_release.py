@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
-"""Verify release source selection without a remote Git connection."""
-
+"""Exercise release checks with real local Git repositories, without external access."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -16,45 +15,169 @@ class ReleaseSourceTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.repo = Path(temp.name).resolve()
-        self.git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-        self.git("init", "-b", "main")
-        self.git("config", "user.name", "Release source test")
-        self.git("config", "user.email", "test@example.invalid")
-        self.git("remote", "add", "origin", release.ORIGIN)
-        self.source_file = self.repo / "source.txt"
-        self.source_file.write_text("published source\n")
-        self.git("add", "source.txt")
-        self.git("commit", "-m", "published")
-        self.published_sha = self.git("rev-parse", "HEAD").strip()
-        self.git("update-ref", "refs/remotes/origin/main", self.published_sha)
-        self.source_file.write_text("approved local source\n")
-        self.git("commit", "-am", "approve local source")
-        self.local_sha = self.git("rev-parse", "HEAD").strip()
+        base = Path(temp.name).resolve()
+        self.repo, self.remote, self.output = base / 'checkout', base / 'origin.git', base / 'apk'
+        self.repo.mkdir()
+        self.output.mkdir()
+        self.marker = self.output / 'xuyinfang-release-source.json'
+        self.apk = self.output / 'app-release.apk'
+        self.start(patch.dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                              GIT_ALLOW_PROTOCOL='file', XINGDUN_RELEASE_CHANNEL='vivo'))
+        self.start(patch.multiple(release, ROOT=self.repo, SOURCE=self.repo,
+                                  ORIGIN=str(self.remote), OUTPUT=self.output))
+        self.git('init', '-b', 'main')
+        self.git('config', 'user.name', 'Release source test')
+        self.git('config', 'user.email', 'test@example.invalid')
+        self.source = self.repo / 'source.txt'
+        self.source.write_text('old\n')
+        self.git('add', 'source.txt')
+        self.git('commit', '-m', 'first')
+        self.old = self.git('rev-parse', 'HEAD')
+        self.source.write_text('new\n')
+        self.git('commit', '-am', 'second')
+        self.current = self.git('rev-parse', 'HEAD')
+        self.git('clone', '--bare', '--quiet', '.', str(self.remote))
+        self.git('remote', 'add', 'origin', str(self.remote))
+        self.git('update-ref', 'refs/remotes/origin/main', self.current)
+
+    def start(self, mock):
+        self.addCleanup(mock.stop)
+        return mock.start()
 
     def git(self, *args):
-        self.assertNotIn(args[0], {"ls-remote", "fetch", "pull", "push"})
-        return subprocess.run(["git", *args], cwd=self.repo, env=self.git_env,
-                              capture_output=True, text=True, check=True).stdout
+        return subprocess.check_output(['git', *args], cwd=self.repo, text=True).strip()
 
-    def check_source(self, sha):
-        with patch.multiple(release, ROOT=self.repo, SOURCE=self.repo, git=self.git), \
-             patch.object(sys, "argv", ["build_xuyinfang_release.py", "--commit", sha, "--source-only"]):
+    def invoke(self, sha, *flags):
+        with patch.object(sys, 'argv', ['build_xuyinfang_release.py', '--commit', sha, *flags]):
             return release.main()
 
-    def test_accepts_local_commit_ahead_of_origin_main(self):
-        self.assertNotEqual(self.local_sha, self.git("rev-parse", "origin/main").strip())
-        self.assertEqual(self.check_source(self.local_sha), 0)
+    def test_live_match_despite_stale_cached_ref_and_local_materials(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.old)
+        for name in ('logo.png', 'signing/sample.cer', '安卓截图/a.png', '备案+软著资料 (叙音坊).md'):
+            path = self.repo / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('material')
+        self.assertEqual(self.invoke(self.current, '--source-only'), 0)
+        self.assertEqual(self.git('rev-parse', 'origin/main'), self.old)
 
-    def test_rejects_an_unapproved_head(self):
-        with self.assertRaisesRegex(SystemExit, "at the approved commit"):
-            self.check_source(self.published_sha)
+    def test_local_behind_with_falsely_matching_cache(self):
+        self.git('switch', '-q', '-C', 'main', self.old)
+        self.git('update-ref', 'refs/remotes/origin/main', self.old)
+        with self.assertRaisesRegex(SystemExit, self.current):
+            self.invoke(self.old, '--source-only')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.old)
 
-    def test_rejects_uncommitted_changes(self):
-        self.source_file.write_text("unreviewed changes\n")
-        with self.assertRaisesRegex(SystemExit, "contains changes"):
-            self.check_source(self.local_sha)
+    def test_unpublished_local_commit_cannot_start_build(self):
+        self.git('-C', str(self.remote), 'update-ref', 'refs/heads/main', self.old)
+        with patch.object(subprocess, 'call') as gradle, self.assertRaisesRegex(SystemExit, self.old):
+            self.invoke(self.current, ':app:assembleRelease')
+        gradle.assert_not_called()
+
+    def test_missing_remote_main(self):
+        self.git('-C', str(self.remote), 'update-ref', '-d', 'refs/heads/main')
+        with self.assertRaisesRegex(SystemExit, 'Cannot verify live'):
+            self.invoke(self.current, '--source-only')
+
+    def test_unreachable_remote(self):
+        self.remote.rename(self.remote.with_suffix('.offline'))
+        with self.assertRaisesRegex(SystemExit, 'Cannot verify live'):
+            self.invoke(self.current, '--source-only')
+
+    def test_timeout_and_invalid_ref_output(self):
+        with patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('git', 30)), \
+                self.assertRaisesRegex(SystemExit, 'Cannot verify live'):
+            release.live_main()
+        row = self.current.encode() + b'\trefs/heads/main\n'
+        for raw in (b'', row + row, row.replace(b'heads', b'tags'), row[1:], b'not-a-sha\trefs/heads/main\n'):
+            with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, raw)), \
+                    self.assertRaisesRegex(SystemExit, 'exactly one'):
+                release.live_main()
+
+    def test_unapproved_head_and_origin(self):
+        with self.assertRaisesRegex(SystemExit, 'at the approved commit'):
+            self.invoke(self.old, '--source-only')
+        with self.assertRaisesRegex(SystemExit, '40-character'):
+            self.invoke(self.current[:8], '--source-only')
+        self.git('remote', 'set-url', 'origin', str(self.repo))
+        with self.assertRaisesRegex(SystemExit, 'not the approved repository'):
+            self.invoke(self.current, '--source-only')
+
+    def test_dirty_sources_and_hidden_flags(self):
+        self.source.write_text('local edit')
+        with self.assertRaisesRegex(SystemExit, 'contains changes'):
+            self.invoke(self.current, '--source-only')
+        self.git('update-index', '--assume-unchanged', 'source.txt')
+        with self.assertRaisesRegex(SystemExit, 'hidden Git'):
+            self.invoke(self.current, '--source-only')
+
+    def test_dry_run_leaves_previous_evidence_untouched(self):
+        self.marker.write_text('previous')
+        for option in ('-m', '--dry-run'):
+            with self.assertRaisesRegex(SystemExit, 'dry runs'):
+                self.invoke(self.current, ':app:assembleRelease', option)
+        self.assertEqual(self.marker.read_text(), 'previous')
+
+    def mock_build(self, action):
+        jdk = self.output / 'jdk'
+        (jdk / 'bin').mkdir(parents=True)
+        (jdk / 'bin/java').touch()
+        self.start(patch.multiple(release, JDK=jdk, KEYSTORE=self.source))
+        run = subprocess.run
+
+        def simulate(cmd, *args, **kwargs):
+            if cmd[0] == 'security':
+                return subprocess.CompletedProcess(cmd, 0, 'fixture')
+            return run(cmd, *args, **kwargs)
+
+        self.start(patch.object(subprocess, 'run', side_effect=simulate))
+        self.start(patch.object(subprocess, 'call', side_effect=action))
+
+    def test_remote_changes_during_build(self):
+        self.git('switch', '-q', '-C', 'main', self.old)
+        self.git('-C', str(self.remote), 'update-ref', 'refs/heads/main', self.old)
+        self.marker.write_text('previous')
+
+        def advance(*args, **kwargs):
+            self.git('-C', str(self.remote), 'update-ref', 'refs/heads/main', self.current)
+            self.apk.write_bytes(b'build')
+            return 0
+
+        self.mock_build(advance)
+        with patch.object(release, 'record_artifact') as record, self.assertRaisesRegex(SystemExit, self.current):
+            self.invoke(self.old, ':app:assembleRelease')
+        record.assert_not_called()
+        self.assertFalse(self.marker.exists())
+
+    def test_matching_build_checks_twice_then_records(self):
+        self.mock_build(lambda *args, **kwargs: 0)
+        with patch.object(release, 'live_main', wraps=release.live_main) as live, \
+                patch.object(release, 'record_artifact') as record:
+            self.assertEqual(self.invoke(self.current, ':app:assembleRelease'), 0)
+        self.assertEqual(live.call_count, 2)
+        record.assert_called_once_with(self.current, 'vivo', self.current, None, None)
+
+    def test_old_apk_cannot_be_relabelled(self):
+        self.apk.write_bytes(b'old')
+        metadata = dict(applicationId=release.PACKAGE, elements=[dict(outputFile=self.apk.name,
+                                                                     versionName='1.0.0', versionCode=1)])
+        (self.output / 'output-metadata.json').write_text(json.dumps(metadata))
+        tool_dir = self.output / 'build-tools/1'
+        tool_dir.mkdir(parents=True)
+        for name in ('aapt', 'apksigner'):
+            (tool_dir / name).touch()
+        manifest = 'A: name="com.xuyinfang.distribution.channel"\nA: value="vivo"'
+        signer = 'certificate SHA-256 digest: a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff'
+        with patch.object(release, 'SDK', self.output), \
+                patch.object(subprocess, 'check_output', side_effect=[manifest, signer] * 3):
+            with self.assertRaisesRegex(SystemExit, 'Unchanged APK'):
+                release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), b'old proof')
+            self.assertFalse(self.marker.exists())
+            release.record_artifact(self.current, 'vivo', self.current, None, None)
+            proof = self.marker.read_bytes()
+            self.assertEqual(json.loads(proof)['originMain'], self.current)
+            release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), proof)
+            self.assertEqual(self.marker.read_bytes(), proof)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

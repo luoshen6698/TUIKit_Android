@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the local signed Xuyinfang APK; secrets are read from macOS Keychain."""
+"""Build a signed Xuyinfang APK from the approved, published main commit."""
 import argparse
 import hashlib
 import json
@@ -25,11 +25,27 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT).decode('utf-8')
 
 
+def live_main():
+    # A different checkout can push without updating this checkout's tracking ref.
+    try:
+        result = subprocess.run(
+            ['git', 'ls-remote', '--exit-code', '--refs', 'origin', 'refs/heads/main'],
+            cwd=ROOT, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise SystemExit('Cannot verify live origin/main. Check GitHub access and retry.') from None
+    match = re.fullmatch(rb'([0-9a-f]{40})\trefs/heads/main\n?', result.stdout)
+    if not match:
+        raise SystemExit('Expected exactly one valid refs/heads/main from origin.')
+    return match[1].decode('ascii')
+
+
 def verify_source(commit):
     if ROOT != SOURCE.resolve() or Path(git('rev-parse', '--show-toplevel').strip()).resolve() != ROOT:
         raise SystemExit(f'Android release source must be {SOURCE}.')
     if not re.fullmatch('[0-9a-f]{40}', commit):
-        raise SystemExit('Pass the approved full 40-character local main commit with --commit.')
+        raise SystemExit('Pass the approved full 40-character published main commit with --commit.')
     if git('remote', 'get-url', 'origin').strip() != ORIGIN:
         raise SystemExit('Android release origin is not the approved repository.')
     if git('branch', '--show-current').strip() != 'main' or git('rev-parse', 'HEAD').strip() != commit:
@@ -42,10 +58,23 @@ def verify_source(commit):
         if entry.startswith('?? ') and entry[3:].split('/', 1)[0] in MATERIALS:
             continue
         raise SystemExit('Android release source contains changes or unexpected local files.')
-    print(f'Release source verified: {ROOT} local main {commit}', flush=True)
+    remote = live_main()
+    if remote != commit:
+        raise SystemExit(f'Local main {commit} differs from live origin/main {remote}. '
+                         'Review and sync the checkout before building.')
+    print(f'Release source verified: {ROOT} main = live origin/main = {remote}', flush=True)
+    return remote
 
 
-def record_artifact(commit, channel):
+def apk_stamp():
+    try:
+        info = (OUTPUT / 'app-release.apk').stat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def record_artifact(commit, channel, remote, previous_stamp, previous_record):
     apk = OUTPUT / 'app-release.apk'
     metadata = json.loads((OUTPUT / 'output-metadata.json').read_text())
     elements = metadata.get('elements', [])
@@ -68,19 +97,26 @@ def record_artifact(commit, channel):
     with apk.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             checksum.update(chunk)
-    record = dict(commit=commit, channel=channel, package=PACKAGE, versionName=elements[0]['versionName'],
-                  versionCode=elements[0]['versionCode'], sha256=checksum.hexdigest())
-    (OUTPUT / 'xuyinfang-release-source.json').write_text(json.dumps(record, indent=2) + '\n')
+    record = dict(commit=commit, originMain=remote, channel=channel, package=PACKAGE,
+                  versionName=elements[0]['versionName'], versionCode=elements[0]['versionCode'],
+                  sha256=checksum.hexdigest())
+    encoded = (json.dumps(record, indent=2) + '\n').encode()
+    # An up-to-date Gradle task may reuse an APK. Never assign it a different source.
+    if previous_stamp == apk_stamp() and previous_record != encoded:
+        raise SystemExit('Unchanged APK lacks matching provenance. Run :app:packageRelease --rerun :app:assembleRelease.')
+    (OUTPUT / 'xuyinfang-release-source.json').write_bytes(encoded)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--commit', required=True, help='Approved full commit SHA on local main.')
-    parser.add_argument('--source-only', action='store_true')
+    parser.add_argument('--commit', required=True, help='Full SHA shared by local main and live origin/main.')
+    parser.add_argument('--source-only', action='store_true', help='Verify the source against GitHub without building.')
     args, tasks = parser.parse_known_args()
     verify_source(args.commit)
     if args.source_only:
         return 0
+    if '--dry-run' in tasks or '-m' in tasks:
+        raise SystemExit('Gradle dry runs cannot certify an APK. Use --source-only to check the source.')
     if not KEYSTORE.is_file() or not (JDK / 'bin/java').is_file():
         raise SystemExit('Missing local signing identity or JDK 17; see delivery materials.')
     result = subprocess.run(['security', 'find-generic-password', '-s', SERVICE,
@@ -99,9 +135,12 @@ def main():
                XINGDUN_RELEASE_KEY_PASSWORD=password)
     tasks = tasks or [':app:testReleaseUnitTest', ':app:assembleRelease']
     channel = env.get('XINGDUN_RELEASE_CHANNEL', 'universal')
-    builds_release = any(task in ('assembleRelease', ':app:assembleRelease') for task in tasks)
+    builds_release = any(task in ('assembleRelease', 'app:assembleRelease', ':app:assembleRelease') for task in tasks)
     if builds_release:
-        (OUTPUT / 'xuyinfang-release-source.json').unlink(missing_ok=True)
+        marker = OUTPUT / 'xuyinfang-release-source.json'
+        previous_stamp = apk_stamp()
+        previous_record = marker.read_bytes() if marker.is_file() else None
+        marker.unlink(missing_ok=True)
     command = ['./gradlew', '--no-daemon', '--max-workers=2', '--console=plain',
                '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8',
                '-Pkotlin.compiler.execution.strategy=in-process',
@@ -109,9 +148,9 @@ def main():
     result = subprocess.call(command, cwd=ROOT / 'chat/demo', env=env)
     if result != 0:
         return result
-    verify_source(args.commit)
+    remote = verify_source(args.commit)
     if builds_release:
-        record_artifact(args.commit, channel)
+        record_artifact(args.commit, channel, remote, previous_stamp, previous_record)
     return 0
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@
 ## 叙音坊渠道出包
 
 - 固定出包来源为 `/Users/mac/Documents/project/TUIKit_Android-xuyingfang` 的 `main`。TEIM 的安卓子模块用于锁定引用和对照，不作为渠道出包目录。
-- 指定已核准的本地 `main` 完整提交。构建入口在构建前后核对提交和工作区，拒绝未提交源码。渠道出包可以使用尚未推送的本地提交，GitHub 同步按用户安排。已有非构建资料保留。
+- 指定核准的 40 位提交。只检查来源及正式构建前后，出包脚本均实时查询 GitHub 的 `refs/heads/main`。指定提交、本地 `main` 的 HEAD 与远端必须一致。发现未提交源码、提交不一致、网络失败或远端响应异常时停止，不使用本地缓存替代，不自动拉取或覆盖工作区。先核对差异并同步，再重新出包。保留已有非构建资料。
 
   ```sh
   python3 tools/build_xuyinfang_release.py --commit <40位提交> --source-only
@@ -16,7 +16,7 @@
     python3 tools/build_xuyinfang_release.py --commit <40位提交> :app:assembleRelease
   ```
 
-- 出包后核对同目录的 `xuyinfang-release-source.json` 中的提交、渠道、包名、版本和 APK 哈希，再复制或安装对应 APK。切换渠道须重新构建并校验本轮产物。
+- 出包后核对同目录的 `xuyinfang-release-source.json` 中的 `commit`、`originMain`、渠道、包名、版本和 APK 哈希，再复制或安装对应 APK。构建后复核失败时不得交付残留 APK。切换渠道须重新构建并校验本轮产物。
 
 ## 任务记录与验收资料
 
