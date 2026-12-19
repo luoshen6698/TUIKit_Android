@@ -106,7 +106,10 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
         }
         updatePrimaryActionEnabled()
         refreshDeletionStatus()
-        checkVersionThenRestore()
+        if (initialNoticeResId != 0) setLoading(true, getString(initialNoticeResId))
+        XingDunTenantSessionCoordinator.afterCleanup {
+            if (!isFinishing && !isDestroyed) checkVersionThenRestore()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

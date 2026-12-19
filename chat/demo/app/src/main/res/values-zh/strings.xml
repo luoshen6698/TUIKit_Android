@@ -215,7 +215,9 @@
     <string name="demo_group_event_kicked">您已被踢出群: %1$s</string>
     <string name="demo_group_event_dismissed">您所在的群%1$s已解散</string>
     <string name="demo_group_event_unknown_group">未知群组</string>
-    <string name="demo_force_offline">当前会话已结束，请重新登录。</string>
+    <string name="demo_force_offline">账号已在其他设备登录，此设备已退出。</string>
+    <string name="xingdun_login_device_limit">同平台登录设备数已达上限，请先退出一台设备再试。</string>
+    <string name="xingdun_login_update_required">请更新客户端后重新登录。</string>
     <string name="demo_login_expired">登录已过期，请重新登录</string>
 
     <string name="demo_settings_theme">主题</string>

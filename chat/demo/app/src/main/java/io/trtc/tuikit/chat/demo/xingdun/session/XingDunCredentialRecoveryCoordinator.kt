@@ -422,13 +422,12 @@ internal object XingDunCredentialRecoveryCoordinator {
         mutableState.value = XingDunCredentialRecoveryState.REDIRECTING
         scheduledRefreshJob?.cancel()
         scheduledRefreshJob = null
-        XingDunTenantSessionCoordinator.logout {
-            appContext.startActivity(Intent(appContext, XingDunLaunchActivity::class.java).apply {
-                putExtra(XingDunLaunchActivity.EXTRA_NOTICE_RES_ID, noticeResId)
-                putExtra(XingDunLaunchActivity.EXTRA_DISABLE_AUTO_RESTORE, true)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            })
-        }
+        XingDunTenantSessionCoordinator.endInvalidSession()
+        appContext.startActivity(Intent(appContext, XingDunLaunchActivity::class.java).apply {
+            putExtra(XingDunLaunchActivity.EXTRA_NOTICE_RES_ID, noticeResId)
+            putExtra(XingDunLaunchActivity.EXTRA_DISABLE_AUTO_RESTORE, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        })
     }
 
     private fun beginRefresh(reason: String) {

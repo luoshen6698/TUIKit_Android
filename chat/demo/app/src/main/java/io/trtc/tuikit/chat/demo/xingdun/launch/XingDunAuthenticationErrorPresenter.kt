@@ -34,12 +34,16 @@ internal object XingDunAuthenticationErrorPresenter {
         val apiError = error as? XingDunApiException ?: return R.string.xingdun_authentication_failed
         val message = apiError.message.trim()
         return when {
+            apiError.businessCode == 40912 -> R.string.xingdun_login_device_limit
+            apiError.businessCode == 42601 || message == "请更新客户端后重新登录 / Please update your client before signing in" ->
+                R.string.xingdun_login_update_required
             apiError.businessCode == 42901 -> R.string.xingdun_registration_ip_limit
             apiError.reason == "login_ip_restricted" -> R.string.xingdun_login_ip_restricted
-            apiError.httpStatus == 429 || message.contains("频繁") || message.contains("尝试过多") ->
+            apiError.httpStatus == 429 || apiError.businessCode == 429 || message.contains("频繁") || message.contains("尝试过多") ->
                 R.string.xingdun_auth_rate_limited
             apiError.businessCode == 40010 -> R.string.xingdun_enterprise_lookup_required
             apiError.businessCode == 40911 -> R.string.xingdun_error_company_mismatch
+            message == "用户名或密码错误或账户未注册" -> R.string.xingdun_login_invalid_credentials
             message.contains("未注册") -> R.string.xingdun_login_account_not_registered
             message.contains("禁用") || message.contains("停用") -> R.string.xingdun_login_account_disabled
             // The password login endpoint verifies the account before returning this legacy message.

@@ -79,6 +79,20 @@ internal object XingDunTenantSessionCoordinator {
         }
     }
 
+    fun afterCleanup(action: () -> Unit) {
+        synchronized(lock) {
+            if (running) {
+                completions += action
+                return
+            }
+        }
+        action()
+    }
+
+    fun endInvalidSession() {
+        leaveTenant(clearEnterprise = false, onComplete = {}, invalidated = true)
+    }
+
     fun logout(onComplete: () -> Unit = {}) {
         leaveTenant(clearEnterprise = false, onComplete)
     }
@@ -87,7 +101,7 @@ internal object XingDunTenantSessionCoordinator {
         leaveTenant(clearEnterprise = true, onComplete)
     }
 
-    private fun leaveTenant(clearEnterprise: Boolean, onComplete: () -> Unit) {
+    private fun leaveTenant(clearEnterprise: Boolean, onComplete: () -> Unit, invalidated: Boolean = false) {
         XingDunCredentialRecoveryCoordinator.onSessionLeaving()
         val shouldStart = synchronized(lock) {
             completions += onComplete
@@ -105,18 +119,24 @@ internal object XingDunTenantSessionCoordinator {
         XingDunCallSessionInitializer.reset()
 
         val departingSession = XingDunSessionManager.currentSession()
-        logoutScope.launch {
+        suspend fun revokeDepartingSession() {
             try {
                 if (departingSession != null) withTimeout(5_000) {
                     XingDunSessionManager.apiClient().revokeSession(departingSession)
                 }
             } catch (_: Exception) { /* Offline logout still clears the local session. */ }
+        }
+        logoutScope.launch {
+            // The old SID's server response must not delay the login screen.
+            if (invalidated) launch { revokeDepartingSession() } else revokeDepartingSession()
+            // Push captures the departing session before returning.
             XingDunPushManager.unregisterDevice {
                 LoginStore.shared.logout(object : CompletionHandler {
                     override fun onSuccess() = finishCleanup()
                     override fun onFailure(code: Int, desc: String) = finishCleanup()
                 })
             }
+            if (invalidated) XingDunSessionManager.clear()
         }
     }
 

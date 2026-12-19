@@ -30,6 +30,15 @@ class XingDunAuthenticationErrorPresenterTest {
         }
     }
 
+    @Test fun loginDistinguishesDeviceLimitFromRegistrationAndCombinedAccountErrors() {
+        for ((code, expected) in listOf(40912 to R.string.xingdun_login_device_limit,
+            429 to R.string.xingdun_auth_rate_limited, 42601 to R.string.xingdun_login_update_required)) {
+            assertEquals(expected, XingDunAuthenticationErrorPresenter.login(XingDunApiException(code, 200, "private")))
+        }
+        assertEquals(R.string.xingdun_login_invalid_credentials, XingDunAuthenticationErrorPresenter.login(
+            XingDunApiException(400, 200, "用户名或密码错误或账户未注册")))
+    }
+
     @Test fun ipRestrictionUsesExplicitReasonInsteadOfAllForbiddenResponses() {
         assertEquals(R.string.xingdun_login_ip_restricted,
             XingDunAuthenticationErrorPresenter.login(XingDunApiException(403, 403, "denied", reason = "login_ip_restricted")))
