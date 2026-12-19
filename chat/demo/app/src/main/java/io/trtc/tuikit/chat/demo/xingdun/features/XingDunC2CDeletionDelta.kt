@@ -27,6 +27,7 @@ internal class XingDunC2CDeletionDelta(
         val cursor: String = "",
         val through: Long = 0,
         val expires: Long = 0,
+        val foreground: Long = 0,
         val retryAt: Long = 0,
         val unsupported: Boolean = false,
         val transient: Boolean = false,
@@ -35,13 +36,21 @@ internal class XingDunC2CDeletionDelta(
 
     private val lock = Mutex()
     private val serial = AtomicLong()
+    private val foreground = AtomicLong()
     @Volatile private var state: State? = null
 
+    // A real foreground transition needs one fresh proof, supplied by the SDK or first content page.
+    // An in-flight read started before that transition cannot satisfy it.
+    fun enterForeground() { foreground.incrementAndGet() }
+
     fun ready(owner: XingDunMessageDisplayScope): Boolean =
-        state?.let { it.owner == owner && it.cursor.isNotEmpty() && clock() < it.expires } == true
+        state?.let { it.owner == owner && it.foreground == foreground.get() &&
+            it.cursor.isNotEmpty() && clock() < it.expires } == true
 
     fun nextDelay(owner: XingDunMessageDisplayScope): Long {
         val current = state?.takeIf { it.owner == owner } ?: return PERIOD_MS
+        // Delay a stale timer until the SDK or first content screen starts the resume read.
+        if (current.foreground != foreground.get() && current.failures == 0) return PERIOD_MS
         return (maxOf(current.retryAt, current.expires) - clock()).coerceIn(1L, PERIOD_MS)
     }
 
@@ -63,6 +72,7 @@ internal class XingDunC2CDeletionDelta(
             try {
                 if (event || force) delay(120) // Gather SDK reconnect, revocation and control bursts.
                 check(current() == owner)
+                val epoch = foreground.get()
                 val through = serial.get()
                 val startedAt = System.currentTimeMillis()
                 var cursor = base.cursor.ifEmpty { restore(owner) }
@@ -106,7 +116,8 @@ internal class XingDunC2CDeletionDelta(
                     cursor = next
                 } while (more.asBoolean)
                 val notify = !ready(owner)
-                state = State(owner, cursor, through, clock() + PERIOD_MS)
+                state = State(owner, cursor, through, clock() + PERIOD_MS, foreground = epoch)
+                if (epoch != foreground.get()) return@withLock false
                 onComplete(owner, startedAt, notify)
                 true
             } catch (cancelled: CancellationException) {

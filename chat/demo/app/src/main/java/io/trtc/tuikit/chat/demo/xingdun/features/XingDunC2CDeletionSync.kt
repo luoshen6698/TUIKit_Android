@@ -82,7 +82,10 @@ internal object XingDunC2CDeletionSync {
         this.active = active
         timer?.cancel()
         timer = null
-        if (active) owner()?.let { schedule(it, delta.nextDelay(it)) }
+        if (active) {
+            delta.enterForeground()
+            owner()?.let { schedule(it, delta.nextDelay(it)) }
+        }
     }
 
     // Re-arm from the actual completion time, including recovery after a background interval.

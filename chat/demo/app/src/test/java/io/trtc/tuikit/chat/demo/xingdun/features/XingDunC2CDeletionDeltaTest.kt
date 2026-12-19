@@ -53,6 +53,38 @@ class XingDunC2CDeletionDeltaTest {
         assertEquals(3, deleted["bob"]?.size)
     }
 
+    @Test fun sdkConnectionSatisfiesTheFirstScreenButNotTheNextResumeOrAccountChange() = runBlocking {
+        val delta = create { page("v1") }
+        delta.enterForeground()
+        assertFalse(delta.ready(first))
+        assertTrue(delta.sync(first, force = true)) // SDK connection during startup.
+        repeat(4) { assertTrue(delta.sync(first)) } // First content screen and later UI navigation.
+        assertEquals(1, calls.size)
+        assertTrue(delta.sync(first, force = true)) // Genuine reconnect in foreground.
+        assertEquals(2, calls.size)
+        delta.enterForeground()
+        assertFalse(delta.ready(first))
+        assertEquals(600_000L, delta.nextDelay(first))
+        assertTrue(delta.sync(first)) // Existing transport, no SDK connection event.
+        assertEquals(3, calls.size)
+        current = first.copy(generation = 2)
+        assertFalse(delta.ready(current))
+        assertTrue(delta.sync(current))
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun backgroundResponseDoesNotReleaseNewForegroundVisibility() = runBlocking {
+        val pending = CompletableDeferred<Unit>()
+        val delta = create { if (calls.size == 1) pending.await(); page("v1") }
+        val old = async(start = CoroutineStart.UNDISPATCHED) { delta.sync(first) }
+        delta.enterForeground()
+        pending.complete(Unit)
+        assertFalse(old.await())
+        assertFalse(delta.ready(first))
+        assertTrue(delta.sync(first))
+        assertEquals(listOf("", "v1"), calls)
+    }
+
     @Test fun reconnectBurstAndEventsDuringAReadAreCoalescedWithoutLosingTheLastChange() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()

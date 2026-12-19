@@ -15,6 +15,8 @@ import com.tencent.imsdk.v2.V2TIMUserFullInfo
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallHistoryNotificationManager
+import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunLauncherActivity
+import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunLocalNotificationRoutes
 import io.trtc.tuikit.chat.demo.xingdun.push.XingDunPushManager
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
@@ -141,9 +143,11 @@ internal object XingDunForegroundNotificationManager {
                         XingDunGroupDeletionSync.setForeground(appContext, true)
                         XingDunC2CDeletionSync.foreground(true)
                     }
-                    // Do not scan all chats on every in-app navigation. Login can also
-                    // complete during an activity transition, so check the session epoch.
-                    XingDunC2CDeletionSync.refresh(force = startedActivityCount == 1)
+                    // Routing screens have no chat data. SDK connection or the first content screen
+                    // verifies the foreground epoch after the actual session is available.
+                    if (activity !is XingDunLauncherActivity && activity !is XingDunStartupActivity) {
+                        XingDunC2CDeletionSync.refresh()
+                    }
                 }
             }
 
