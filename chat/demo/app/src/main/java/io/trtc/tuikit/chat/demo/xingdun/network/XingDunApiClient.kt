@@ -127,7 +127,14 @@ class XingDunApiClient(
             .header("Cache-Control", "no-cache")
             .get()
             .build()
-        val result = fetchEnterprise(request, sessionStore.centralRoutes(), ::readDirectory)
+        val result = fetchEnterprise(request, sessionStore.centralRoutes()) { candidate ->
+            directoryClient.newCall(candidate).executeCancellable { response ->
+                decodeDirectoryResponse(gson, response.code, response.body?.string().orEmpty()) {
+                    if (response.isSuccessful) appContext.getString(R.string.xingdun_error_response_format)
+                    else apiException("", response.code).message
+                }
+            }
+        }
         if (request.url.isHttps && request.url.host == CENTRAL_HOST && request.url.port == 443) {
             result.centralBackupDomains?.let { routes ->
                 // A temporarily locked Keystore must not turn a valid directory response into a network failure.

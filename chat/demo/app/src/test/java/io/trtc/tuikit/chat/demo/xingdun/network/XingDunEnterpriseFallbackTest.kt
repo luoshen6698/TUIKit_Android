@@ -1,7 +1,12 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import com.google.gson.FieldNamingPolicy
+import com.google.gson.GsonBuilder
 import java.io.IOException
+import java.time.Instant
+import java.util.Date
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
@@ -53,7 +58,60 @@ class XingDunEnterpriseFallbackTest {
     private val url = "https://api.xuyinfang365.bid/prod/im/v1/config/bootstrap?company_code=666888&release_channel=universal"
     private fun request(address: String) = Request.Builder().url(address).header("Cache-Control", "no-cache").build()
 
-    @Test fun retriesOnlyOnceAndPreservesQueryAndHeaders() = runBlocking {
+    private val directoryHosts = listOf(
+        "api.xuyinfang365.bid", "api.xyf365.bid", "api-1.xyf365.bid", "api-2.xyf365.bid", "api-3.xyf365.bid"
+    )
+    private val wire = GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
+
+    @Test fun directoryGatewayResponsesAdvanceButValidStartupAndRejectionsStop() = runBlocking {
+        for ((status, payload) in listOf(
+            200 to "", 200 to "<html>", 200 to """{"code":200,"data":null}""",
+            200 to """{"code":0,"data":{}}""", 204 to "", 302 to "", 403 to "<html>",
+            404 to "", 408 to "", 451 to "", 502 to """{"code":"proxy_error"}""",
+            408 to """{"code":408}""", 503 to """{"code":503}"""
+        )) {
+            var count = 0
+            val response = fetchEnterprise(request(url)) {
+                if (++count == 1) decodeDirectoryResponse(wire, status, payload) { "invalid" }
+                else decodeDirectoryResponse(wire, 200, """{"code":200,"data":{"configured":false,"mode":"enterprise"}}""") { "invalid" }
+            }
+            assertEquals(2, count)
+            assertFalse(response.configured)
+            assertEquals("enterprise", response.mode)
+        }
+        for ((status, businessCode) in listOf(200 to 40001, 403 to 40001, 503 to 50123, 429 to null)) {
+            var count = 0
+            val result = runCatching {
+                fetchEnterprise(request(url)) {
+                    count++
+                    val payload = if (businessCode == null) "" else """{"code":$businessCode,"message":"denied","data":"invalid"}"""
+                    decodeDirectoryResponse(wire, status, payload) { "fallback" }
+                }
+            }
+            val error = result.exceptionOrNull() as XingDunApiException
+            assertEquals(businessCode, error.businessCode)
+            assertEquals(if (status == 429) "fallback" else "denied", error.message)
+            assertEquals(1, count)
+        }
+    }
+
+    @Test fun builtInDirectoryRoutesSurviveOldAndEmptyCachesAndStopOnSuccess() = runBlocking {
+        val caches = listOf(null, emptyList(), listOf("https://api.xyf365.bid"), listOf("https://other.example.org"))
+        for (cache in caches) for (success in directoryHosts) {
+            val seen = mutableListOf<String>()
+            val result = fetchEnterprise(request(url), cache) {
+                seen.add(it.url.host)
+                assertEquals(url.replace(CENTRAL_HOST, it.url.host), it.url.toString())
+                assertEquals("no-cache", it.header("Cache-Control"))
+                if (it.url.host != success) throw IOException()
+                it.url.host
+            }
+            assertEquals(success, result)
+            assertEquals(directoryHosts.take(directoryHosts.indexOf(success) + 1), seen)
+        }
+    }
+
+    @Test fun transportAndGatewayFailuresAdvanceToTheOriginalBackup() = runBlocking {
         for (error in listOf(IOException(), XingDunApiException(null, 200, "html"),
             XingDunApiException(null, 403, "blocked"), XingDunApiException(null, 502, "gateway"))) {
             val seen = mutableListOf<String>()
@@ -79,31 +137,88 @@ class XingDunEnterpriseFallbackTest {
         }
     }
 
-    @Test fun stopsAfterSuccessOrSecondFailure() = runBlocking {
-        var count = 0
-        assertEquals(1, fetchEnterprise(request(url)) { ++count })
-        count = 0
-        val failure = runCatching { fetchEnterprise<Unit>(request(url)) { count++; throw IOException() } }
-        assertTrue(failure.exceptionOrNull() is IOException)
-        assertEquals(2, count)
+    @Test fun stopsAtBusinessErrorRateLimitOrCancellationOnNumberedBackup() = runBlocking {
+        for (failure in listOf(XingDunApiException(40001, 200, "invalid"),
+            XingDunApiException(null, 429, "limit"), java.util.concurrent.CancellationException())) {
+            val seen = mutableListOf<String>()
+            val result = runCatching {
+                fetchEnterprise<Unit>(request(url)) {
+                    seen.add(it.url.host)
+                    if (it.url.host == "api-2.xyf365.bid") throw failure
+                    throw IOException()
+                }
+            }
+            assertSame(failure, result.exceptionOrNull())
+            assertEquals(directoryHosts.take(4), seen)
+        }
+    }
+
+    @Test fun dailyRouteUsesBeijingDateAtLastAttemptEvenAcrossMidnight() {
+        var time = Instant.parse("2026-12-18T15:59:59Z")
+        var clockReads = 0
+        val routes = directoryRoutes(request(url), null) { clockReads++; Date.from(time) }
+        val attempts = routes.iterator()
+        directoryHosts.forEach { assertEquals(it, attempts.next().host) }
+        assertEquals(0, clockReads)
+        assertEquals("api-20261218.xyf365.bid", routes.last().host)
+        time = time.plusSeconds(1)
+        assertEquals(url.replace(CENTRAL_HOST, "api-20261219.xyf365.bid"), attempts.next().toString())
+        assertFalse(attempts.hasNext())
+        time = Instant.parse("2026-12-31T16:00:00Z")
+        assertEquals("api-20270101.xyf365.bid", routes.last().host)
+    }
+
+    @Test fun readsDailyRouteAfterAllOtherRoutesFailAndStartsFreshNextTime() = runBlocking {
+        val seen = mutableListOf<String>()
+        val result = fetchEnterprise(request(url), emptyList()) {
+            seen.add(it.url.host)
+            if (it.url.host in directoryHosts) throw java.net.SocketTimeoutException()
+            assertEquals("no-cache", it.header("Cache-Control"))
+            assertEquals(url.replace(CENTRAL_HOST, it.url.host), it.url.toString())
+            it.url.host
+        }
+        assertTrue(result.matches(Regex("api-[0-9]{8}\\.xyf365\\.bid")))
+        assertEquals(directoryHosts + result, seen)
+        assertEquals(CENTRAL_HOST, fetchEnterprise(request(url)) { it.url.host })
+    }
+
+    @Test fun directoryBackupsExcludeWritesCredentialsAndOtherOperations() = runBlocking {
+        val base = request(url)
+        for (single in listOf(
+            base.newBuilder().delete().build(),
+            base.newBuilder().header("Authorization", "test").build(),
+            base.newBuilder().header("Cookie", "test").build(),
+            request(url.replace("config/bootstrap", "version/check")),
+            request(url.replace("https://", "http://")),
+            request(url.replace(CENTRAL_HOST, "$CENTRAL_HOST:8443"))
+        )) {
+            var count = 0
+            val failure = runCatching { fetchEnterprise<Unit>(single, lines) { count++; throw IOException() } }
+            assertTrue(failure.exceptionOrNull() is IOException)
+            assertEquals(1, count)
+        }
+        val centralBase = url.substringBefore("/config/bootstrap").toHttpUrl()
+        assertEquals(directoryHosts.take(2), endpointCandidates(centralBase, null).map { it.host })
+        assertEquals(listOf(centralBase), endpointCandidates(centralBase, emptyList()))
     }
     private val lines = listOf("https://a.example.org", "https://b.example.org")
     private val tenant = XingDunBootstrapConfiguration(
         configured = true, companyCode = "666888", backupDomains = lines)
     private val tenantBase = "https://tenant.example.org/prod/im/v1"
 
-    @Test fun startupUsesOrderedDirectoryRoutesIncludingExplicitRemoval() = runBlocking {
+    @Test fun startupHonorsExtraRoutesAfterFixedBackupsAndRespectsTheirRemoval() = runBlocking {
         val seen = mutableListOf<String>()
         val result = fetchEnterprise(request(url.substringBefore('?')), lines) {
             seen.add(it.url.host)
-            if (seen.size < 3) throw IOException()
+            if (it.url.host != "b.example.org") throw IOException()
             it.url.encodedPath
         }
         assertEquals("/prod/im/v1/config/bootstrap", result)
-        assertEquals(listOf("api.xuyinfang365.bid", "a.example.org", "b.example.org"), seen)
+        assertEquals(directoryHosts + listOf("a.example.org", "b.example.org"), seen)
         seen.clear()
         runCatching { fetchEnterprise<Unit>(request(url), emptyList()) { seen.add(it.url.host); throw IOException() } }
-        assertEquals(listOf("api.xuyinfang365.bid"), seen)
+        assertEquals(directoryHosts, seen.dropLast(1))
+        assertTrue(seen.last().matches(Regex("api-[0-9]{8}\\.xyf365\\.bid")))
     }
 
     @Test fun probeNeverCarriesCredentialsAndRejectsAnotherTenant() = runBlocking {
@@ -138,6 +253,7 @@ class XingDunEnterpriseFallbackTest {
         assertEquals(1, reads)
         assertEquals(1, writes)
         for (error in listOf(XingDunApiException(40310, 403, "disabled"),
+            XingDunApiException(null, 204, "empty"), XingDunApiException(503, 503, "unavailable"),
             XingDunApiException(null, 429, "limit"), java.util.concurrent.CancellationException())) {
             reads = 0
             val denied = runCatching { authenticationBase(tenantBase, tenant) { reads++; throw error } }
@@ -164,8 +280,6 @@ class XingDunEnterpriseFallbackTest {
     }
 
     @Test fun networkAndEncryptedStoreRoundTripPreservesOrderAndEmptyList() {
-        val wire = com.google.gson.GsonBuilder().setFieldNamingPolicy(
-            com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
         val config = wire.fromJson("""{"backup_domains":["https://a.example.org","https://b.example.org"],
             "central_backup_domains":[]}""", XingDunBootstrapConfiguration::class.java)
         val store = com.google.gson.Gson()
@@ -174,14 +288,20 @@ class XingDunEnterpriseFallbackTest {
         assertEquals(emptyList<String>(), restored.centralBackupDomains)
     }
 
-    @Test fun limitsAttemptsToPrimaryAndFiveDistinctBackups() = runBlocking {
+    @Test fun capsExtraRoutesAfterFilteringDuplicatesAndCachedDatesAndReturnsFinalError() = runBlocking {
         val hosts = mutableListOf<String>()
-        val configured = (1..7).map { "https://backup$it.example.org" }
+        val configured = listOf(
+            "https://api-20261209.xyf365.bid", "https://api-3.xyf365.bid", "https://api.xyf365.bid",
+            "https://$CENTRAL_HOST", "https://backup1.example.org", "http://unsafe.example.org",
+            "https://private.local", null
+        ) + (1..7).map { "https://backup$it.example.org" }
         val error = runCatching {
-            fetchEnterprise<Unit>(request(url), configured) { hosts.add(it.url.host); throw IOException() }
+            fetchEnterprise<Unit>(request(url), configured) { hosts.add(it.url.host); throw IOException(it.url.host) }
         }
         assertTrue(error.exceptionOrNull() is IOException)
-        assertEquals(listOf("api.xuyinfang365.bid") + (1..5).map { "backup$it.example.org" }, hosts)
+        assertEquals(directoryHosts + (1..5).map { "backup$it.example.org" }, hosts.dropLast(1))
+        assertTrue(hosts.last().matches(Regex("api-[0-9]{8}\\.xyf365\\.bid")))
+        assertEquals(hosts.last(), error.exceptionOrNull()?.message)
     }
 
     @Test fun sessionKeepsOnlyTheCurrentlyAuthorizedRouteAndPrefix() {
