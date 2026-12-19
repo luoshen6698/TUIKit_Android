@@ -12,7 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Runs only while this conversation is visible; SDK deletion persists the local removal. */
+/** Single-chat cleanup is owned solely by the verified C2C deletion path. */
 internal class XingDunAutoDeleteController(
     context: Context,
     private val conversationID: String,
@@ -69,6 +69,7 @@ internal class XingDunAutoDeleteController(
                 }
             }
         }
+        if (XingDunGroupDeletionPolicy.group(conversationID) == null) return
         val hiddenControls = messages.filter { message ->
             XingDunConversationPreviewPolicy.shouldRemoveFromLocalHistory(XingDunCustomMessageParser.parse(message))
         }

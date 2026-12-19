@@ -1,6 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import com.google.gson.JsonObject
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunUiSession
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -8,6 +9,15 @@ internal object XingDunC2CDeletionPolicy {
     private val identifier = Regex("[A-Za-z0-9_@#:.\\-]{1,128}")
 
     fun validID(value: String): Boolean = identifier.matches(value)
+
+    /** SDK lookup is by message ID across conversations. Validate the returned row again before
+     * touching local storage, including a possible logout or tenant switch during the lookup. */
+    fun canCleanLocal(requestedScope: String, current: XingDunUiSession?, sdkAppId: Int, login: String?,
+                      expectedPeer: String, actualPeer: String?, group: String?, sender: String?): Boolean =
+        current != null && requestedScope == current.scopeKey && current.sdkAppId == sdkAppId &&
+            sdkAppId > 0 && login == current.timUserId && validID(login) && expectedPeer != login &&
+            validID(expectedPeer) && actualPeer == expectedPeer && group.isNullOrBlank() &&
+            (sender == expectedPeer || sender == login)
 
     fun peer(conversationID: String, currentUserID: String): String? = conversationID
         .takeIf { it.startsWith("c2c_") }

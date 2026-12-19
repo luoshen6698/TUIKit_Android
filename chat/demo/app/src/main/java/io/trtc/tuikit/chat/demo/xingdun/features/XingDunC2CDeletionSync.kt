@@ -9,6 +9,7 @@ import com.tencent.imsdk.v2.V2TIMMessage
 import com.tencent.imsdk.v2.V2TIMSDKListener
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import com.google.gson.JsonObject
+import io.trtc.tuikit.atomicxcore.api.login.LoginStore
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CancellationException
@@ -189,7 +190,7 @@ internal object XingDunC2CDeletionSync {
             .filter(XingDunC2CDeletionPolicy::validID).toSet()
         if (ids.isEmpty() || ids.size > 100 || expected != owner()) return
         if (XingDunC2CDeletionRepository.deletedIDs(context, conversationID).containsAll(ids)) {
-            if (control != null) scope.launch { if (expected == owner()) deleteLocally(control, account) }
+            if (control != null) scope.launch { if (expected == owner()) deleteLocally(control, account, peer) }
             return
         }
         val key = "$account:$conversationID:${ids.sorted()}"
@@ -202,7 +203,7 @@ internal object XingDunC2CDeletionSync {
                 if (ensure(expected, event = true)) {
                     val confirmed = XingDunC2CDeletionRepository.deletedIDs(context, conversationID).intersect(ids)
                     deleteIDs(confirmed, account, peer)
-                    if (control != null) deleteLocally(control, account)
+                    if (control != null) deleteLocally(control, account, peer)
                     return@launch
                 }
                 for (chunk in ids.chunked(100)) {
@@ -217,7 +218,7 @@ internal object XingDunC2CDeletionSync {
                         catch (_: Exception) { if (attempt == 4) throw IllegalStateException("Deferred deletion") }
                     }
                 }
-                if (control != null) deleteLocally(control, account)
+                if (control != null) deleteLocally(control, account, peer)
             } catch (error: CancellationException) { throw error }
             catch (_: Exception) { Log.w("XDC2CDeletion", "Deletion hint awaits authoritative confirmation") }
             finally {
@@ -228,6 +229,8 @@ internal object XingDunC2CDeletionSync {
     }
 
     private suspend fun reconcile(context: Context, conversationID: String, messages: List<V2TIMMessage>, account: String) {
+        val session = XingDunSessionManager.currentUiSession()?.takeIf { it.scopeKey == account } ?: return
+        val peer = XingDunC2CDeletionPolicy.peer(conversationID, session.timUserId) ?: return
         val candidates = messages.flatMap { message ->
             val custom = message.customElem?.data?.toString(Charsets.UTF_8)?.let { XingDunCustomMessageParser.parse(it) }
             when {
@@ -244,7 +247,7 @@ internal object XingDunC2CDeletionSync {
         val confirmed = XingDunC2CDeletionRepository.deletedIDs(context, conversationID)
         for (message in messages) {
             val custom = message.customElem?.data?.toString(Charsets.UTF_8)?.let { XingDunCustomMessageParser.parse(it) }
-            if (message.msgID in confirmed || custom?.type == "remote_delete") deleteLocally(message, account)
+            if (message.msgID in confirmed || custom?.type == "remote_delete") deleteLocally(message, account, peer)
         }
     }
 
@@ -261,11 +264,14 @@ internal object XingDunC2CDeletionSync {
                 }
             })
         }
-        messages.filter { it.msgID in ids && it.userID == peer && it.groupID.isNullOrBlank() }.forEach { deleteLocally(it, account) }
+        messages.filter { it.msgID in ids }.forEach { deleteLocally(it, account, peer) }
     }
 
-    private suspend fun deleteLocally(message: V2TIMMessage, account: String) {
-        ensureAccount(account)
+    private suspend fun deleteLocally(message: V2TIMMessage, account: String, peer: String) {
+        if (!XingDunC2CDeletionPolicy.validID(message.msgID.orEmpty()) ||
+            !XingDunC2CDeletionPolicy.canCleanLocal(account, XingDunSessionManager.currentUiSession(),
+                LoginStore.shared.sdkAppID, V2TIMManager.getInstance().loginUser, peer, message.userID,
+                message.groupID, message.sender)) return
         suspendCancellableCoroutine<Unit> { continuation ->
             V2TIMManager.getMessageManager().deleteMessageFromLocalStorage(message, object : V2TIMCallback {
                 override fun onSuccess() { if (continuation.isActive) continuation.resume(Unit) }

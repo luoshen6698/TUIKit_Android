@@ -1,6 +1,11 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import com.google.gson.JsonParser
+import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
+import io.trtc.tuikit.atomicxcore.api.message.MessageQuoteInfo
+import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunFeatures
+import io.trtc.tuikit.chat.demo.xingdun.session.XingDunUiSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -12,6 +17,46 @@ import io.trtc.tuikit.chat.demo.xingdun.session.XingDunAuthenticationCommitGate
 
 class XingDunC2CDeletionTest {
     private fun json(value: String) = JsonParser.parseString(value).asJsonObject
+
+    @Test fun `local cleanup requires the exact session SDK account and direct peer`() {
+        val original = XingDunUiSession("https://example.test", 1, "one", 100, "alice",
+            null, "Alice", XingDunFeatures(), 1L, "1:one:100")
+        fun allows(current: XingDunUiSession? = original, sdk: Int = 100, login: String? = "alice",
+                   actual: String? = "bob", group: String? = null, sender: String? = "bob") =
+            XingDunC2CDeletionPolicy.canCleanLocal(original.scopeKey, current, sdk, login, "bob", actual, group, sender)
+        assertTrue(allows())
+        assertTrue(allows(sender = "alice"))
+        assertFalse(allows(null))
+        assertFalse(allows(original.copy(authenticationGeneration = 2L)))
+        assertFalse(allows(original.copy(companyId = 2)))
+        assertFalse(allows(sdk = 200))
+        assertFalse(allows(login = "other"))
+        assertFalse(allows(login = null))
+        assertFalse(allows(group = "team"))
+        assertFalse(allows(actual = "other"))
+        assertFalse(allows(sender = "other"))
+    }
+
+    @Test fun `marker hides original and redacts quotes before SDK history changes`() = runBlocking {
+        val owner = XingDunMessageDisplayScope("account", 1, "alice")
+        val confirmed = mutableSetOf<String>()
+        val visibility = XingDunMessageDisplayFilter({ owner }, { conversation, _ ->
+            if (conversation == "c2c_bob") confirmed else emptySet()
+        }, XingDunGroupDeletionVisibilityState(), { 0 })
+        val history = listOf(MessageInfo(msgID = "M1"), MessageInfo(msgID = "M2", quoteInfo = MessageQuoteInfo(msgID = "M1")))
+        fun display(conversation: String) = visibility.map(conversation, history) { it }
+        val requests = XingDunC2CDeletionRequests({ owner.account }, { _, _ -> emptySet() },
+            { _, _ -> assertEquals(2, display("c2c_bob").size) },
+            { _, _, ids -> confirmed += ids })
+        requests.delete("bob", "M1")
+        repeat(2) {
+            val live = display("c2c_bob").single()
+            assertEquals("M2", live.msgID)
+            assertEquals(MessageStatus.DELETED, live.quoteInfo?.status)
+            assertEquals(2, display("c2c_carol").size)
+            assertEquals(listOf("M1", "M2"), history.map { it.msgID })
+        }
+    }
 
     @Test fun `only own stable successful C2C messages offer delete for both`() {
         fun allowed(conv: String = "c2c_bob", id: String = "M1", self: Boolean = true,

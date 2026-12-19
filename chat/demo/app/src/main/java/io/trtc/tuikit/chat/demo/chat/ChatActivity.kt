@@ -506,7 +506,7 @@ class ChatActivity : BaseActivity() {
         if (isC2CConversation) {
             c2cDeletionActions = XingDunC2CDeletionActions(this, requireNotNull(activityScope), conversationID)
             c2cDeletionController = XingDunC2CDeletionController(
-                this, conversationID, requireNotNull(activityScope), requireNotNull(chatPageView.messageStore()),
+                this, conversationID, requireNotNull(activityScope), requireNotNull(chatPageView.messageStore()).state.messageList,
             )
         }
         if (isGroupConversation) {

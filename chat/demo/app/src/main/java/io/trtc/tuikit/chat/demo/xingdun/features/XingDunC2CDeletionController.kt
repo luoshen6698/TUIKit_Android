@@ -1,8 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import android.content.Context
-import io.trtc.tuikit.atomicxcore.api.CompletionHandler
-import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CancellationException
@@ -13,34 +11,29 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
-/** Account deltas are shared. Only old tenants and incomplete syncs still need per-page repair. */
+/** Read-only: the server owns recall. A per-user SDK delete can race its asynchronous REST call.
+ * Confirmed markers already invalidate the message list, quotes, search and conversation preview. */
 internal class XingDunC2CDeletionController(
     context: Context,
     private val conversationID: String,
     private val scope: CoroutineScope,
-    private val store: MessageListStore,
+    private val history: StateFlow<List<MessageInfo>>,
 ) {
     private val context = context.applicationContext
     private val account = XingDunSessionManager.currentUiSession()?.scopeKey
     private val mutex = Mutex()
     private var job: Job? = null
     private val checks = XingDunDeletionCandidates(60_000L)
-    private val listener: (String) -> Unit = { changed ->
-        if (changed == conversationID && job?.isActive == true) scope.launch { reconcile() }
-    }
 
     fun start() {
         if (job?.isActive == true || account == null) return
-        XingDunC2CDeletionRepository.addListener(listener)
         job = scope.launch {
             mutex.withLock { checks.clear() }
-            launch { store.state.messageList.collect { reconcile() } }
+            launch { history.collect { reconcile() } }
             while (isActive && account == XingDunSessionManager.currentUiSession()?.scopeKey) {
                 delay(60_000)
                 val owner = XingDunC2CDeletionSync.owner() ?: break
@@ -52,7 +45,6 @@ internal class XingDunC2CDeletionController(
     fun stop() {
         job?.cancel()
         job = null
-        XingDunC2CDeletionRepository.removeListener(listener)
     }
 
     private suspend fun reconcile() = withContext(Dispatchers.IO) {
@@ -60,7 +52,7 @@ internal class XingDunC2CDeletionController(
             val user = XingDunSessionManager.currentUiSession() ?: return@withLock
             if (account != user.scopeKey) return@withLock
             try {
-                val messages = store.state.messageList.value.toList()
+                val messages = history.value.toList()
                 val now = System.currentTimeMillis()
                 val snapshot = XingDunMessageDisplayScope(user.accountKey, user.authenticationGeneration, user.timUserId)
                 val synced = XingDunC2CDeletionSync.ready(snapshot) || XingDunC2CDeletionSync.ensure(snapshot)
@@ -85,18 +77,6 @@ internal class XingDunC2CDeletionController(
                     }
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) { /* Known tombstones stay hidden while a failed lookup retries. */ }
-                if (account != XingDunSessionManager.currentUiSession()?.scopeKey) return@withLock
-                val deleted = XingDunC2CDeletionRepository.deletedIDs(context, conversationID)
-                val due = messages.filter { it.msgID in deleted }
-                if (due.isNotEmpty()) withContext(Dispatchers.Main.immediate) remove@{
-                    if (snapshot != XingDunC2CDeletionSync.owner()) return@remove
-                    suspendCancellableCoroutine<Unit> { continuation ->
-                        store.deleteMessages(due, object : CompletionHandler {
-                            override fun onSuccess() { if (continuation.isActive) continuation.resume(Unit) }
-                            override fun onFailure(code: Int, desc: String) { if (continuation.isActive) continuation.resume(Unit) }
-                        })
-                    }
-                }
             } catch (error: CancellationException) { throw error }
             catch (_: Exception) { /* No optimistic deletion; reconnect/history retries the authoritative read. */ }
         }
