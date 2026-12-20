@@ -1019,7 +1019,7 @@
     <string name="xingdun_permission_picker_scoped">按需选择</string>
     <string name="xingdun_permission_allow_access">允许访问</string>
     <string name="xingdun_permission_go_to_settings">前往设置</string>
-    <string name="xingdun_permission_system_picker">系统选择器授权</string>
+    <string name="xingdun_permission_system_picker">由系统管理授权</string>
     <string name="xingdun_permission_granted_feedback">权限已开启。</string>
     <string name="xingdun_permission_denied_feedback">权限未开启，可再次申请或前往系统设置。</string>
     <string name="xingdun_managed_permission_granted_feedback">%1$s权限已开启。</string>
@@ -1032,7 +1032,7 @@
     <string name="xingdun_permission_camera_usage">仅在你主动使用扫码、拍摄或视频通话时访问。</string>
     <string name="xingdun_permission_photos">相册</string>
     <string name="xingdun_permission_photos_summary">选择图片或视频发送到会话，也可保存二维码和聊天媒体。</string>
-    <string name="xingdun_permission_photos_usage">由 Android 系统选择器按你选中的内容授权，不会扫描完整相册。</string>
+    <string name="xingdun_permission_photos_usage">聊天内置相册在 Android 12 及以下按需申请读取存储权限，在 Android 13 及以上申请读取图片和视频权限。Android 14 及以上可只授权部分内容。保存到相册仅在 Android 9 及以下按需申请写入权限。</string>
     <string name="xingdun_permission_microphone">麦克风</string>
     <string name="xingdun_permission_microphone_summary">录制语音消息并进行语音或视频通话。</string>
     <string name="xingdun_permission_microphone_usage">仅在录音或通话期间使用麦克风。</string>

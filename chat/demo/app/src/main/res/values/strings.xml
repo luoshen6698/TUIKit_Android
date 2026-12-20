@@ -1028,7 +1028,7 @@
     <string name="xingdun_permission_picker_scoped">Choose as needed</string>
     <string name="xingdun_permission_allow_access">Allow access</string>
     <string name="xingdun_permission_go_to_settings">Open settings</string>
-    <string name="xingdun_permission_system_picker">Authorized by system picker</string>
+    <string name="xingdun_permission_system_picker">Managed by Android</string>
     <string name="xingdun_permission_granted_feedback">Permission enabled.</string>
     <string name="xingdun_permission_denied_feedback">Permission is not enabled. Request it again or open system settings.</string>
     <string name="xingdun_managed_permission_granted_feedback">%1$s permission enabled.</string>
@@ -1041,7 +1041,7 @@
     <string name="xingdun_permission_camera_usage">Accessed only when you actively scan, capture media, or start a video call.</string>
     <string name="xingdun_permission_photos">Photos</string>
     <string name="xingdun_permission_photos_summary">Choose photos or videos to send, and save QR codes or chat media.</string>
-    <string name="xingdun_permission_photos_usage">Android grants access only to items you select; the complete photo library is not scanned.</string>
+    <string name="xingdun_permission_photos_usage">The chat gallery requests storage access on Android 12 and earlier and photo and video access on Android 13 and later. On Android 14 and later, you can limit access to selected items. Saving to the gallery requires write permission only on Android 9 and earlier.</string>
     <string name="xingdun_permission_microphone">Microphone</string>
     <string name="xingdun_permission_microphone_summary">Record voice messages and make audio or video calls.</string>
     <string name="xingdun_permission_microphone_usage">Used only while recording or during a call.</string>
