@@ -1,9 +1,17 @@
 # Android 主分支协作规则
 
-- Android 任务默认在本仓库当前本地目录的 `main` 分支继续，开始前确认 `main` 已包含上一项交付提交。
-- 除非用户明确要求并行隔离或功能分支，否则不得新建分支或工作树。
-- 常规源码交付通过必要验证后，仅提交本次范围内的改动，直接推送到 `origin/main`，并核对本地与远端完整提交 SHA 一致。
+## Android 唯一工作目录
+
+- 叙音坊、白羽及共用代码的开发、更新、优化、修复、测试、构建、签名和打包统一在 **`/Users/mac/Documents/project/TUIKit_Android-xuyingfang` 的 `main`** 进行。不得自行新建分支或工作树。多品牌改造完成后另行实施目录迁移，迁移完成前仍使用此路径。
+- 如果从 `/Users/mac/Documents/project/TEIM/TUIKit_Android` 进入任务，先转到上述独立目录。该子模块仅用于只读对照、锁定和同步已推送的提交，禁止在其中编辑源码、运行测试、构建、打包或创建提交。不要在两个目录间复制推送或签名配置。
+- 写入或构建前用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 核对实际仓库根目录和分支，检查已有修改、完整 SHA 和实时 `origin/main`，确认包含上一项交付。目录缺失或来源不符时停止，不得退回子模块或其他副本。
 - 切换、提交或推送前必须保留并排除用户已有的未提交改动；旧功能分支仅在确认其有效提交已包含于 `main` 后再按用户指示处理，不得自行删除。
+
+## GitHub 与 TEIM 子模块同步
+
+1. 验证通过后，仅提交本次范围内的改动，推送到独立仓库的 `origin/main`。确认本地 `main` 与实时远端完整 SHA 一致后才能更新 TEIM 引用。
+2. 按 `/Users/mac/Documents/project/TEIM/AGENTS.md` 第 7 节取得主仓库写入窗口。确认子模块干净且无其他任务占用，将其检出到上述 SHA，提交 TEIM 的 `TUIKit_Android` 引用变更并推送 TEIM 的 `main`。不得强制覆盖已有修改。
+3. 复核 TEIM 本地与实时远端完整 SHA 一致，并在 TEIM 根目录确认 `git ls-tree HEAD TUIKit_Android` 和 `git -C TUIKit_Android rev-parse HEAD` 均指向核定的 Android 提交。只读任务或引用已一致时不制造空提交。
 
 ## 叙音坊渠道出包
 
