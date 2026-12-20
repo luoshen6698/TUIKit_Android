@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import build_xuyinfang_release as release
+import build_android_brand as brands
 
 
 class R8Tests(unittest.TestCase):
@@ -30,6 +31,15 @@ class R8Tests(unittest.TestCase):
             with self.subTest(warning=warning), self.assertRaisesRegex(SystemExit, 'diagnostics'):
                 self.build('> Task :app:minifyXuyinfangReleaseWithR8\n' + warning)
 
+    def test_baiyu_requires_its_own_fresh_r8(self):
+        for variant in ('Xuyinfang', 'Baiyu'):
+            command = [sys.executable, '-c', f'print("> Task :app:minify{variant}ReleaseWithR8")']
+            if variant == 'Baiyu':
+                self.assertEqual(release.run_gradle(command, Path.cwd(), os.environ, 'baiyu'), 0)
+            else:
+                with self.assertRaisesRegex(SystemExit, 'No fresh'):
+                    release.run_gradle(command, Path.cwd(), os.environ, 'baiyu')
+
 
 class ReleaseSourceTests(unittest.TestCase):
     def setUp(self):
@@ -50,7 +60,12 @@ class ReleaseSourceTests(unittest.TestCase):
         self.git('config', 'user.email', 'test@example.invalid')
         self.source = self.repo / 'source.txt'
         self.source.write_text('old\n')
-        self.git('add', 'source.txt')
+        (self.repo / '.gitignore').write_text('brands/*/private/\n')
+        self.brand = self.repo / 'brands/baiyu/brand.json'
+        self.brand.parent.mkdir(parents=True)
+        self.brand.write_text(json.dumps(dict(applicationId='com.baiyu365.app', android=dict(
+            releaseCertificateSha256='d' * 64))))
+        self.git('add', 'source.txt', '.gitignore', 'brands/baiyu/brand.json')
         self.git('commit', '-m', 'first')
         self.old = self.git('rev-parse', 'HEAD')
         self.source.write_text('new\n')
@@ -177,7 +192,69 @@ class ReleaseSourceTests(unittest.TestCase):
         self.assertIn(":app:assembleXuyinfangRelease", self.gradle.call_args.args[0])
         self.assertIn("-Pbrand=xuyinfang", self.gradle.call_args.args[0])
         self.assertEqual(self.gradle.call_args.args[0][-3:], [':app:minifyXuyinfangReleaseWithR8', '--rerun', '--no-build-cache'])
-        record.assert_called_once_with(self.current, 'vivo', self.current, None, None, True)
+        record.assert_called_once_with(self.current, 'vivo', self.current, None, None, True, 'xuyinfang')
+
+    def test_baiyu_rejects_vendor_configuration(self):
+        for channel, push in [('honor', 'false'), ('universal', 'true')]:
+            with patch.dict(os.environ, XINGDUN_OFFLINE_PUSH_ENABLED=push), self.assertRaisesRegex(SystemExit, 'universal'):
+                release.build_signed(self.current, 'baiyu', channel)
+
+    def test_baiyu_uses_its_own_key_and_leaves_legacy_output_untouched(self):
+        self.marker.write_text('xuyinfang proof')
+        legacy = release.OUTPUT.parents[1] / 'release/xuyinfang-release-source.json'
+        legacy.parent.mkdir()
+        legacy.write_text('legacy proof')
+        key = self.repo / 'brands/baiyu/private/baiyu-release.p12'
+        key.parent.mkdir(parents=True)
+        key.touch()
+        self.mock_build(lambda *args, **kwargs: 0)
+        with patch.dict(os.environ, XINGDUN_OFFLINE_PUSH_ENABLED='false'), patch.object(release, 'record_artifact') as record:
+            self.assertEqual(release.build_signed(self.current, 'baiyu', 'universal'), 0)
+        command = self.gradle.call_args.args[0]
+        env = self.gradle.call_args.kwargs['env']
+        self.assertIn(':app:assembleBaiyuRelease', command)
+        self.assertIn('-PXINGDUN_OFFLINE_PUSH_ENABLED=false', command)
+        self.assertEqual(env['XINGDUN_RELEASE_STORE_FILE'], str(key))
+        self.assertEqual(env['XINGDUN_RELEASE_KEY_ALIAS'], 'baiyu_release')
+        self.assertEqual(env['XINGDUN_RELEASE_CHANNEL'], 'universal')
+        record.assert_called_once_with(self.current, 'universal', self.current, None, None, False, 'baiyu')
+        self.assertEqual(self.marker.read_text(), 'xuyinfang proof')
+        self.assertEqual(legacy.read_text(), 'legacy proof')
+
+    def test_baiyu_package_checks_and_export(self):
+        source = release.release_dir('baiyu')
+        source.mkdir(parents=True)
+        cert = 'd' * 64
+        package = 'com.baiyu365.app'
+        apk = source / 'app-baiyu-release.apk'
+        apk.write_bytes(b'new release')
+        metadata = dict(variantName='baiyuRelease', applicationId=package,
+                        elements=[dict(outputFile=apk.name, versionName='1.0.0', versionCode=1)])
+        (source / 'output-metadata.json').write_text(json.dumps(metadata))
+        tools = source / 'build-tools/1'
+        tools.mkdir(parents=True)
+        for name in ('aapt', 'apksigner'):
+            (tools / name).touch()
+        identity = f"package: name='{package}' versionCode='1' versionName='1.0.0'"
+        manifest = 'A: name="com.baiyu365.distribution.channel"\nA: value="universal"'
+        signer = 'certificate SHA-256 digest: ' + cert
+        args = (self.current, 'universal', self.current, None, None, False, 'baiyu')
+        with patch.object(release, 'SDK', source), patch.object(release, 'verify_push') as verify:
+            for responses in ([identity+'\napplication-debuggable'], [identity, 'wrong channel'],
+                              [identity, manifest, signer.replace(cert, release.CERTIFICATE)]):
+                with patch.object(subprocess, 'check_output', side_effect=responses), self.assertRaises(SystemExit):
+                    release.record_artifact(*args)
+            with patch.object(subprocess, 'check_output', side_effect=[identity, manifest, signer]):
+                release.record_artifact(*args)
+            verify.assert_called_once_with(apk, source.parents[2] / 'mapping/baiyuRelease/configuration.txt',
+                                           'universal', False, tools)
+        brands.export_release(self.current, 'universal', 'baiyu')
+        output = source.parents[1] / 'brands/baiyu/universal/baiyu-1.0.0-build1-universal-release.apk'
+        self.assertEqual(output.read_bytes(), apk.read_bytes())
+        self.assertFalse((source.parents[1] / 'release/app-release.apk').exists())
+        apk.write_bytes(b'changed')
+        with self.assertRaisesRegex(SystemExit, 'APK changed'):
+            brands.export_release(self.current, 'universal', 'baiyu')
 
     def test_failed_r8_check_cannot_leave_valid_marker(self):
         self.mock_build(SystemExit('R8 failed'))

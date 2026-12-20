@@ -8,6 +8,7 @@
   "android": {
     "versionName": "1.0.0",
     "versionCode": 1,
+    "releaseCertificateSha256": "da83d44ee6a5de342b225cbefa9bdb23467871478d874a38e3b818ea48277003",
     "channelVersions": {},
     "bootstrapProfile": "",
     "apiBaseUrl": "https://api.xuyinfang365.bid/prod/im/v1",

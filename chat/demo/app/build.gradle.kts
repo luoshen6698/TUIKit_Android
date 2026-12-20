@@ -359,7 +359,7 @@ android {
                     proguardFiles("timpush-honor.pro")
                 }
             }
-            if (releaseSigningReady && selectedBrand == "xuyinfang") {
+            if (releaseSigningReady && selectedBrand != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -381,7 +381,17 @@ val verifyReleaseConfiguration by tasks.registering {
     group = "verification"
     description = "Verifies release signing and, when enabled, offline push configuration."
     doLast {
-        check(selectedBrand == "xuyinfang") { "Release requires explicit -Pbrand=xuyinfang" }
+        val expectedCertificate = when (selectedBrand) {
+            "xuyinfang" -> "a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff"
+            "baiyu" -> {
+                check(clientReleaseChannel == "universal" && !offlinePushEnabled) {
+                    "Baiyu release requires the universal channel without vendor push."
+                }
+                val settings = brands.getValue("baiyu")["android"] as Map<*, *>
+                settings["releaseCertificateSha256"] as String
+            }
+            else -> error("Release requires an explicit -Pbrand.")
+        }
         check(releaseSigningReady && file(releaseStorePath).isFile) {
             "Release signing requires XINGDUN_RELEASE_STORE_FILE, XINGDUN_RELEASE_STORE_PASSWORD, " +
                 "XINGDUN_RELEASE_KEY_ALIAS and XINGDUN_RELEASE_KEY_PASSWORD."
@@ -392,14 +402,13 @@ val verifyReleaseConfiguration by tasks.registering {
             releaseKeyStore.load(it, releaseStorePassword.toCharArray())
         }
         check(releaseKeyStore.isKeyEntry(releaseKeyAlias)) {
-            "The filed Xuyinfang private-key alias is missing."
+            "The selected brand's private-key alias is missing."
         }
         val releaseCertificate = releaseKeyStore.getCertificate(releaseKeyAlias).encoded
         val releaseCertificateSha256 = MessageDigest.getInstance("SHA-256")
             .digest(releaseCertificate).joinToString("") { "%02x".format(it) }
-        check(releaseCertificateSha256 ==
-            "a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff") {
-            "Release certificate does not match the filed Xuyinfang certificate."
+        check(releaseCertificateSha256 == expectedCertificate) {
+            "Release certificate does not match the selected brand."
         }
         if (!offlinePushEnabled) {
             logger.lifecycle("Offline push disabled: TIMPush and vendor SDKs are excluded from this build.")
@@ -472,10 +481,7 @@ val verifyReleaseConfiguration by tasks.registering {
 androidComponents.beforeVariants { variant ->
     if (selectedBrand != null && variant.productFlavors.none { it.second == selectedBrand }) variant.enable = false
 }
-tasks.matching { it.name == "preBaiyuReleaseBuild" }.configureEach {
-    doFirst { error("Baiyu release requires approved public legal documents, invitation links and independent signing") }
-}
-tasks.matching { it.name == "preXuyinfangReleaseBuild" }.configureEach {
+tasks.matching { it.name == "preXuyinfangReleaseBuild" || it.name == "preBaiyuReleaseBuild" }.configureEach {
     dependsOn(verifyReleaseConfiguration)
 }
 if (offlinePushEnabled) {

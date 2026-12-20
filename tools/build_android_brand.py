@@ -5,29 +5,32 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 import build_xuyinfang_release as release
 
 
-def export_release(commit, channel):
-    source = release.OUTPUT
-    proof = source / 'xuyinfang-release-source.json'
+def export_release(commit, channel, brand):
+    source = release.release_dir(brand)
+    proof = source / f'{brand}-release-source.json'
     info = json.loads(proof.read_bytes())
-    expected = dict(brand='xuyinfang', package=release.PACKAGE, channel=channel,
+    config = release.ROOT / 'brands' / brand / 'brand.json'
+    settings = json.loads(config.read_bytes())
+    expected = dict(brand=brand, package=settings['applicationId'], channel=channel,
                     commit=commit, originMain=commit, r8Checked=True,
-                    brandConfigSha256=release.file_hash(release.ROOT / 'brands/xuyinfang/brand.json'))
+                    brandConfigSha256=release.file_hash(config))
+    if brand == 'baiyu':
+        expected.update(offlinePush=False, certificateSha256=settings['android']['releaseCertificateSha256'])
     if any(info.get(k) != v for k, v in expected.items()):
         raise SystemExit('Release identity mismatch.')
     folder = source.parents[1] / 'brands' / info['brand'] / channel
     folder.mkdir(parents=True, exist_ok=True)
-    name = f"xuyinfang-{info['versionName']}-build{info['versionCode']}-{channel}-release"
+    name = f"{brand}-{info['versionName']}-build{info['versionCode']}-{channel}-release"
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         package = Path(tmp) / (name + '.apk')
         record = Path(tmp) / (name + '.json')
-        shutil.copyfile(source / 'app-xuyinfang-release.apk', package)
+        shutil.copyfile(source / f'app-{brand}-release.apk', package)
         record.write_text(json.dumps(info, indent=2) + '\n')
         if release.file_hash(package) != info['sha256']:
             raise SystemExit('APK changed before export.')
@@ -55,13 +58,12 @@ def main():
                         f':app:test{flavor}DebugUnitTest', f':app:assemble{flavor}Debug'],
                        cwd=release.ROOT / 'chat/demo', env=env, check=True)
         return
-    if args.brand == 'baiyu':
-        parser.error('Baiyu release requires approved public legal documents, invitation links and independent signing.')
     if not args.commit:
         parser.error('Release requires --commit.')
-    subprocess.run([sys.executable, str(Path(release.__file__)), '--commit', args.commit],
-                   cwd=release.ROOT, env=env, check=True)
-    export_release(args.commit, args.channel)
+    status = release.build_signed(args.commit, args.brand, args.channel)
+    if status:
+        raise SystemExit(status)
+    export_release(args.commit, args.channel, args.brand)
 
 
 if __name__ == '__main__':
