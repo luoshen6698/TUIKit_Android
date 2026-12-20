@@ -1,0 +1,35 @@
+<resources>
+    <string name="xingdun_app_label" translatable="false">{{nameZh}}</string>
+    <string name="demo_app_name">{{nameEn}}</string>
+    <string name="demo_login_hero_title">{{nameEn}}</string>
+    <string name="xingdun_enterprise_domain_placeholder">For example: {{host}}</string>
+    <string name="xingdun_friend_search_hint">Login name, {{nameEn}} account, IM account, or phone</string>
+    <string name="xingdun_friend_account_value">{{nameEn}} account: %1$s</string>
+    <string name="xingdun_friend_not_found_detail">Check the login name, {{nameEn}} account, IM account, or phone number.</string>
+    <string name="xingdun_personal_qr_validity">This QR code identifies your {{nameEn}} account. Share it only with people you trust.</string>
+    <string name="xingdun_customer_service_preview_agent">{{nameEn}} Service Team</string>
+    <string name="xingdun_group_qr_permission_denied">Allow {{nameEn}} to access Photos in system settings before saving the group QR code.</string>
+    <string name="xingdun_qr_scan_description">Scan a {{nameEn}} account, group, or invitation QR code.</string>
+    <string name="xingdun_qr_unrecognized">This QR code is not a supported {{nameEn}} code.</string>
+    <string name="xingdun_deactivation_rules_full_title">{{nameEn}} Account Deactivation Rules</string>
+    <string name="xingdun_deactivation_rules_section_1_body">These rules apply when you request deactivation of the current business account from the {{nameEn}} Android client. When an enterprise administrator disables a member account because of departure, misconduct, or security concerns, enterprise rules and platform governance procedures apply instead.</string>
+    <string name="xingdun_deactivation_rules_section_6_body">Tencent Cloud commercial SDKAppIDs may not currently support physical deletion of imported Tencent UserIDs. {{nameEn}} signs the user out, stops issuing UserSigs, and removes the business-identity association. After permanent deletion, Tencent may retain only a technical identifier that cannot independently identify your business data or sign in to {{nameEn}}.</string>
+    <string name="xingdun_invite_share_text">%1$s invited you to join {{nameEn}}.\nInvitation code: %2$s\n%3$s</string>
+    <string name="xingdun_invite_poster_description">{{nameEn}} invitation poster</string>
+    <string name="xingdun_platform_brand_name">{{nameEn}} Platform</string>
+    <string name="xingdun_about_platform">About {{nameEn}} Platform</string>
+    <string name="xingdun_help_colleague_answer">Search by {{nameEn}} account, phone number or Tencent UserID and confirm both users belong to the same enterprise and both accounts are active.</string>
+    <string name="xingdun_about_description">{{nameEn}} is an enterprise messaging and collaboration client. Available features depend on enterprise configuration and account permissions.</string>
+    <string name="xingdun_favorite_preview_sender_primary">{{nameEn}} User</string>
+    <string name="xingdun_custom_id">{{nameEn}} ID</string>
+    <string name="xingdun_edit_custom_id">Edit {{nameEn}} ID</string>
+    <string name="xingdun_group_management_handler_unavailable">{{nameEn}} group management is temporarily unavailable.</string>
+    <string name="xuyinfang_legal_source">{{nameEn}} · Android · Simplified Chinese</string>
+    <string name="plan_snapshot">[{{nameEn}} · Shared itinerary]</string>
+    <string name="xingdun_registration_client_update_required">This version is no longer supported. Update {{nameEn}} and try again.</string>
+    <string name="xingdun_registration_client_invalid">Invalid client information. Reopen {{nameEn}} and try again.</string>
+    <string name="xingdun_first_privacy_title">Welcome to {{nameEn}}</string>
+    <string name="xingdun_first_privacy_body">Before using the app, please read the User Agreement and Privacy Policy below.\n\n{{nameEn}} processes account details, messages and files you choose to send to provide enterprise communication. Camera, microphone and media permissions are requested only when you use the related features. The Privacy Policy explains data handling, third-party SDKs and your rights.\n\nCommunication services will start only after you agree. You can decline and exit.</string>
+    <string name="xingdun_first_privacy_starting">Starting {{nameEn}}…</string>
+    <string name="xingdun_first_privacy_start_failed">Your choice was saved. {{nameEn}} could not start. Please try again.</string>
+</resources>

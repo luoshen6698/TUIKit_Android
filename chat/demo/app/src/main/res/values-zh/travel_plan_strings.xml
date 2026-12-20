@@ -26,7 +26,6 @@
     <string name="plan_sent">行程已发送，可继续讨论集合与分工。</string>
     <string name="plan_send_failed">发送失败，行程仍保留，请返回重试。</string>
     <string name="plan_share_long">行程文字较长，超过单条消息上限，请分天整理后分享。</string>
-    <string name="plan_snapshot">【叙音坊 · 同行行程】</string>
     <string name="plan_from_route">用此路线规划行程</string>
     <string name="plan_refresh">刷新行程</string>
     <string name="plan_stale">重新载入最新行程</string>

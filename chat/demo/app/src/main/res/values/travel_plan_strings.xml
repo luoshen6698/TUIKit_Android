@@ -26,7 +26,6 @@
     <string name="plan_sent">Itinerary sent. Continue discussing meeting points and responsibilities.</string>
     <string name="plan_send_failed">Unable to send. Your itinerary is saved; return and try again.</string>
     <string name="plan_share_long">This itinerary exceeds the message length limit. Share shorter daily arrangements.</string>
-    <string name="plan_snapshot">[Xuyinfang · Shared itinerary]</string>
     <string name="plan_from_route">Plan a trip from this route</string>
     <string name="plan_refresh">Refresh itineraries</string>
     <string name="plan_stale">Reload the latest itinerary</string>

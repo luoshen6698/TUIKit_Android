@@ -1,4 +1,7 @@
 import java.security.KeyStore
+import java.net.URI
+import groovy.json.JsonOutput
+import javax.imageio.ImageIO
 import java.security.MessageDigest
 import groovy.json.JsonSlurper
 import com.android.build.api.instrumentation.AsmClassVisitorFactory
@@ -20,6 +23,18 @@ val homeEnabled = (findProperty("XINGDUN_HOME_ENABLED") as String?
     require(it == "true" || it == "false") { "XINGDUN_HOME_ENABLED must be true or false." }
     it.toBoolean()
 }
+
+val brandsRoot = rootProject.file("../../brands")
+val brands = listOf("xuyinfang", "baiyu").associateWith { id ->
+    val config = JsonSlurper().parse(brandsRoot.resolve("$id/brand.json")) as Map<*, *>
+    require(config["id"] == id && (config["nameZh"] as String).isNotBlank())
+    require(config["logoAsset"] == "logo.png")
+    require(Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+").matches(config["applicationId"] as String))
+    config
+}
+require(brands.values.map { it["applicationId"] }.distinct().size == brands.size)
+val selectedBrand = providers.gradleProperty("brand").orNull
+require(selectedBrand == null || selectedBrand in brands) { "Unknown brand: $selectedBrand" }
 
 // Offline push test/release builds opt in with -PXINGDUN_OFFLINE_PUSH_ENABLED=true.
 val offlinePushEnabled = (findProperty("XINGDUN_OFFLINE_PUSH_ENABLED") as String?
@@ -60,7 +75,11 @@ if (dedicatedVivoPushEnabled || dedicatedXiaomiPushEnabled || dedicatedOPPOPushE
     }
 }
 
-val releaseApplicationId = "com.xuyinfang.app"
+val releaseApplicationId = brands.getValue("xuyinfang")["applicationId"] as String
+require(releaseApplicationId == "com.xuyinfang.app")
+require(!offlinePushEnabled || selectedBrand == "xuyinfang") {
+    "Vendor push requires explicit -Pbrand=xuyinfang and its own vendor configuration"
+}
 val pushConfigFile = file("src/main/assets/timpush-configs.json")
 val pushConfiguration = if (offlinePushEnabled && pushConfigFile.isFile) {
     JsonSlurper().parse(pushConfigFile) as? Map<*, *>
@@ -75,12 +94,10 @@ if ((dedicatedHonorPushEnabled || otherVendorPushEnabled) && file("mcs-services.
     apply(plugin = "com.hihonor.mcs.asplugin")
 }
 
-val appVersionCode = (findProperty("VERSION_CODE") as String?
-    ?: System.getenv("VERSION_CODE"))?.toIntOrNull() ?: 1
-val appVersionName = (findProperty("VERSION_NAME") as String?
-    ?: System.getenv("VERSION_NAME")) ?: "1.0.0"
-val apiBaseUrl = (findProperty("XINGDUN_API_BASE_URL") as String?
-    ?: System.getenv("XINGDUN_API_BASE_URL")) ?: "https://api.xuyinfang365.bid/prod/im/v1"
+fun option(key: String) = providers.gradleProperty(key).orElse(providers.environmentVariable(key)).orNull
+val versionOverride = option("VERSION_NAME")
+val codeOverride = option("VERSION_CODE")
+require((versionOverride == null) == (codeOverride == null)) { "Provide both version fields" }
 val honorAppId = (findProperty("HONOR_APPID") as String?
     ?: System.getenv("HONOR_APPID") ?: pushPlaceholders?.get("HONOR_APPID")?.toString()).orEmpty()
 val vivoAppId = (findProperty("VIVO_APPID") as String?
@@ -104,7 +121,7 @@ val debugUseReleaseSigning = (findProperty("XINGDUN_DEBUG_USE_RELEASE_SIGNING") 
 }
 
 // Merge only push declarations into the main manifest; keep the existing debug overlay intact.
-val offlinePushManifest = layout.buildDirectory.file("generated/offlinePush/AndroidManifest.xml")
+val offlinePushManifest = layout.buildDirectory.file("generated/offlinePush/$selectedBrand/$clientReleaseChannel/AndroidManifest.xml")
 val generateOfflinePushManifest by tasks.registering {
     val mainManifest = file("src/main/AndroidManifest.xml")
     val pushManifests = listOf(file("src/offlinePush/AndroidManifest.xml")) +
@@ -125,8 +142,7 @@ val generateOfflinePushManifest by tasks.registering {
     }
 }
 
-val clientAppCode = (findProperty("XINGDUN_APP_CODE") as String? ?: System.getenv("XINGDUN_APP_CODE")) ?: "xuyinfang"
-require(Regex("^[a-z][a-z0-9_-]{0,31}$").matches(clientAppCode)) { "Invalid XINGDUN_APP_CODE" }
+require(!debugUseReleaseSigning || selectedBrand == "xuyinfang")
 require(Regex("^[a-z][a-z0-9_-]{0,31}$").matches(clientReleaseChannel)) { "Invalid XINGDUN_RELEASE_CHANNEL" }
 
 android {
@@ -159,16 +175,105 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
 
+    flavorDimensions += "brand"
+    // Only generated assets can enter the APK. The local TIMPush file lives in main/assets.
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    for ((id, config) in brands) {
+        val directory = brandsRoot.resolve(id)
+        val settings = config["android"] as Map<*, *>
+        val legal = config["legal"] as Map<*, *>
+        val published = id == "xuyinfang"
+        val appCode = config["updateApp"] as String
+        val api = settings["apiBaseUrl"] as String
+        val host = URI(api).host.orEmpty()
+        val invite = URI(settings["inviteUrl"] as String)
+        val channelVersions = settings["channelVersions"] as Map<*, *>
+        val version = channelVersions[clientReleaseChannel]?.let { it as Map<*, *> } ?: settings
+        if (published) {
+            require(listOf("agreementUrlZh", "privacyUrlZh", "agreementVersion", "privacyVersion")
+                .all { !(legal[it] as? String).isNullOrBlank() })
+            require(invite.scheme == "https" && !invite.host.isNullOrBlank() && !invite.path.isNullOrBlank())
+            require(appCode == "xuyinfang" && URI(api).scheme == "https" && host.isNotBlank())
+            require(option("XINGDUN_APP_CODE")?.let { it == appCode } != false)
+            require(option("XINGDUN_API_BASE_URL")?.let { it == api } != false)
+        }
+        productFlavors.create(id) {
+            dimension = "brand"
+            applicationId = config["applicationId"] as String
+            val override = published && versionOverride != null
+            versionCode = if (override) codeOverride!!.toInt() else (version["versionCode"] as? Int ?: if (!published) 1 else error("Missing versionCode"))
+            versionName = if (override) versionOverride else (version["versionName"] as String).ifBlank {
+                check(!published)
+                "0.0.0-preview"
+            }
+            require(versionCode!! > 0 && Regex("[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.-]+)?").matches(versionName!!))
+            fun field(name: String, value: String) = buildConfigField("String", name, JsonOutput.toJson(value))
+            field("XINGDUN_API_BASE_URL", api)
+            field("XINGDUN_APP_CODE", appCode)
+            field("CENTRAL_HOST", host)
+            field("BACKUP_HOSTS", (settings["backupOrigins"] as List<*>).joinToString(",") { URI(it as String).host })
+            field("INVITE_HOST", invite.host.orEmpty())
+            field("INVITE_PATH", invite.path.orEmpty())
+            field("INVITE_SCHEME", settings["inviteScheme"] as String)
+            field("AGREEMENT_URL", legal["agreementUrlZh"] as String)
+            field("PRIVACY_URL", legal["privacyUrlZh"] as String)
+            field("AGREEMENT_VERSION", legal["agreementVersion"] as String)
+            field("PRIVACY_VERSION", legal["privacyVersion"] as String)
+            buildConfigField("boolean", "BRAND_PREVIEW", (!published).toString())
+            manifestPlaceholders["inviteHost"] = invite.host.orEmpty()
+            manifestPlaceholders["invitePath"] = invite.path.orEmpty()
+            manifestPlaceholders["inviteScheme"] = settings["inviteScheme"] as String
+        }
+
+        val output = layout.buildDirectory.dir("generated/brands/$id/$clientReleaseChannel/$offlinePushEnabled")
+        val logo = directory.resolve("logo.png")
+        val zh = config["nameZh"] as String
+        val en = (config["nameEn"] as String).ifBlank { zh }
+        val cap = id.replaceFirstChar { it.uppercase() }
+        val generate = tasks.register<Sync>("generate${cap}Brand") {
+            inputs.file(directory.resolve("brand.json"))
+            inputs.file(logo)
+            doFirst {
+                require(logo.canonicalFile.parentFile == directory.canonicalFile && ImageIO.read(logo) != null)
+            }
+            into(output)
+            from(logo) {
+                into("res/drawable-nodpi")
+                rename { "xingdun_brand_logo.png" }
+            }
+            from("src/brandTemplates") {
+                into("res")
+                filteringCharset = "UTF-8"
+                filter { line: String ->
+                    line.replace("{{nameZh}}", zh).replace("{{nameEn}}", en)
+                        .replace("{{host}}", host.ifBlank { "example.com" })
+                }
+            }
+            from("src/main/assets") {
+                into("assets")
+                exclude("timpush-configs.json", "legal/**")
+            }
+            if (published) {
+                val documents = directory.resolve("legal")
+                inputs.file(documents.resolve("xingdun-user-agreement-android.html"))
+                inputs.file(documents.resolve("xingdun-privacy-policy-android.html"))
+                from(documents) { into("assets/legal") }
+            }
+            if (published && offlinePushEnabled) from(pushConfigFile) { into("assets") }
+        }
+        sourceSets.getByName(id).apply {
+            res.srcDir(output.map { it.dir("res") })
+            assets.srcDir(output.map { it.dir("assets") })
+        }
+        tasks.matching { it.name.startsWith("pre$cap") && it.name.endsWith("Build") }
+            .configureEach { dependsOn(generate) }
+    }
+
     defaultConfig {
-        applicationId = releaseApplicationId
         minSdk = 23
         targetSdk = 36
-        versionCode = appVersionCode
-        versionName = appVersionName
         buildConfigField("boolean", "XINGDUN_HOME_ENABLED", homeEnabled.toString())
-        buildConfigField("String", "XINGDUN_API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "XINGDUN_ENVIRONMENT", "\"prod\"")
-        buildConfigField("String", "XINGDUN_APP_CODE", "\"$clientAppCode\"")
         buildConfigField("String", "XINGDUN_RELEASE_CHANNEL", "\"$clientReleaseChannel\"")
         // Vendor manifests require these placeholders. Unconfigured debug builds use non-routable
         // values; push-enabled release builds are blocked by verifyReleaseConfiguration.
@@ -220,7 +325,7 @@ android {
                     proguardFiles("timpush-honor.pro")
                 }
             }
-            if (releaseSigningReady) {
+            if (releaseSigningReady && selectedBrand == "xuyinfang") {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -242,6 +347,7 @@ val verifyReleaseConfiguration by tasks.registering {
     group = "verification"
     description = "Verifies release signing and, when enabled, offline push configuration."
     doLast {
+        check(selectedBrand == "xuyinfang") { "Release requires explicit -Pbrand=xuyinfang" }
         check(releaseSigningReady && file(releaseStorePath).isFile) {
             "Release signing requires XINGDUN_RELEASE_STORE_FILE, XINGDUN_RELEASE_STORE_PASSWORD, " +
                 "XINGDUN_RELEASE_KEY_ALIAS and XINGDUN_RELEASE_KEY_PASSWORD."
@@ -329,7 +435,13 @@ val verifyReleaseConfiguration by tasks.registering {
     }
 }
 
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+androidComponents.beforeVariants { variant ->
+    if (selectedBrand != null && variant.productFlavors.none { it.second == selectedBrand }) variant.enable = false
+}
+tasks.matching { it.name == "preBaiyuReleaseBuild" }.configureEach {
+    doFirst { error("Baiyu preview only: configure service, legal documents, version and signing before release") }
+}
+tasks.matching { it.name == "preXuyinfangReleaseBuild" }.configureEach {
     dependsOn(verifyReleaseConfiguration)
 }
 if (offlinePushEnabled) {

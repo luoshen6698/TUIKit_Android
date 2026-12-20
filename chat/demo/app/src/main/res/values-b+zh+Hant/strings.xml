@@ -1,5 +1,4 @@
 <resources>
-    <string name="demo_app_name">騰訊雲IM</string>
     <string name="demo_tab_messages">訊息</string>
     <string name="demo_tab_contacts">聯絡人</string>
     <string name="demo_tab_me">我的</string>
@@ -8,7 +7,6 @@
     <string name="demo_login">登入</string>
     <string name="demo_input_user_id_tips">請輸入用戶 ID</string>
     <string name="demo_logout">登出</string>
-    <string name="demo_login_hero_title">騰訊雲即時通信IM</string>
     <string name="demo_login_hero_subtitle">歡迎使用本 APP 體驗騰訊雲 IM 產品服務</string>
     <string name="demo_login_user_id_label">用戶 ID</string>
     <string name="demo_page_conversations_title">訊息</string>

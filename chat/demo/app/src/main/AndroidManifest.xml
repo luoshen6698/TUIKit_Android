@@ -21,8 +21,6 @@
         android:supportsRtl="true"
         android:theme="@style/demo_Theme_ChatView">
 
-        <meta-data android:name="com.xuyinfang.distribution.channel" android:value="${XINGDUN_RELEASE_CHANNEL}" />
-
         <activity android:name="io.trtc.tuikit.chat.demo.xingdun.features.XingDunAccountBindingActivity" android:exported="false" android:theme="@style/Chat_UIKit_Theme" />
         <activity android:name="io.trtc.tuikit.chat.demo.xingdun.features.XingDunAccountAppealActivity" android:exported="false" android:theme="@style/Chat_UIKit_Theme" android:windowSoftInputMode="adjustResize" />
         <activity android:name="io.trtc.tuikit.chat.demo.xingdun.features.travel.TravelActivity"
@@ -68,38 +66,7 @@
             android:name="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity"
             android:exported="true"
             android:relinquishTaskIdentity="true"
-            android:theme="@style/XingDunStartupTheme">
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="api.xuyinfang365.bid"
-                    android:path="/prod/xingdun/share.html" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="xingdun" android:host="invite" />
-            </intent-filter>
-        </activity>
-
-        <!-- Keep existing vendor/cached PendingIntent components, but enter the consent and
-             authenticated startup before any SDK click processor can require an IM session. -->
-        <activity android:name="com.tencent.qcloud.tim.push.TIMPushOpenActivity" tools:node="remove" />
-        <activity-alias
-            android:name="com.tencent.qcloud.tim.push.TIMPushOpenActivity"
-            android:targetActivity="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pushscheme" android:host="com.tencent.qcloud.uniapp" android:path="/detail" />
-            </intent-filter>
-        </activity-alias>
+            android:theme="@style/XingDunStartupTheme" />
 
         <activity
             android:name="io.trtc.tuikit.chat.demo.xingdun.legal.XingDunLegalActivity"

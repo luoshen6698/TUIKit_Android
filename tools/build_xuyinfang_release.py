@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build a signed Xuyinfang APK from the approved, published main commit."""
 import argparse
+import shutil
+import tempfile
 import hashlib
 import json
 import os
@@ -14,9 +16,10 @@ from release_push_checks import verify_push
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path.home() / 'Documents/project/TUIKit_Android-xuyingfang'
 ORIGIN = 'https://github.com/luoshen6698/TUIKit_Android.git'
-OUTPUT = ROOT / 'chat/demo/app/build/outputs/apk/release'
+OUTPUT = ROOT / 'chat/demo/app/build/outputs/apk/xuyinfang/release'
 MATERIALS = {'logo.png', 'signing', '备案+软著资料 (叙音坊).md', '安卓截图'}
 PACKAGE = 'com.xuyinfang.app'
+CERTIFICATE = 'a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff'
 JDK = Path('/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home')
 SDK = Path.home() / 'Library/Android/sdk'
 KEYSTORE = Path.home() / '.config/xuyinfang/android-signing/xuyinfang-release.p12'
@@ -68,9 +71,17 @@ def verify_source(commit):
     return remote
 
 
+def file_hash(path):
+    checksum = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
 def apk_stamp():
     try:
-        info = (OUTPUT / 'app-release.apk').stat()
+        info = (OUTPUT / 'app-xuyinfang-release.apk').stat()
     except FileNotFoundError:
         return None
     return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
@@ -83,7 +94,7 @@ def run_gradle(command, cwd, env):
                           stderr=subprocess.STDOUT, text=True, errors='replace') as process:
         for line in process.stdout:
             print(line, end='', flush=True)
-            if line.strip() == '> Task :app:minifyReleaseWithR8':
+            if line.strip() == '> Task :app:minifyXuyinfangReleaseWithR8':
                 ran_r8 = True
             if re.search(r'(?i)\b(?:warning|error)\b.*\bR8:|\bMissing class |Expected stack map table', line):
                 warnings += 1
@@ -97,37 +108,54 @@ def run_gradle(command, cwd, env):
 
 
 def record_artifact(commit, channel, remote, previous_stamp, previous_record, push_enabled):
-    apk = OUTPUT / 'app-release.apk'
     metadata = json.loads((OUTPUT / 'output-metadata.json').read_text())
     elements = metadata.get('elements', [])
-    if metadata.get('applicationId') != PACKAGE or len(elements) != 1 or elements[0].get('outputFile') != apk.name:
+    if (metadata.get('applicationId') != PACKAGE or metadata.get('variantName') != 'xuyinfangRelease'
+            or len(elements) != 1 or elements[0].get('outputFile') != 'app-xuyinfang-release.apk'):
         raise SystemExit('Unexpected Android release output identity.')
+    apk = OUTPUT / elements[0]['outputFile']
     tool_dirs = sorted((SDK / 'build-tools').iterdir(), reverse=True)
     tool_dir = next((directory for directory in tool_dirs if (directory / 'aapt').is_file()
                      and (directory / 'apksigner').is_file()), None)
     if tool_dir is None:
         raise SystemExit('Android SDK build tools are unavailable.')
+    identity = subprocess.check_output([str(tool_dir / 'aapt'), 'dump', 'badging', str(apk)], text=True)
+    expected = (f"package: name='{PACKAGE}' versionCode='{elements[0]['versionCode']}' "
+                f"versionName='{elements[0]['versionName']}'")
+    if not identity.startswith(expected) or any(
+            os.environ.get(key, str(elements[0][field])) != str(elements[0][field])
+            for key, field in [('VERSION_NAME', 'versionName'), ('VERSION_CODE', 'versionCode')]):
+        raise SystemExit('APK identity or version mismatch.')
     manifest = subprocess.check_output([str(tool_dir / 'aapt'), 'dump', 'xmltree', str(apk), 'AndroidManifest.xml'], text=True)
     field = re.search(r'="com[.]xuyinfang[.]distribution[.]channel"[^\n]*\n[^\n]*="([^"]+)"', manifest)
     if not field or field.group(1) != channel:
         raise SystemExit('APK channel does not match the requested release channel.')
     cert = subprocess.check_output([str(tool_dir / 'apksigner'), 'verify', '--print-certs', str(apk)],
                                    env={**os.environ, 'JAVA_HOME': str(JDK)}, text=True)
-    if 'certificate SHA-256 digest: a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff' not in cert:
+    if re.findall(r'certificate SHA-256 digest: ([0-9a-f]+)', cert) != [CERTIFICATE]:
         raise SystemExit('APK was not signed with the filed Xuyinfang certificate.')
-    verify_push(apk, OUTPUT.parents[1] / 'mapping/release/configuration.txt', channel, push_enabled, tool_dir)
-    checksum = hashlib.sha256()
-    with apk.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            checksum.update(chunk)
-    record = dict(commit=commit, originMain=remote, channel=channel, package=PACKAGE,
+    verify_push(apk, OUTPUT.parents[2] / 'mapping/xuyinfangRelease/configuration.txt', channel, push_enabled, tool_dir)
+    record = dict(certificateSha256=CERTIFICATE, commit=commit, originMain=remote, channel=channel, package=PACKAGE,
                   versionName=elements[0]['versionName'], versionCode=elements[0]['versionCode'],
-                  offlinePush=push_enabled, r8Checked=True, sha256=checksum.hexdigest())
+                  offlinePush=push_enabled, r8Checked=True, sha256=file_hash(apk), brand='xuyinfang',
+                  brandConfigSha256=file_hash(ROOT / 'brands/xuyinfang/brand.json'))
     encoded = (json.dumps(record, indent=2) + '\n').encode()
     # An up-to-date Gradle task may reuse an APK. Never assign it a different source.
     if previous_stamp == apk_stamp() and previous_record != encoded:
         raise SystemExit('Unchanged APK lacks matching provenance. Run :app:packageRelease --rerun :app:assembleRelease.')
+    # Preserve the old caller's output path only after the actual variant passes all checks.
+    legacy = OUTPUT.parents[1] / 'release'
+    legacy.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=legacy) as tmp:
+        staged = Path(tmp) / 'app-release.apk'
+        shutil.copyfile(apk, staged)
+        if file_hash(staged) != record['sha256']:
+            raise SystemExit('APK changed during export.')
+        staged.replace(legacy / staged.name)
+    elements[0]['outputFile'] = 'app-release.apk'
+    (legacy / 'output-metadata.json').write_text(json.dumps(metadata, indent=2))
     (OUTPUT / 'xuyinfang-release-source.json').write_bytes(encoded)
+    (legacy / 'xuyinfang-release-source.json').write_bytes(encoded)
 
 
 def main():
@@ -140,6 +168,9 @@ def main():
         return 0
     if '--dry-run' in tasks or '-m' in tasks:
         raise SystemExit('Gradle dry runs cannot certify an APK. Use --source-only to check the source.')
+    allowed = {'testReleaseUnitTest', 'assembleRelease', 'packageRelease'}
+    if any(t != '--rerun' and t.removeprefix(':app:') not in allowed for t in tasks):
+        raise SystemExit('Only Xuyinfang release tasks are allowed.')
     if not KEYSTORE.is_file() or not (JDK / 'bin/java').is_file():
         raise SystemExit('Missing local signing identity or JDK 17; see delivery materials.')
     result = subprocess.run(['security', 'find-generic-password', '-s', SERVICE,
@@ -160,16 +191,20 @@ def main():
     channel = env.get('XINGDUN_RELEASE_CHANNEL', 'universal')
     if not any(task.split(':')[-1] in ('assembleRelease', 'packageRelease') for task in tasks):
         raise SystemExit('Use :app:assembleRelease for a checked release APK or --source-only.')
+    aliases = {name: name.replace('Release', 'XuyinfangRelease')
+               for name in ('testReleaseUnitTest', 'assembleRelease', 'packageRelease')}
+    tasks = [':app:' + aliases[t.split(':')[-1]] if t.split(':')[-1] in aliases else t for t in tasks]
+    (OUTPUT.parents[1] / 'release/xuyinfang-release-source.json').unlink(missing_ok=True)
     marker = OUTPUT / 'xuyinfang-release-source.json'
     previous_stamp = apk_stamp()
     previous_record = marker.read_bytes() if marker.is_file() else None
     marker.unlink(missing_ok=True)
     # R8 diagnostics are emitted only when the shrinker actually runs.
-    tasks.extend([':app:minifyReleaseWithR8', '--rerun', '--no-build-cache'])
+    tasks.extend([':app:minifyXuyinfangReleaseWithR8', '--rerun', '--no-build-cache'])
     command = ['./gradlew', '--no-daemon', '--max-workers=2', '--console=plain',
                '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8',
                '-Pkotlin.compiler.execution.strategy=in-process',
-               '-PXINGDUN_HOME_ENABLED=true', '-PXINGDUN_OFFLINE_PUSH_ENABLED=' + push_enabled, *tasks]
+               '-Pbrand=xuyinfang', '-PXINGDUN_HOME_ENABLED=true', '-PXINGDUN_OFFLINE_PUSH_ENABLED=' + push_enabled, *tasks]
     result = run_gradle(command, cwd=ROOT / 'chat/demo', env=env)
     if result != 0:
         return result

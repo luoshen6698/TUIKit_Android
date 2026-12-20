@@ -1,0 +1,30 @@
+{
+  "id": "xuyinfang",
+  "nameZh": "叙音坊",
+  "nameEn": "Xuyinfang",
+  "applicationId": "com.xuyinfang.app",
+  "logoAsset": "logo.png",
+  "updateApp": "xuyinfang",
+  "android": {
+    "versionName": "1.0.0",
+    "versionCode": 1,
+    "channelVersions": {},
+    "bootstrapProfile": "",
+    "apiBaseUrl": "https://api.xuyinfang365.bid/prod/im/v1",
+    "backupOrigins": ["https://api.xyf365.bid", "https://api-1.xyf365.bid", "https://api-2.xyf365.bid", "https://api-3.xyf365.bid"],
+    "inviteUrl": "https://api.xuyinfang365.bid/prod/xingdun/share.html",
+    "inviteScheme": "xingdun"
+  },
+  "legal": {
+    "agreementUrlZh": "https://www.xuyinfang365.bid/xingdun-user-agreement-android.html",
+    "privacyUrlZh": "https://www.xuyinfang365.bid/xingdun-privacy-policy-android.html",
+    "agreementUrlEn": "",
+    "privacyUrlEn": "",
+    "agreementVersion": "2026.10.01",
+    "privacyVersion": "2026.12.20",
+    "aboutUrl": "",
+    "operatorName": "鹰潭得时利商贸有限公司",
+    "contactPhone": "",
+    "contactEmail": ""
+  }
+}

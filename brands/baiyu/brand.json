@@ -1,0 +1,30 @@
+{
+  "id": "baiyu",
+  "nameZh": "白羽",
+  "nameEn": "",
+  "applicationId": "com.baiyu365.app",
+  "logoAsset": "logo.png",
+  "updateApp": "",
+  "android": {
+    "versionName": "",
+    "versionCode": null,
+    "channelVersions": {},
+    "bootstrapProfile": "",
+    "apiBaseUrl": "",
+    "backupOrigins": [],
+    "inviteUrl": "",
+    "inviteScheme": ""
+  },
+  "legal": {
+    "agreementUrlZh": "",
+    "privacyUrlZh": "",
+    "agreementUrlEn": "",
+    "privacyUrlEn": "",
+    "agreementVersion": "",
+    "privacyVersion": "",
+    "aboutUrl": "",
+    "operatorName": "",
+    "contactPhone": "",
+    "contactEmail": ""
+  }
+}

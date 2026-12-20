@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.launch
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -96,6 +97,11 @@ class XingDunStartupActivity : AppCompatActivity() {
         val splashScreen = installSplashScreen()
         setTheme(R.style.TravelAuthTheme)
         super.onCreate(savedInstanceState)
+        if (BuildConfig.BRAND_PREVIEW) {
+            setContentView(R.layout.brand_preview)
+            findViewById<View>(R.id.brand_close).setOnClickListener { finishAndRemoveTask() }
+            return
+        }
         // A vendor push URI is an envelope, not an enterprise invitation. Preserve its extras
         // for the account-scoped notification reader after consent/authentication.
         val entry = intent
@@ -502,6 +508,7 @@ class XingDunStartupActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (BuildConfig.BRAND_PREVIEW) return
         val manager = getSystemService(ConnectivityManager::class.java)
         networkCallbackRegistered = runCatching {
             manager.registerNetworkCallback(

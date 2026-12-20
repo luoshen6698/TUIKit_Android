@@ -11,3 +11,8 @@ chat/demo/app/src/main/assets/timpush-configs.json
 *.p12
 *.pfx
 *.key
+tools/__pycache__/
+brands/*/private/
+brands/**/agconnect-services.json
+brands/**/mcs-services.json
+brands/**/timpush-configs.json

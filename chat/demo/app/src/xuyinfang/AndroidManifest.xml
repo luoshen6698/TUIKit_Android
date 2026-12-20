@@ -1,0 +1,38 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <meta-data android:name="com.xuyinfang.distribution.channel" android:value="${XINGDUN_RELEASE_CHANNEL}" />
+        <activity android:name="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="${inviteHost}"
+                    android:path="${invitePath}" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${inviteScheme}" android:host="invite" />
+            </intent-filter>
+        </activity>
+
+        <!-- Keep existing vendor/cached PendingIntent components, but enter the consent and
+             authenticated startup before any SDK click processor can require an IM session. -->
+        <activity android:name="com.tencent.qcloud.tim.push.TIMPushOpenActivity" tools:node="remove" />
+        <activity-alias
+            android:name="com.tencent.qcloud.tim.push.TIMPushOpenActivity"
+            android:targetActivity="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pushscheme" android:host="com.tencent.qcloud.uniapp" android:path="/detail" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

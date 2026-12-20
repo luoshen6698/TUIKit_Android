@@ -22,7 +22,7 @@ class XingDunLegalDocumentsTest {
     @Test
     fun completeAndroidDocumentsArePackagedForReadingBeforeNetworkAccess() {
         for (privacy in listOf(false, true)) {
-            val html = File("src/main/assets/" + XingDunLegalDocuments.assetPath(privacy)).readText()
+            val html = File("../../../brands/xuyinfang/" + XingDunLegalDocuments.assetPath(privacy)).readText()
             val title = if (privacy) "叙音坊隐私政策" else "叙音坊用户协议"
             assertTrue(html.contains("<h1>$title</h1>"))
             assertTrue(html.contains("鹰潭得时利商贸有限公司"))
@@ -34,7 +34,7 @@ class XingDunLegalDocumentsTest {
 
     @Test
     fun privacyPolicyCoversTheInstallationIdChatAlbumAndBundledPushProviders() {
-        val html = File("src/main/assets/" + XingDunLegalDocuments.assetPath(true)).readText()
+        val html = File("../../../brands/xuyinfang/" + XingDunLegalDocuments.assetPath(true)).readText()
         for (term in listOf(
             "随机安装标识", "会话去重", "离线推送登记", "解除推送绑定",
             "聊天内置相册", "Android 12", "Android 13", "Android 14", "部分照片和视频",

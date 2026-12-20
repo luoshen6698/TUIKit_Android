@@ -1,6 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.launch
 
 import com.tencent.mmkv.MMKV
+import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
 import java.util.Locale
 
@@ -12,7 +13,7 @@ internal object TravelAuthPolicy {
 }
 
 internal object TravelCompanySelection {
-    private const val KEY="xuyinfang.auth.selected-company.v1"
+    private const val KEY = "${BuildConfig.FLAVOR}.auth.selected-company.v1"
     fun matches(value:XingDunBootstrapConfiguration?)=value!=null && value.configured && MMKV.defaultMMKV().decodeString(KEY,"")==TravelAuthPolicy.selectionKey(value)
     fun record(value:XingDunBootstrapConfiguration){require(value.configured);MMKV.defaultMMKV().encode(KEY,TravelAuthPolicy.selectionKey(value))}
 }

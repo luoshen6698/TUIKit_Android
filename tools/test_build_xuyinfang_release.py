@@ -17,7 +17,7 @@ class R8Tests(unittest.TestCase):
                                   Path.cwd(), os.environ)
 
     def test_fresh_and_cached(self):
-        task = '> Task :app:minifyReleaseWithR8'
+        task = '> Task :app:minifyXuyinfangReleaseWithR8'
         self.assertEqual(self.build(task + '\nBUILD SUCCESSFUL'), 0)
         for status in ('UP-TO-DATE', 'SKIPPED', 'FROM-CACHE', 'NO-SOURCE', ''):
             with self.subTest(status=status), self.assertRaisesRegex(SystemExit, 'No fresh'):
@@ -28,7 +28,7 @@ class R8Tests(unittest.TestCase):
                         'WARNING: R8: Missing class org.bouncycastle.crypto.BlockCipher',
                         'WARNING: R8: new diagnostic'):
             with self.subTest(warning=warning), self.assertRaisesRegex(SystemExit, 'diagnostics'):
-                self.build('> Task :app:minifyReleaseWithR8\n' + warning)
+                self.build('> Task :app:minifyXuyinfangReleaseWithR8\n' + warning)
 
 
 class ReleaseSourceTests(unittest.TestCase):
@@ -36,11 +36,11 @@ class ReleaseSourceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         base = Path(temp.name).resolve()
-        self.repo, self.remote, self.output = base / 'checkout', base / 'origin.git', base / 'apk'
+        self.repo, self.remote, self.output = base / 'checkout', base / 'origin.git', base / 'apk/xuyinfang/release'
         self.repo.mkdir()
-        self.output.mkdir()
+        self.output.mkdir(parents=True)
         self.marker = self.output / 'xuyinfang-release-source.json'
-        self.apk = self.output / 'app-release.apk'
+        self.apk = self.output / 'app-xuyinfang-release.apk'
         self.start(patch.dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                               GIT_ALLOW_PROTOCOL='file', XINGDUN_RELEASE_CHANNEL='vivo'))
         self.start(patch.multiple(release, ROOT=self.repo, SOURCE=self.repo,
@@ -174,7 +174,9 @@ class ReleaseSourceTests(unittest.TestCase):
                 patch.object(release, 'record_artifact') as record:
             self.assertEqual(self.invoke(self.current, ':app:assembleRelease'), 0)
         self.assertEqual(live.call_count, 2)
-        self.assertEqual(self.gradle.call_args.args[0][-3:], [':app:minifyReleaseWithR8', '--rerun', '--no-build-cache'])
+        self.assertIn(":app:assembleXuyinfangRelease", self.gradle.call_args.args[0])
+        self.assertIn("-Pbrand=xuyinfang", self.gradle.call_args.args[0])
+        self.assertEqual(self.gradle.call_args.args[0][-3:], [':app:minifyXuyinfangReleaseWithR8', '--rerun', '--no-build-cache'])
         record.assert_called_once_with(self.current, 'vivo', self.current, None, None, True)
 
     def test_failed_r8_check_cannot_leave_valid_marker(self):
@@ -184,25 +186,39 @@ class ReleaseSourceTests(unittest.TestCase):
             self.invoke(self.current, ':app:packageRelease')
         self.assertFalse(self.marker.exists())
 
+    def test_legacy_script_rejects_mixed_brand(self):
+        for extra in ('-Pbrand=baiyu', ':app:assembleBaiyuRelease'):
+            with self.assertRaisesRegex(SystemExit, 'Only Xuyinfang'):
+                self.invoke(self.current, ':app:assembleRelease', extra)
+
     def test_old_apk_cannot_be_relabelled(self):
+        config = self.repo / 'brands/xuyinfang/brand.json'
+        config.parent.mkdir(parents=True)
+        config.write_text('{}')
         self.apk.write_bytes(b'old')
-        metadata = dict(applicationId=release.PACKAGE, elements=[dict(outputFile=self.apk.name,
+        metadata = dict(variantName='xuyinfangRelease', applicationId=release.PACKAGE, elements=[dict(outputFile=self.apk.name,
                                                                      versionName='1.0.0', versionCode=1)])
         (self.output / 'output-metadata.json').write_text(json.dumps(metadata))
         tool_dir = self.output / 'build-tools/1'
         tool_dir.mkdir(parents=True)
         for name in ('aapt', 'apksigner'):
             (tool_dir / name).touch()
+        identity = "package: name='com.xuyinfang.app' versionCode='1' versionName='1.0.0'"
         manifest = 'A: name="com.xuyinfang.distribution.channel"\nA: value="vivo"'
         signer = 'certificate SHA-256 digest: a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff'
+        for responses, message in [([identity.replace('xuyinfang', 'baiyu365')], 'identity'),
+                                   ([identity, manifest, 'incorrect'], 'certificate')]:
+            with patch.object(release, 'SDK', self.output), patch.object(subprocess, 'check_output', side_effect=responses), self.assertRaisesRegex(SystemExit, message):
+                release.record_artifact(self.current, 'vivo', self.current, None, None, True)
         with patch.object(release, 'SDK', self.output), patch.object(release, 'verify_push') as verify, \
-                patch.object(subprocess, 'check_output', side_effect=[manifest, signer] * 3):
+                patch.object(subprocess, 'check_output', side_effect=[identity, manifest, signer] * 3):
             with self.assertRaisesRegex(SystemExit, 'Unchanged APK'):
                 release.record_artifact(self.current, 'vivo', self.current, release.apk_stamp(), b'old proof', True)
             self.assertFalse(self.marker.exists())
             release.record_artifact(self.current, 'vivo', self.current, None, None, True)
-            verify.assert_called_with(self.apk, self.output.parents[1] / 'mapping/release/configuration.txt',
+            verify.assert_called_with(self.apk, self.output.parents[2] / 'mapping/xuyinfangRelease/configuration.txt',
                                       'vivo', True, tool_dir)
+            self.assertEqual((self.output.parents[1] / 'release/app-release.apk').read_bytes(), b'old')
             proof = self.marker.read_bytes()
             self.assertEqual(json.loads(proof)['originMain'], self.current)
             self.assertTrue(json.loads(proof)['r8Checked'])

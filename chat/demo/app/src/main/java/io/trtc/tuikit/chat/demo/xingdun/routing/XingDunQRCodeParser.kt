@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.routing
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.URI
@@ -47,10 +48,11 @@ internal object XingDunQRCodeParser {
 
     private fun parseUri(uri: URI): XingDunQRCodeRoute {
         require(uri.userInfo == null && uri.port == -1 && uri.fragment == null)
+        require(!BuildConfig.BRAND_PREVIEW && BuildConfig.INVITE_HOST.isNotBlank())
         val universal = uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals("api.xuyinfang365.bid", ignoreCase = true) &&
-            uri.path == "/prod/xingdun/share.html"
-        val custom = uri.scheme.equals("xingdun", ignoreCase = true) &&
+            uri.host.equals(BuildConfig.INVITE_HOST, ignoreCase = true) &&
+            uri.path == BuildConfig.INVITE_PATH
+        val custom = uri.scheme.equals(BuildConfig.INVITE_SCHEME, ignoreCase = true) &&
             uri.host.equals("invite", ignoreCase = true) &&
             (uri.path.isNullOrEmpty() || uri.path == "/")
         require(universal || custom)

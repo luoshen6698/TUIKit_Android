@@ -1,14 +1,16 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import java.net.URI
 
 /** Only the retired platform origin is redirected; independent tenant servers are preserved. */
 internal object XingDunServerAddressMigration {
-    fun api(value: String): String = migrate(value, "api.xingdunim.com", "api.xuyinfang365.bid", "/prod/im/v1")
+    fun api(value: String): String = migrate(value, "api.xingdunim.com", BuildConfig.CENTRAL_HOST, "/prod/im/v1")
 
-    fun website(value: String): String = migrate(value, "www.xingdunim.com", "www.xuyinfang365.bid", null)
+    fun website(value: String): String = migrate(value, "www.xingdunim.com", URI(BuildConfig.PRIVACY_URL).host.orEmpty(), null)
 
     private fun migrate(value: String, oldHost: String, newHost: String, apiPath: String?): String {
+        if (BuildConfig.FLAVOR != "xuyinfang") return value
         val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return value
         val scheme = uri.scheme?.lowercase()
         if (scheme !in setOf("https", "http") || !uri.host.equals(oldHost, ignoreCase = true) ||

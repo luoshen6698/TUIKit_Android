@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import io.trtc.tuikit.chat.app.BuildConfig
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import java.io.IOException
@@ -17,9 +18,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
-internal const val CENTRAL_HOST = "api.xuyinfang365.bid"
-private const val CENTRAL_BACKUP = "api.xyf365.bid"
-private val directoryBackups = listOf(CENTRAL_BACKUP, "api-1.xyf365.bid", "api-2.xyf365.bid", "api-3.xyf365.bid")
+internal const val CENTRAL_HOST = BuildConfig.CENTRAL_HOST
+private val directoryBackups = BuildConfig.BACKUP_HOSTS.split(",").filter { it.isNotBlank() }
 private val datedBackup = Regex("api-[0-9]{8}\\.xyf365\\.bid")
 private val nonPublicTlds = setOf("local", "localhost", "internal", "invalid", "test", "example", "onion")
 private val publicOrigin = Regex("https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")
@@ -53,7 +53,7 @@ internal fun endpointCandidates(primary: HttpUrl, origins: List<String?>?): List
     val configured = when {
         primary.toString() == API_158 -> listOf("https://$GW_158")
         origins != null -> origins
-        primary.host == CENTRAL_HOST -> listOf("https://$CENTRAL_BACKUP")
+        primary.host == CENTRAL_HOST -> directoryBackups.take(1).map { "https://$it" }
         else -> emptyList()
     }
     return listOf(primary) + backupHosts(primary, configured).take(5)
@@ -80,7 +80,7 @@ internal fun directoryRoutes(
     val date = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("GMT+08:00")
     }.format(now())
-    yield(primary.newBuilder().host("api-$date.xyf365.bid").build())
+    if (BuildConfig.FLAVOR == "xuyinfang") yield(primary.newBuilder().host("api-$date.xyf365.bid").build())
 }
 
 // Refreshing feature flags must neither discard a working route nor retain a removed host.
