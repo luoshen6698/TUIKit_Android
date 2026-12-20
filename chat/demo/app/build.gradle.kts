@@ -182,30 +182,41 @@ android {
         val directory = brandsRoot.resolve(id)
         val settings = config["android"] as Map<*, *>
         val legal = config["legal"] as Map<*, *>
-        val published = id == "xuyinfang"
+        val localDocuments = (legal["agreementUrlZh"] as String).isBlank() &&
+            (legal["privacyUrlZh"] as String).isBlank()
+        val documentDirectory = if (localDocuments) file("src/brandLegalTemplates") else directory.resolve("legal")
+        val documentFiles = listOf("xingdun-user-agreement-android.html", "xingdun-privacy-policy-android.html")
+        val localOrigin = "https://appassets.androidplatform.net/legal/"
         val appCode = config["updateApp"] as String
         val api = settings["apiBaseUrl"] as String
         val host = URI(api).host.orEmpty()
         val invite = URI(settings["inviteUrl"] as String)
         val channelVersions = settings["channelVersions"] as Map<*, *>
         val version = channelVersions[clientReleaseChannel]?.let { it as Map<*, *> } ?: settings
-        if (published) {
-            require(listOf("agreementUrlZh", "privacyUrlZh", "agreementVersion", "privacyVersion")
-                .all { !(legal[it] as? String).isNullOrBlank() })
+        require(Regex("^[a-z][a-z0-9_-]{0,31}$").matches(appCode) && URI(api).scheme == "https" && host.isNotBlank())
+        require(listOf("agreementVersion", "privacyVersion").all { !(legal[it] as? String).isNullOrBlank() })
+        if (!localDocuments) {
+            require(listOf("agreementUrlZh", "privacyUrlZh").all {
+                val uri = URI(legal[it] as String)
+                uri.scheme == "https" && !uri.host.isNullOrBlank()
+            })
+            require(legal["agreementUrlZh"] != legal["privacyUrlZh"])
+        }
+        if (id == "xuyinfang" || invite.toString().isNotEmpty()) {
             require(invite.scheme == "https" && !invite.host.isNullOrBlank() && !invite.path.isNullOrBlank())
-            require(appCode == "xuyinfang" && URI(api).scheme == "https" && host.isNotBlank())
+        }
+        if (id == "xuyinfang") require(!localDocuments && appCode == "xuyinfang")
+        if (id == "baiyu") require(appCode == "baiyu" && config["applicationId"] == "com.baiyu365.app")
+        if (selectedBrand == id || (selectedBrand == null && id == "xuyinfang")) {
             require(option("XINGDUN_APP_CODE")?.let { it == appCode } != false)
             require(option("XINGDUN_API_BASE_URL")?.let { it == api } != false)
         }
         productFlavors.create(id) {
             dimension = "brand"
             applicationId = config["applicationId"] as String
-            val override = published && versionOverride != null
-            versionCode = if (override) codeOverride!!.toInt() else (version["versionCode"] as? Int ?: if (!published) 1 else error("Missing versionCode"))
-            versionName = if (override) versionOverride else (version["versionName"] as String).ifBlank {
-                check(!published)
-                "0.0.0-preview"
-            }
+            val override = (selectedBrand ?: "xuyinfang") == id && versionOverride != null
+            versionCode = if (override) codeOverride!!.toInt() else (version["versionCode"] as? Int ?: error("Missing versionCode for $id"))
+            versionName = if (override) versionOverride else version["versionName"] as String
             require(versionCode!! > 0 && Regex("[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.-]+)?").matches(versionName!!))
             fun field(name: String, value: String) = buildConfigField("String", name, JsonOutput.toJson(value))
             field("XINGDUN_API_BASE_URL", api)
@@ -215,11 +226,19 @@ android {
             field("INVITE_HOST", invite.host.orEmpty())
             field("INVITE_PATH", invite.path.orEmpty())
             field("INVITE_SCHEME", settings["inviteScheme"] as String)
-            field("AGREEMENT_URL", legal["agreementUrlZh"] as String)
-            field("PRIVACY_URL", legal["privacyUrlZh"] as String)
+            field("AGREEMENT_URL", if (localDocuments) localOrigin + documentFiles[0] else legal["agreementUrlZh"] as String)
+            field("PRIVACY_URL", if (localDocuments) localOrigin + documentFiles[1] else legal["privacyUrlZh"] as String)
+            field("ABOUT_URL", legal["aboutUrl"] as String)
             field("AGREEMENT_VERSION", legal["agreementVersion"] as String)
             field("PRIVACY_VERSION", legal["privacyVersion"] as String)
-            buildConfigField("boolean", "BRAND_PREVIEW", (!published).toString())
+            // Keep the server's Android contract revisions separate from the local text identity.
+            val revision = if (localDocuments) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                digest.update(JsonOutput.toJson(listOf(config["nameZh"], config["applicationId"], legal)).toByteArray())
+                documentFiles.forEach { digest.update(documentDirectory.resolve(it).readBytes()) }
+                digest.digest().take(8).joinToString("") { "%02x".format(it) }
+            } else ""
+            field("LOCAL_DOCUMENT_REVISION", revision)
             manifestPlaceholders["inviteHost"] = invite.host.orEmpty()
             manifestPlaceholders["invitePath"] = invite.path.orEmpty()
             manifestPlaceholders["inviteScheme"] = settings["inviteScheme"] as String
@@ -246,20 +265,35 @@ android {
                 filteringCharset = "UTF-8"
                 filter { line: String ->
                     line.replace("{{nameZh}}", zh).replace("{{nameEn}}", en)
-                        .replace("{{host}}", host.ifBlank { "example.com" })
+                        .replace("{{host}}", host)
                 }
             }
             from("src/main/assets") {
                 into("assets")
                 exclude("timpush-configs.json", "legal/**")
             }
-            if (published) {
-                val documents = directory.resolve("legal")
-                inputs.file(documents.resolve("xingdun-user-agreement-android.html"))
-                inputs.file(documents.resolve("xingdun-privacy-policy-android.html"))
-                from(documents) { into("assets/legal") }
+            documentFiles.forEach { inputs.file(documentDirectory.resolve(it)) }
+            from(documentDirectory) {
+                into("assets/legal")
+                if (localDocuments) {
+                    require(!offlinePushEnabled || selectedBrand != id)
+                    filteringCharset = "UTF-8"
+                    fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                    val operator = escape((legal["operatorName"] as? String).orEmpty().trim())
+                    val contacts = listOf("contactEmail", "contactPhone")
+                        .mapNotNull { (legal[it] as? String)?.trim()?.takeIf(String::isNotEmpty) }
+                        .joinToString(" · ") { escape(it) }
+                    val contactLine = if (contacts.isNotBlank()) "联系方式为 $contacts。" else "您可通过应用内「帮助与反馈」联系我们。"
+                    filter { line: String -> line.replace("{{nameZh}}", escape(zh))
+                        .replace("{{applicationId}}", escape(config["applicationId"] as String))
+                        .replace("{{operatorLine}}", if (operator.isEmpty()) "" else "<p class=\"meta\">$operator</p>")
+                        .replace("{{operatorNotice}}", if (operator.isEmpty()) "" else "${operator}是服务提供者和个人信息处理者。")
+                        .replace("{{contactLine}}", contactLine)
+                        .replace("{{agreementVersion}}", escape(legal["agreementVersion"] as String))
+                        .replace("{{privacyVersion}}", escape(legal["privacyVersion"] as String)) }
+                }
             }
-            if (published && offlinePushEnabled) from(pushConfigFile) { into("assets") }
+            if (selectedBrand == id && offlinePushEnabled) from(pushConfigFile) { into("assets") }
         }
         sourceSets.getByName(id).apply {
             res.srcDir(output.map { it.dir("res") })
@@ -439,7 +473,7 @@ androidComponents.beforeVariants { variant ->
     if (selectedBrand != null && variant.productFlavors.none { it.second == selectedBrand }) variant.enable = false
 }
 tasks.matching { it.name == "preBaiyuReleaseBuild" }.configureEach {
-    doFirst { error("Baiyu preview only: configure service, legal documents, version and signing before release") }
+    doFirst { error("Baiyu release requires approved public legal documents, invitation links and independent signing") }
 }
 tasks.matching { it.name == "preXuyinfangReleaseBuild" }.configureEach {
     dependsOn(verifyReleaseConfiguration)

@@ -56,7 +56,7 @@ def main():
                        cwd=release.ROOT / 'chat/demo', env=env, check=True)
         return
     if args.brand == 'baiyu':
-        parser.error('Baiyu preview only: missing service, legal documents, version and signing.')
+        parser.error('Baiyu release requires approved public legal documents, invitation links and independent signing.')
     if not args.commit:
         parser.error('Release requires --commit.')
     subprocess.run([sys.executable, str(Path(release.__file__)), '--commit', args.commit],

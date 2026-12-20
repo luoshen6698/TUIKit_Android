@@ -12,7 +12,7 @@ object XingDunLegalDocuments {
     fun url(privacy: Boolean) = if (privacy) BuildConfig.PRIVACY_URL else BuildConfig.AGREEMENT_URL
     fun assetPath(privacy: Boolean) = "legal/" + fileName(privacy)
 
-    fun documentType(value: String): Boolean? = if (BuildConfig.BRAND_PREVIEW) null else when (value.substringBefore('#')) {
+    fun documentType(value: String): Boolean? = when (value.substringBefore('#')) {
         url(true) -> true
         url(false) -> false
         else -> null

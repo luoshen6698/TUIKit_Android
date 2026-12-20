@@ -1,9 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Until the brand has its own service and consent documents, enforce offline preview at OS level. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <!-- No public invitation domain or vendor alias has been assigned to this package. -->
     <application>
+        <meta-data android:name="com.baiyu365.distribution.channel" android:value="${XINGDUN_RELEASE_CHANNEL}" />
         <activity android:name="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity"
             android:exported="false" tools:replace="android:exported" />
     </application>

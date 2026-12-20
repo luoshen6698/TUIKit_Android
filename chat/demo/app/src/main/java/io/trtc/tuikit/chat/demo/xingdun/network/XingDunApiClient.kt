@@ -135,6 +135,9 @@ class XingDunApiClient(
                 }
             }
         }
+        require(XingDunClientReleaseIdentity.acceptsBrand(result.appCode)) {
+            appContext.getString(R.string.xingdun_error_company_mismatch)
+        }
         if (request.url.isHttps && request.url.host == CENTRAL_HOST && request.url.port == 443) {
             result.centralBackupDomains?.let { routes ->
                 // A temporarily locked Keystore must not turn a valid directory response into a network failure.

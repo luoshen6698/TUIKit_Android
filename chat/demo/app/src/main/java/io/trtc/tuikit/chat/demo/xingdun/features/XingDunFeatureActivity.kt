@@ -143,7 +143,7 @@ open class XingDunFeatureActivity : BaseActivity() {
 
     private data class InviteInformation(
         val inviteCode: String,
-        val shareUrl: String,
+        val shareUrl: String?,
         val qrPayload: String,
     )
 
@@ -1493,7 +1493,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     nickname = nickname,
                     brandName = brandName,
                 )
-                renderInvitePoster(poster, invitation.shareUrl)
+                renderInvitePoster(poster, invitation.shareUrl, invitation.inviteCode)
             }.onFailure {
                 setBusy(false)
                 showInvitePosterUnavailable()
@@ -1507,7 +1507,8 @@ open class XingDunFeatureActivity : BaseActivity() {
         val qrBitmap = BarcodeEncoder().encodeBitmap(payload, BarcodeFormat.QR_CODE, 720, 720)
         renderInvitePoster(
             poster = createInvitePoster(qrBitmap, inviteCode, "d001", getString(R.string.xingdun_platform_brand_name)),
-            shareUrl = "https://${BuildConfig.INVITE_HOST}${BuildConfig.INVITE_PATH}?code=$inviteCode&company_code=xc2026",
+            shareUrl = if (BuildConfig.INVITE_HOST.isEmpty()) null else "https://${BuildConfig.INVITE_HOST}${BuildConfig.INVITE_PATH}?code=$inviteCode&company_code=xc2026",
+            inviteCode = inviteCode,
         )
     }
 
@@ -1519,6 +1520,11 @@ open class XingDunFeatureActivity : BaseActivity() {
         val invitedCount = response.int("invited_count") ?: -1
         require(inviteCode.matches(Regex("^[23456789abcdefghjkmnpqrstuvwxyz]{6,20}$")))
         require(invitedCount >= 0)
+        if (BuildConfig.INVITE_HOST.isEmpty()) {
+            response.string("company_code")?.let { require(it.equals(currentCompanyCode, ignoreCase = true)) }
+            val safeQr = XingDunQRCodeParser.inAppInvitation(qrPayload, inviteCode, currentCompanyCode)
+            return InviteInformation(inviteCode, null, safeQr)
+        }
         val shareUri = Uri.parse(shareUrl)
         require(shareUri.scheme.equals("https", ignoreCase = true) && shareUri.host != null)
         require(shareUri.path?.endsWith("/xingdun/share.html") == true)
@@ -1550,7 +1556,7 @@ open class XingDunFeatureActivity : BaseActivity() {
         })
     }
 
-    private fun renderInvitePoster(poster: Bitmap, shareUrl: String) {
+    private fun renderInvitePoster(poster: Bitmap, shareUrl: String?, inviteCode: String) {
         content.removeAllViews()
         content.gravity = Gravity.CENTER_HORIZONTAL
         setInvitePosterSaving(false)
@@ -1572,15 +1578,16 @@ open class XingDunFeatureActivity : BaseActivity() {
         ) {
             saveInvitePoster(poster)
         }
+        val copyLabel = if (shareUrl == null) R.string.xingdun_copy_invitation_code else R.string.xingdun_copy_share_link
         val (copyContainer) = invitePosterButton(
-            label = R.string.xingdun_copy_share_link,
+            label = copyLabel,
             icon = R.drawable.xingdun_ic_link,
             primary = false,
         ) {
             if (invitePosterSaving) return@invitePosterButton
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.xingdun_copy_share_link), shareUrl))
-            showInvitePosterFeedback(R.string.xingdun_share_link_copied)
+            clipboard.setPrimaryClip(ClipData.newPlainText(getString(copyLabel), shareUrl ?: inviteCode))
+            showInvitePosterFeedback(if (shareUrl == null) R.string.xingdun_invitation_copied else R.string.xingdun_share_link_copied)
         }
         invitePosterSaveButton = saveButton
         invitePosterSaveContainer = saveContainer
@@ -4940,7 +4947,8 @@ open class XingDunFeatureActivity : BaseActivity() {
         }, notificationSectionLayoutParams())
 
         addNotificationSectionHeader(R.string.xingdun_about_product_information)
-        val aboutUri = publicWebUri(enterprise?.platform?.aboutUrl)
+        val aboutUri = publicWebUri(BuildConfig.ABOUT_URL.takeIf(String::isNotBlank)
+            ?: enterprise?.platform?.aboutUrl?.takeIf { BuildConfig.FLAVOR == "xuyinfang" })
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedDrawable(Color.WHITE, 14f)
@@ -4959,7 +4967,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 value = null,
                 showsProgress = true,
             ) { checkAboutUpdates() }.also { aboutUpdateRow = it })
-            enterprise?.platform?.siteRecordNumber?.trim()?.takeIf(String::isNotEmpty)?.let { record ->
+            enterprise?.platform?.siteRecordNumber?.trim()?.takeIf { BuildConfig.FLAVOR == "xuyinfang" && it.isNotEmpty() }?.let { record ->
                 addView(notificationDivider())
                 addView(aboutValueRow(R.string.xingdun_about_site_record_number, null, record))
             }

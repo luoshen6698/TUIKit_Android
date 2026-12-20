@@ -102,8 +102,7 @@ class XingDunLegalActivity : AppCompatActivity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 if (!request.isForMainFrame || request.method != "GET") return null
                 val document = XingDunLegalDocuments.documentType(request.url.toString()) ?: return null
-                // Both files are shipped with this release and match the published legal text.
-                // Keep the HTTPS origin and relative links without requiring DNS/TLS before consent.
+                // Intercept the exact two bundled pages, including the local-only HTTPS origin.
                 return WebResourceResponse("text/html", "UTF-8", assets.open(XingDunLegalDocuments.assetPath(document)))
             }
 

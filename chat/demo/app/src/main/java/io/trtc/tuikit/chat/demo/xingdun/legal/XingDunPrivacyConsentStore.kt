@@ -7,16 +7,21 @@ import java.io.File
 class XingDunPrivacyConsentStore(directory: File) {
     private val receipt = File(directory, "xingdun-privacy-consent")
 
-    fun hasConsent(): Boolean = !BuildConfig.BRAND_PREVIEW && runCatching { receipt.readText() == CURRENT_VERSION }.getOrDefault(false)
+    fun hasConsent(): Boolean = CURRENT_VERSION.isNotBlank() && runCatching { receipt.readText() == CURRENT_VERSION }.getOrDefault(false)
 
     fun accept() {
-        check(!BuildConfig.BRAND_PREVIEW && CURRENT_VERSION.isNotBlank())
+        check(CURRENT_VERSION.isNotBlank())
         receipt.parentFile?.mkdirs()
         receipt.writeText(CURRENT_VERSION)
         check(hasConsent()) { "Privacy consent could not be saved" }
     }
 
     companion object {
-        const val CURRENT_VERSION = XingDunLegalDocuments.PRIVACY_POLICY_VERSION
+        // An old local text must never authorize a later public document, or vice versa.
+        val CURRENT_VERSION = if (BuildConfig.LOCAL_DOCUMENT_REVISION.isEmpty()) {
+            XingDunLegalDocuments.PRIVACY_POLICY_VERSION
+        } else {
+            "${BuildConfig.XINGDUN_APP_CODE}:${BuildConfig.LOCAL_DOCUMENT_REVISION}"
+        }
     }
 }

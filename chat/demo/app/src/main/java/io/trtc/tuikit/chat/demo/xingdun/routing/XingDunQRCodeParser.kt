@@ -26,6 +26,18 @@ internal object XingDunQRCodeParser {
         return parseUri(URI(payload))
     }
 
+    /** Only publish the validated code and company when this brand has no external invite site. */
+    fun inAppInvitation(payload: String, code: String, company: String): String {
+        val route = parse(payload) as? XingDunQRCodeRoute.Invitation ?: error("Invalid invitation QR")
+        require(route.code == code && route.companyCode.equals(company, ignoreCase = true))
+        return JsonObject().apply {
+            addProperty("type", "xingdun_invite")
+            addProperty("version", 1)
+            addProperty("code", route.code)
+            addProperty("company_code", route.companyCode)
+        }.toString()
+    }
+
     private fun parseJson(json: JsonObject): XingDunQRCodeRoute {
         require(json.keySet().map(String::lowercase).none(forbiddenKeys::contains))
         require(json.int("version") == 1)
@@ -48,7 +60,7 @@ internal object XingDunQRCodeParser {
 
     private fun parseUri(uri: URI): XingDunQRCodeRoute {
         require(uri.userInfo == null && uri.port == -1 && uri.fragment == null)
-        require(!BuildConfig.BRAND_PREVIEW && BuildConfig.INVITE_HOST.isNotBlank())
+        require(BuildConfig.INVITE_HOST.isNotBlank())
         val universal = uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals(BuildConfig.INVITE_HOST, ignoreCase = true) &&
             uri.path == BuildConfig.INVITE_PATH

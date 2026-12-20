@@ -16,6 +16,7 @@ import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiClient
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAuthResponse
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunClientReleaseIdentity
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunIMCredential
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunLoginRequest
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunPhoneRegisterRequest
@@ -121,7 +122,14 @@ object XingDunSessionManager {
     internal fun apiClient(): XingDunApiClient = client
 
     internal val rememberedLoginConsentVersion: String
-        get() = "$USER_AGREEMENT_VERSION|$PRIVACY_VERSION"
+        get() = "$USER_AGREEMENT_VERSION|$PRIVACY_VERSION" +
+            BuildConfig.LOCAL_DOCUMENT_REVISION.let { if (it.isEmpty()) "" else "|$it" }
+
+    private fun registrationEvidenceId(): String {
+        val revision = BuildConfig.LOCAL_DOCUMENT_REVISION
+        return if (revision.isEmpty()) "android:${store.deviceId()}:${UUID.randomUUID()}".take(64)
+        else "android:${BuildConfig.XINGDUN_APP_CODE}:$revision:${UUID.randomUUID()}".take(64)
+    }
 
     internal fun setRememberLoginEnabled(enabled: Boolean) = store.setRememberLoginEnabled(enabled)
 
@@ -219,7 +227,7 @@ object XingDunSessionManager {
     }
 
     private fun validateBootstrap(bootstrap: XingDunBootstrapConfiguration, requestedCode: String?) {
-        require(bootstrap.appCode == null || bootstrap.appCode == BuildConfig.XINGDUN_APP_CODE) { message(R.string.xingdun_error_company_mismatch) }
+        require(XingDunClientReleaseIdentity.acceptsBrand(bootstrap.appCode)) { message(R.string.xingdun_error_company_mismatch) }
         require(bootstrap.configured) { message(R.string.xingdun_error_im_not_configured) }
         require(bootstrap.imProvider.equals("tencent", ignoreCase = true)) { message(R.string.xingdun_error_im_provider) }
         require(bootstrap.companyCode.isNotBlank()) { message(R.string.xingdun_error_company_mismatch) }
@@ -289,7 +297,7 @@ object XingDunSessionManager {
                 consent = true,
                 userAgreementVersion = USER_AGREEMENT_VERSION,
                 privacyPolicyVersion = PRIVACY_VERSION,
-                consentEvidenceId = "android:${store.deviceId()}:${UUID.randomUUID()}".take(64)
+                consentEvidenceId = registrationEvidenceId()
             )
         )
         return persistAuthentication(ticket, bootstrap, route, response, username, password)
@@ -320,7 +328,7 @@ object XingDunSessionManager {
                 consent = true,
                 userAgreementVersion = USER_AGREEMENT_VERSION,
                 privacyPolicyVersion = PRIVACY_VERSION,
-                consentEvidenceId = "android:${store.deviceId()}:${UUID.randomUUID()}".take(64)
+                consentEvidenceId = registrationEvidenceId()
             )
         )
         return persistAuthentication(ticket, bootstrap, route, response, phone, password)
@@ -519,7 +527,7 @@ object XingDunSessionManager {
             readRequired = { MMKV.defaultMMKV().decodeBool(key, false) },
             writeRequired = { MMKV.defaultMMKV().encode(key, it) },
         ) {
-            client.publicGet(
+            client.publicGet<JsonObject>(
                 "version/check",
                 mapOf(
                     "platform" to "android",
@@ -528,7 +536,7 @@ object XingDunSessionManager {
                     "current_build" to BuildConfig.VERSION_CODE.toString()
                 ),
                 JsonObject::class.java
-            )
+            ).also(XingDunClientReleaseIdentity::verifyUpdate)
         }
     }
 
