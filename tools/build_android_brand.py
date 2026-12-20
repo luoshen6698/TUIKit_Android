@@ -51,6 +51,7 @@ def main():
     args = parser.parse_args()
     env = dict(os.environ, XINGDUN_RELEASE_CHANNEL=args.channel)
     if args.mode == 'debug':
+        release.verify_checkout()
         flavor = args.brand.capitalize()
         env.update(JAVA_HOME=str(release.JDK), ANDROID_HOME=str(release.SDK))
         subprocess.run(['./gradlew', '--max-workers=2', '-Pbrand=' + args.brand,

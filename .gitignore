@@ -16,3 +16,11 @@ brands/*/private/
 brands/**/agconnect-services.json
 brands/**/mcs-services.json
 brands/**/timpush-configs.json
+
+# Local distribution materials kept outside the Git history.
+/logo.png
+/signing/README.md
+/signing/*.cer
+/备案+软著资料 (叙音坊).md
+/安卓截图/*.JPG
+/安卓截图/logo.png

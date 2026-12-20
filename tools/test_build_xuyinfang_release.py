@@ -95,6 +95,22 @@ class ReleaseSourceTests(unittest.TestCase):
         self.assertEqual(self.invoke(self.current, '--source-only'), 0)
         self.assertEqual(self.git('rev-parse', 'origin/main'), self.old)
 
+    def test_debug_and_release_reject_other_checkout(self):
+        with patch.object(release, 'SOURCE', self.repo.parent / 'other'):
+            with self.assertRaisesRegex(SystemExit, 'build source must be'):
+                self.invoke(self.current, '--source-only')
+            with patch.object(sys, 'argv', ['build_android_brand.py', '--brand', 'baiyu', '--mode', 'debug']), \
+                    patch.object(subprocess, 'run') as run, self.assertRaisesRegex(SystemExit, 'build source must be'):
+                brands.main()
+            run.assert_not_called()
+
+    def test_checkout_allows_work_in_progress_but_rejects_detached_head(self):
+        self.source.write_text('local development')
+        release.verify_checkout()
+        self.git('switch', '-q', '--detach')
+        with self.assertRaisesRegex(SystemExit, 'must be on main'):
+            release.verify_checkout()
+
     def test_local_behind_with_falsely_matching_cache(self):
         self.git('switch', '-q', '-C', 'main', self.old)
         self.git('update-ref', 'refs/remotes/origin/main', self.old)

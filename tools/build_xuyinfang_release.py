@@ -14,7 +14,7 @@ import sys
 from release_push_checks import verify_push
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = Path.home() / 'Documents/project/TUIKit_Android-xuyingfang'
+SOURCE = Path.home() / 'Documents/project/TEIM/TUIKit_Android'
 ORIGIN = 'https://github.com/luoshen6698/TUIKit_Android.git'
 OUTPUT = ROOT / 'chat/demo/app/build/outputs/apk/xuyinfang/release'
 MATERIALS = {'logo.png', 'signing', '备案+软著资料 (叙音坊).md', '安卓截图'}
@@ -46,14 +46,20 @@ def live_main():
     return match[1].decode('ascii')
 
 
+def verify_checkout():
+    if ROOT != SOURCE or Path(git('rev-parse', '--show-toplevel').strip()).resolve() != ROOT:
+        raise SystemExit(f'Android build source must be {SOURCE}.')
+    if git('remote', 'get-url', 'origin').strip() != ORIGIN:
+        raise SystemExit('Android build origin is not the approved repository.')
+    if git('branch', '--show-current').strip() != 'main':
+        raise SystemExit('Android build checkout must be on main.')
+
+
 def verify_source(commit):
-    if ROOT != SOURCE.resolve() or Path(git('rev-parse', '--show-toplevel').strip()).resolve() != ROOT:
-        raise SystemExit(f'Android release source must be {SOURCE}.')
+    verify_checkout()
     if not re.fullmatch('[0-9a-f]{40}', commit):
         raise SystemExit('Pass the approved full 40-character published main commit with --commit.')
-    if git('remote', 'get-url', 'origin').strip() != ORIGIN:
-        raise SystemExit('Android release origin is not the approved repository.')
-    if git('branch', '--show-current').strip() != 'main' or git('rev-parse', 'HEAD').strip() != commit:
+    if git('rev-parse', 'HEAD').strip() != commit:
         raise SystemExit('Android release checkout must be on main at the approved commit.')
     if any(entry and (entry[0].islower() or entry[0] == 'S') for entry in git('ls-files', '-v', '-z').split('\0')):
         raise SystemExit('Remove hidden Git index flags before the release build.')

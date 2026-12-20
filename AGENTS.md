@@ -2,26 +2,28 @@
 
 ## Android 唯一工作目录
 
-- 叙音坊、白羽及共用代码的开发、更新、优化、修复、测试、构建、签名和打包统一在 **`/Users/mac/Documents/project/TUIKit_Android-xuyingfang` 的 `main`** 进行。不得自行新建分支或工作树。多品牌改造完成后另行实施目录迁移，迁移完成前仍使用此路径。
-- 如果从 `/Users/mac/Documents/project/TEIM/TUIKit_Android` 进入任务，先转到上述独立目录。该子模块仅用于只读对照、锁定和同步已推送的提交，禁止在其中编辑源码、运行测试、构建、打包或创建提交。不要在两个目录间复制推送或签名配置。
-- 写入或构建前用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 核对实际仓库根目录和分支，检查已有修改、完整 SHA 和实时 `origin/main`，确认包含上一项交付。目录缺失或来源不符时停止，不得退回子模块或其他副本。
-- 切换、提交或推送前必须保留并排除用户已有的未提交改动；旧功能分支仅在确认其有效提交已包含于 `main` 后再按用户指示处理，不得自行删除。
+- 叙音坊、白羽及共用代码的开发、更新、优化、修复、测试、构建、签名和打包统一在 **`/Users/mac/Documents/project/TEIM/TUIKit_Android` 的 `main`** 进行。Android Studio 打开此目录下的 `chat/demo`。不得使用迁移前独立目录、历史备份或临时副本，不自行新建分支或工作树。
+- 写入或构建前用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 核对实际根目录及分支。确认 `origin` 为 `https://github.com/luoshen6698/TUIKit_Android.git`，检查已有修改、完整 SHA、实时 `origin/main` 与 TEIM 子模块引用。路径或分支不符时停止，提交不一致先核对差异。保留用户修改、历史工作树及未合入成果。
+- 叙音坊使用 `brands/xuyinfang`，白羽使用 `brands/baiyu`。品牌资源、包名、签名、推送与隐私协议分别核验。共用代码或构建工具变更要验证两个品牌。禁止复制历史配置覆盖现有文件，私钥和厂商配置不得提交。
 
 ## GitHub 与 TEIM 子模块同步
 
-1. 验证通过后，仅提交本次范围内的改动，推送到独立仓库的 `origin/main`。确认本地 `main` 与实时远端完整 SHA 一致后才能更新 TEIM 引用。
-2. 按 `/Users/mac/Documents/project/TEIM/AGENTS.md` 第 7 节取得主仓库写入窗口。确认子模块干净且无其他任务占用，将其检出到上述 SHA，提交 TEIM 的 `TUIKit_Android` 引用变更并推送 TEIM 的 `main`。不得强制覆盖已有修改。
-3. 复核 TEIM 本地与实时远端完整 SHA 一致，并在 TEIM 根目录确认 `git ls-tree HEAD TUIKit_Android` 和 `git -C TUIKit_Android rev-parse HEAD` 均指向核定的 Android 提交。只读任务或引用已一致时不制造空提交。
+1. 验证通过后，仅提交本次范围内的改动，推送到 Android 的 `origin/main`，复核本地 `main` 和实时远端完整 SHA 一致。
+2. 按 `/Users/mac/Documents/project/TEIM/AGENTS.md` 第 7 节取得主仓库写入窗口。确认 Android 工作区干净、仍在 `main` 且无其他任务占用，在 TEIM 根目录暂存 `TUIKit_Android` 引用、提交并推送 TEIM 的 `main`。不要为了同步引用而将 Android 切换为分离 HEAD。
+3. 复核 TEIM 本地与实时远端完整 SHA 一致，且 `git ls-tree HEAD TUIKit_Android` 与 `git -C TUIKit_Android rev-parse HEAD` 均指向已核定的 Android 提交。只读任务或引用已一致时不制造空提交。
 
-## 叙音坊渠道出包
+## 双品牌出包
 
-- 固定出包来源为 `/Users/mac/Documents/project/TUIKit_Android-xuyingfang` 的 `main`。TEIM 的安卓子模块用于锁定引用和对照，不作为渠道出包目录。
+- 从上述唯一工作目录运行 `python3 tools/build_android_brand.py --brand <品牌> --channel <渠道> --mode release --commit <40位提交>`。显式指定本次核准的 `VERSION_NAME`、`VERSION_CODE` 和推送开关 `XINGDUN_OFFLINE_PUSH_ENABLED`。叙音坊支持通用包与华为、荣耀、小米、OPPO、vivo 渠道，白羽当前仅支持 `universal` 且关闭厂商推送。核对 `chat/demo/app/build/outputs/apk/brands/<品牌>/<渠道>/` 内的 APK 与来源记录，检查包名、版本、渠道、签名、品牌配置、推送、R8 和哈希。
 - 指定核准的 40 位提交。只检查来源及正式构建前后，出包脚本均实时查询 GitHub 的 `refs/heads/main`。指定提交、本地 `main` 的 HEAD 与远端必须一致。发现未提交源码、提交不一致、网络失败或远端响应异常时停止，不使用本地缓存替代，不自动拉取或覆盖工作区。先核对差异并同步，再重新出包。保留已有非构建资料。
 
+  叙音坊兼容入口示例，先设置核准的提交和版本环境变量。
+
   ```sh
-  python3 tools/build_xuyinfang_release.py --commit <40位提交> --source-only
-  XINGDUN_RELEASE_CHANNEL=xiaomi VERSION_NAME=1.0.0 VERSION_CODE=1 \
-    python3 tools/build_xuyinfang_release.py --commit <40位提交> :app:assembleRelease
+  python3 tools/build_xuyinfang_release.py --commit "${APPROVED_COMMIT:?}" --source-only
+  XINGDUN_RELEASE_CHANNEL=xiaomi XINGDUN_OFFLINE_PUSH_ENABLED=true \
+    VERSION_NAME="${VERSION_NAME:?}" VERSION_CODE="${VERSION_CODE:?}" \
+    python3 tools/build_xuyinfang_release.py --commit "${APPROVED_COMMIT:?}" :app:assembleRelease
   ```
 
 - 正式出包须显式使用 `:app:assembleRelease` 或使用脚本默认任务。脚本强制重新执行 R8，发现警告、跳过压缩、全局屏蔽警告、成品推送组件或配置不符合渠道要求时停止。升级 TIMPush 时核对华为和荣耀桥接库的保留规则及 vivo 栈映射处理。
