@@ -44,6 +44,7 @@ import io.trtc.tuikit.chat.uikit.components.messagelist.ui.forward.ForwardTarget
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListAlignmentController
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListBoundaryPagingPolicy
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.HiddenDirectHistoryPaging
+import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.GroupHistoryPaging
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListItemAnimatorFactory
 import io.trtc.tuikit.chat.uikit.components.messagelist.ui.layout.MessageListLocateCoordinator
@@ -352,6 +353,7 @@ class MessageListView @JvmOverloads constructor(
     private var isHostResumed = false
     private var isResumedAndShown = false
     private var requestGroupRecovery: (() -> Unit)? = null
+    private var requestGroupOlder: (() -> Unit)? = null
     private var requestHiddenHistory: (() -> Unit)? = null
     private var hasPendingDebouncedUnreadClear = false
     private val debounceClearUnreadRunnable = Runnable {
@@ -638,6 +640,7 @@ class MessageListView @JvmOverloads constructor(
         viewScope = scope
         bindGroupRecovery(scope)
         bindHiddenDirectHistory(scope)
+        bindGroupHistory(scope)
         readReceiptController.scheduleRefresh()
         var previousProcessingAuxiliaryTextMessageIds = viewModel.processingAuxiliaryTextMessageIds.value
         var previousHiddenAuxiliaryTextMessageIds = viewModel.hiddenAuxiliaryTextMessageIds.value
@@ -666,6 +669,7 @@ class MessageListView @JvmOverloads constructor(
                         alignmentController.markDataLoaded()
                     }
                     alignmentController.requestAlignment()
+                    if (requestGroupOlder != null) requestHiddenHistory?.invoke()
                     locateCoordinator.handlePendingLocateMessage(list)
                     locateCoordinator.scrollToPendingMessageIfReady()
                     locateCoordinator.scrollToLatestMessageIfReady()
@@ -885,6 +889,79 @@ class MessageListView @JvmOverloads constructor(
         }
     }
 
+    private fun bindGroupHistory(scope: CoroutineScope) {
+        val ready = (config as? ChatMessageListConfig)?.groupHistoryReady ?: return
+        val model = viewModel
+        val history = model.messageListState.messageList
+        val retry = findViewById<TextView>(R.id.message_list_continue_older)
+        val policy = GroupHistoryPaging()
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        val request: () -> Unit = { requests.trySend(Unit) }
+        var manual = false
+        requestHiddenHistory = request
+        requestGroupOlder = { policy.onBoundary(); request() }
+        retry.setOnClickListener { manual = true; request() }
+        val layout = OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) request()
+        }
+        recyclerView.addOnLayoutChangeListener(layout)
+        scope.launch {
+            val observers = listOf(history, model.initialMessageLoadResult, model.hasMoreOlderMessage,
+                model.hasMoreNewerMessage, model.loadingState, SearchMessageVisibility.revision)
+                .map { state -> launch { state.collect { request() } } }
+            try {
+                for (signal in requests) {
+                    // A deletion check, a ListAdapter commit and SDK flags can arrive separately.
+                    delay(48)
+                    if (!isResumedAndShown) continue
+                    val initial = model.initialMessageLoadResult.value
+                    if (initial == null || model.locateMessage != null || model.hasMoreNewerMessage.value) {
+                        retry.visibility = View.GONE
+                        continue
+                    }
+                    if (!initial) {
+                        if (manual && ready(emptyList())) {
+                            manual = false
+                            retry.visibility = View.GONE
+                            model.loadInitialMessages()
+                        } else retry.visibility = View.VISIBLE
+                        continue
+                    }
+                    if (model.loadingState.value.isLoadingOlder || recyclerView.height == 0) continue
+                    val raw = history.value
+                    val visible = adapter.currentList
+                    if (visible.lastOrNull()?.msgID != model.messageList.value.lastOrNull()?.msgID) continue
+                    val short = visible.isEmpty() || !recyclerView.canScrollVertically(-1) &&
+                        !recyclerView.canScrollVertically(1)
+                    val oldest = raw.firstOrNull()?.let { row ->
+                        row.msgID.takeIf(String::isNotBlank) ?: row.sequence?.takeIf { it > 0 }?.let { "seq:$it" }
+                    }
+                    val action = policy.next(oldest, visible.lastOrNull()?.msgID, short,
+                        ready(raw.take(20)), model.hasMoreOlderMessage.value, manual)
+                    manual = false
+                    retry.visibility = if (action == GroupHistoryPaging.Action.MANUAL) View.VISIBLE else View.GONE
+                    if (action == GroupHistoryPaging.Action.LOAD) {
+                        if (!model.requestGroupHistoryPage()) policy.failed()
+                        // A short or entirely hidden page may never produce another scroll event.
+                        delay(100)
+                        boundaryPagingPolicy.rearmOlder()
+                        request()
+                    }
+                }
+            } finally {
+                observers.forEach { it.cancel() }
+                recyclerView.removeOnLayoutChangeListener(layout)
+                if (requestHiddenHistory === request) {
+                    requestHiddenHistory = null
+                    requestGroupOlder = null
+                    retry.visibility = View.GONE
+                    retry.setOnClickListener(null)
+                }
+                requests.close()
+            }
+        }
+    }
+
     private fun bindHiddenDirectHistory(scope: CoroutineScope) {
         val hidden = (config as? ChatMessageListConfig)?.isHiddenDirectHistory ?: return
         val model = viewModel
@@ -978,7 +1055,8 @@ class MessageListView @JvmOverloads constructor(
                 for (expectedID in requests) {
                     delay(GROUP_RECOVERY_DEBOUNCE_MS)
                     if (!isResumedAndShown) continue
-                    if (expectedID != null && model.messageList.value.any { it.msgID == expectedID }) continue
+                    // Hidden notices and rows awaiting verification are already in the SDK store.
+                    if (expectedID != null && model.messageListState.messageList.value.any { it.msgID == expectedID }) continue
                     if (model.initialMessageLoadResult.value == null) continue
                     val firstAttempt = withTimeoutOrNull(GROUP_RECOVERY_TIMEOUT_MS) { model.fetchMissingRecentGroupMessages() }
                     if (firstAttempt == null && isResumedAndShown) delay(GROUP_RECOVERY_RETRY_MS)
@@ -1601,7 +1679,9 @@ class MessageListView @JvmOverloads constructor(
                     }
 
                     if (boundaryPagingPolicy.shouldLoadOlder(lastVisibleItem, totalItemCount)) {
-                        viewModel.loadMoreOlderMessage()
+                        if (requestGroupOlder != null && viewModel.locateMessage == null &&
+                            !viewModel.hasMoreNewerMessage.value) requestGroupOlder?.invoke()
+                        else viewModel.loadMoreOlderMessage()
                     }
                 }
 

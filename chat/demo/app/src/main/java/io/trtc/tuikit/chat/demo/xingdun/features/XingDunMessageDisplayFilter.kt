@@ -15,6 +15,25 @@ internal class XingDunMessageDisplayFilter(
     private val revision: () -> Long,
     private val directReady: (XingDunMessageDisplayScope) -> Boolean = { true },
 ) {
+    /** Only delivery readiness. The display mapper still enforces deletion and notice permissions. */
+    fun groupHistoryCheck(conversationID: String): ((List<MessageInfo>) -> Boolean)? {
+        val owner = currentScope() ?: return null
+        if (XingDunGroupDeletionPolicy.group(conversationID) == null) return null
+        val key = owner.groupKey(conversationID)
+        return check@{ rows ->
+            if (owner != currentScope()) return@check false
+            val deleted by lazy { deletedIDs(conversationID, owner) }
+            rows.all { row ->
+                val id = row.msgID
+                !XingDunGroupDeletionPolicy.validMessage(id) ||
+                    visibility.canDisplay(key, id, deleted = false, ownSending = false, ownFailed = false) ||
+                    id in deleted || XingDunCustomMessageParser.parse(row)?.isControl == true ||
+                    row.isSentBySelf && row.from.userID == owner.selfUserID &&
+                    (row.status == MessageStatus.SENDING || row.status == MessageStatus.SEND_FAIL)
+            } && owner == currentScope()
+        }
+    }
+
     /** Only confirmed tombstones and control envelopes may advance a completely hidden SDK page. */
     fun directHistoryCheck(conversationID: String): ((List<MessageInfo>) -> Boolean)? {
         val owner = currentScope() ?: return null

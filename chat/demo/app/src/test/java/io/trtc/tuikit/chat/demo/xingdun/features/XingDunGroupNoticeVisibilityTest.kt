@@ -1,6 +1,8 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
 import io.trtc.tuikit.atomicxcore.api.group.GroupMember
+import io.trtc.tuikit.atomicxcore.api.group.GroupInviteOption
+import io.trtc.tuikit.atomicxcore.api.message.CustomMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.GroupTipsInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageInfo
 import io.trtc.tuikit.atomicxcore.api.message.MessageSenderInfo
@@ -14,6 +16,26 @@ import org.junit.Test
 class XingDunGroupNoticeVisibilityTest {
     private val row = MessageInfo(msgID = "m", from = MessageSenderInfo(userID = "peer"), status = MessageStatus.SEND_SUCCESS)
     private val member = GroupMember(userID = "peer")
+
+    @Test fun `twenty invitation events occupy a full ordinary member page but remain visible to admins`() {
+        val notices = (3001..3020).map { sequence ->
+            val message = row.copy(msgID = "m$sequence", sequence = sequence.toLong())
+            when (sequence % 3) {
+                0 -> message.copy(messageType = MessageType.TIPS,
+                    messagePayload = TipsMessagePayload(listOf(GroupTipsInfo.ChangeInviteToGroupApproval(member, GroupInviteOption.AUTH))))
+                1 -> message.copy(messageType = MessageType.TIPS,
+                    messagePayload = TipsMessagePayload(listOf(GroupTipsInfo.JoinGroup(member))))
+                else -> message.copy(messageType = MessageType.CUSTOM,
+                    messagePayload = CustomMessagePayload(customData =
+                        """{"xd_type":"config_refresh","payload":{"scope":"group","event":"members_invited"}}"""))
+            }
+        }
+        for (role in listOf("member", "administrator")) {
+            val allowed = XingDunGroupNoticeVisibility.allows("666888", role, null)
+            val visible = notices.filterNot { XingDunGroupNoticeVisibility.hides("group_g", it, allowed) }
+            org.junit.Assert.assertEquals(if (role == "member") 0 else 20, visible.size)
+        }
+    }
 
     @Test fun `explicit group visibility overrides the tenant default`() {
         assertFalse(XingDunGroupNoticeVisibility.allows("666888", "member", null))

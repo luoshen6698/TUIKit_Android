@@ -71,6 +71,23 @@ class XingDunMessageDisplayFilterTest {
         assertFalse(canPage(rows))
     }
 
+    @Test fun `group paging waits for authority and never reuses another login`() {
+        val f = Fixture()
+        assertNull(f.filter.groupHistoryCheck("c2c_peer"))
+        val ready = requireNotNull(f.filter.groupHistoryCheck("group_g"))
+        val rows = (3001..3020).map { row("n$it") }
+        assertFalse(ready(rows))
+        f.checked("group_g", *rows.drop(1).map { it.msgID }.toTypedArray())
+        assertFalse(ready(rows))
+        f.deleted["tenant-api-self:group_g"] = setOf(rows.first().msgID)
+        assertTrue(ready(rows))
+        assertFalse(ready(listOf(row("older")) + rows))
+        f.state.hold(f.scope!!.groupKey("group_g"), setOf("n3002"))
+        assertFalse(ready(rows))
+        f.scope = f.scope!!.copy(generation = 2)
+        assertFalse(ready(rows.drop(2)))
+    }
+
     @Test fun `group unknown pending and durable deleted rows never receive a sending exemption`() {
         val f = Fixture(); f.checked("group_g", "safe", "hinted")
         f.state.hold(f.scope!!.groupKey("group_g"), setOf("hinted"))

@@ -157,7 +157,7 @@ class ChatActivity : BaseActivity() {
             runOnUiThread {
                 if (permissionNetworkCallbackRegistered && network != permissionNetwork) {
                     permissionNetwork = network
-                    loadGroupRuntimePermissions()
+                    loadGroupRuntimePermissions(coalesce = true)
                 }
             }
         }
@@ -444,6 +444,10 @@ class ChatActivity : BaseActivity() {
             isGroupCallEnabled = featureAvailability.groupCall,
         )
         XingDunCustomMessagePresentation.configure(messageListConfig)
+        if (isGroupConversation && locateMessage == null && locateMessageID.isNullOrBlank()) {
+            messageListConfig.groupHistoryReady = XingDunGroupDeletionRepository
+                .displayFilter(applicationContext).groupHistoryCheck(conversationID)
+        }
         if (isC2CConversation && locateMessage == null && locateMessageID.isNullOrBlank()) {
             messageListConfig.isHiddenDirectHistory = XingDunGroupDeletionRepository
                 .displayFilter(applicationContext).directHistoryCheck(conversationID)

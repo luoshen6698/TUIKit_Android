@@ -13,8 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
 
 /** Every page, quote target and cached pin is a candidate even if its remote-delete envelope was missed. */
 internal class XingDunGroupDeletionController(
@@ -28,18 +27,27 @@ internal class XingDunGroupDeletionController(
 ) {
     private val context = context.applicationContext
     private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
-    private val mutex = Mutex()
+    private val updates = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
     private val checks = XingDunDeletionCandidates(45_000L)
     private val listener: (String) -> Unit = { changed ->
-        if (changed == conversationID && job?.isActive == true) scope.launch { reconcile() }
+        if (changed == conversationID) updates.trySend(Unit)
     }
     fun start() {
         if (job?.isActive == true) return
         checks.clear()
         XingDunGroupDeletionRepository.addListener(listener)
         job = scope.launch {
-            launch { store.state.messageList.collect { reconcile() } }
+            launch { store.state.messageList.collect { updates.trySend(Unit) } }
+            launch {
+                for (signal in updates) {
+                    // All triggers read the current SDK snapshot. Fold bursts into one pass;
+                    // a change while awaiting the server still schedules a trailing pass.
+                    delay(24)
+                    updates.tryReceive()
+                    reconcile()
+                }
+            }
             var nextPinCheck = 0L
             while (isActive && generation != null && generation == XingDunSessionManager.currentUiSession()?.authenticationGeneration) {
                 // Reuse the foreground tick for missed pin events. The repository
@@ -49,20 +57,20 @@ internal class XingDunGroupDeletionController(
                     nextPinCheck = now + 120_000L
                     refreshPins()
                 }
-                reconcile()
+                updates.trySend(Unit)
                 delay(15_000)
             }
         }
     }
-    fun retry() { checks.clear(); scope.launch { reconcile() } }
+    fun retry() { checks.clear(); updates.trySend(Unit) }
     fun stop() { job?.cancel(); job = null; XingDunGroupDeletionRepository.removeListener(listener) }
 
-    private suspend fun reconcile() = mutex.withLock {
-        if (generation == null || generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return@withLock
+    private suspend fun reconcile() {
+        if (generation == null || generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return
         val messages = store.state.messageList.value.toList()
         val controls = mutableListOf<MessageInfo>()
         val now = System.currentTimeMillis()
-        val self = XingDunSessionManager.currentUiSession()?.timUserId ?: return@withLock
+        val self = XingDunSessionManager.currentUiSession()?.timUserId ?: return
         val ids = checks.due(messages, self, XingDunPinnedMessageRepository.cachedIDs(conversationID), now, { message ->
             val custom = XingDunCustomMessageParser.parse(message)
             if (custom?.type == "remote_delete") {
@@ -87,7 +95,7 @@ internal class XingDunGroupDeletionController(
             }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { failed = true }
-        if (generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return@withLock
+        if (generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return
         onVerificationFailure(failed)
         actions.refresh(messages)
     }

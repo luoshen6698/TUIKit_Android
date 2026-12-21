@@ -39,40 +39,59 @@ internal class MessageListPagingController(
     private val _loadingState = MutableStateFlow(LoadingState())
     val loadingState: StateFlow<LoadingState> = _loadingState.asStateFlow()
 
+    private var olderRequest: CompletionHandler? = null
+
+    // Release only the timed-out request. A late callback cannot finish a newer retry.
+    @Synchronized
+    private fun finishOlder(callback: CompletionHandler): Boolean {
+        if (olderRequest !== callback) return false
+        olderRequest = null
+        updateLoadingState(true, false)
+        return true
+    }
+
+    @Synchronized
+    private fun begin(isOlder: Boolean, callback: CompletionHandler): Boolean {
+        val current = _loadingState.value
+        if (isOlder) {
+            if (current.isLoadingOlder || !hasOlderMessages.value) return false
+            olderRequest = callback
+        } else if (current.isLoadingNewer || !hasNewerMessages.value) return false
+        updateLoadingState(isOlder, true)
+        return true
+    }
+
     fun loadMoreMessages(
         direction: MessageLoadDirection,
         completion: CompletionHandler? = null
-    ) {
+    ): (() -> Unit)? {
         val isOlder = direction == MessageLoadDirection.OLDER
-        val hasMore = if (isOlder) {
-            hasOlderMessages.value
-        } else {
-            hasNewerMessages.value
-        }
-        val isLoading = if (isOlder) {
-            _loadingState.value.isLoadingOlder
-        } else {
-            _loadingState.value.isLoadingNewer
-        }
-        if (isLoading || !hasMore) {
-            completion?.onFailure(-1, "No more messages or loading in progress")
-            return
-        }
-
-        updateLoadingState(isOlder, isLoading = true)
-        loadMore(direction, object : CompletionHandler {
+        val callback = object : CompletionHandler {
+            private fun finish(): Boolean {
+                if (isOlder) return finishOlder(this)
+                updateLoadingState(false, false)
+                return true
+            }
             override fun onSuccess() {
-                updateLoadingState(isOlder, isLoading = false)
-                completion?.onSuccess()
+                if (finish()) completion?.onSuccess()
             }
-
             override fun onFailure(code: Int, desc: String) {
-                updateLoadingState(isOlder, isLoading = false)
-                completion?.onFailure(code, desc)
+                if (finish()) completion?.onFailure(code, desc)
             }
-        })
+        }
+        if (!begin(isOlder, callback)) {
+            completion?.onFailure(-1, "No more messages or loading in progress")
+            return null
+        }
+        try {
+            loadMore(direction, callback)
+        } catch (error: RuntimeException) {
+            callback.onFailure(-1, error.message.orEmpty())
+        }
+        return if (isOlder) ({ finishOlder(callback); Unit }) else null
     }
 
+    @Synchronized
     private fun updateLoadingState(isOlder: Boolean, isLoading: Boolean) {
         _loadingState.value = if (isOlder) {
             _loadingState.value.copy(isLoadingOlder = isLoading)

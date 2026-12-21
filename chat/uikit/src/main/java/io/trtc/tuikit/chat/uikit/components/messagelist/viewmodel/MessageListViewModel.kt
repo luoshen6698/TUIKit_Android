@@ -151,6 +151,7 @@ class MessageListViewModel(
         )
     }
 
+    @Volatile private var initialRequest = 0L
     private val _initialMessageLoadResult = MutableStateFlow<Boolean?>(null)
     internal val initialMessageLoadResult: StateFlow<Boolean?> = _initialMessageLoadResult.asStateFlow()
 
@@ -265,21 +266,33 @@ class MessageListViewModel(
             override fun onSuccess(conversationInfo: ConversationInfo) {}
             override fun onFailure(code: Int, desc: String) {}
         })
-        messageListStore.loadMessages(
-            MessageLoadOption(
-                cursor = locateMessage,
-                direction = if (locateMessage != null) MessageLoadDirection.BOTH else MessageLoadDirection.OLDER
-            ),
-            object : CompletionHandler {
-                override fun onSuccess() {
-                    _initialMessageLoadResult.value = true
-                }
+        loadInitialMessages()
+    }
 
-                override fun onFailure(code: Int, desc: String) {
+    internal fun loadInitialMessages() {
+        val request = ++initialRequest
+        _initialMessageLoadResult.value = null
+        if ((messageListConfig as? ChatMessageListConfig)?.groupHistoryReady != null) {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(10_000)
+                if (request == initialRequest && _initialMessageLoadResult.value == null)
                     _initialMessageLoadResult.value = false
-                }
             }
-        )
+        }
+        val callback = object : CompletionHandler {
+            override fun onSuccess() {
+                if (request == initialRequest) _initialMessageLoadResult.value = true
+            }
+            override fun onFailure(code: Int, desc: String) {
+                if (request == initialRequest) _initialMessageLoadResult.value = false
+            }
+        }
+        val direction = if (locateMessage != null) MessageLoadDirection.BOTH else MessageLoadDirection.OLDER
+        try {
+            messageListStore.loadMessages(MessageLoadOption(cursor = locateMessage, direction = direction), callback)
+        } catch (error: RuntimeException) {
+            callback.onFailure(-1, error.message.orEmpty())
+        }
     }
 
     private fun shouldDisplayMessage(message: MessageInfo): Boolean {
@@ -302,6 +315,19 @@ class MessageListViewModel(
 
     fun loadMoreOlderMessage(completion: CompletionHandler? = null) {
         loadMoreMessages(MessageLoadDirection.OLDER, completion)
+    }
+
+    internal suspend fun requestGroupHistoryPage(): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val release = pagingController.loadMoreMessages(MessageLoadDirection.OLDER, object : CompletionHandler {
+            override fun onSuccess() { done.complete(true) }
+            override fun onFailure(code: Int, desc: String) { done.complete(false) }
+        })
+        return try {
+            kotlinx.coroutines.withTimeoutOrNull(10_000) { done.await() } == true
+        } finally {
+            release?.invoke()
+        }
     }
 
     fun loadMoreNewerMessage(completion: CompletionHandler? = null) {
