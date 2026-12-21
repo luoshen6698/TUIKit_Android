@@ -1,5 +1,7 @@
 # Android 主分支协作规则
 
+执行 Android 开发任务前，必须同时读取 TEIM 根目录的 `AGENTS.md`（`/Users/mac/Documents/project/TEIM/AGENTS.md`），遵循其中的通用开发与质量保障规范。Android 专项规则作为补充。
+
 ## Android 唯一工作目录
 
 - 叙音坊、白羽及共用代码的开发、更新、优化、修复、测试、构建、签名和打包统一在 **`/Users/mac/Documents/project/TEIM/TUIKit_Android` 的 `main`** 进行。Android Studio 打开此目录下的 `chat/demo`。不得使用迁移前独立目录、历史备份或临时副本，不自行新建分支或工作树。
@@ -9,7 +11,7 @@
 ## GitHub 与 TEIM 子模块同步
 
 1. 验证通过后，仅提交本次范围内的改动，推送到 Android 的 `origin/main`，复核本地 `main` 和实时远端完整 SHA 一致。
-2. 按 `/Users/mac/Documents/project/TEIM/AGENTS.md` 第 7 节取得主仓库写入窗口。确认 Android 工作区干净、仍在 `main` 且无其他任务占用，在 TEIM 根目录暂存 `TUIKit_Android` 引用、提交并推送 TEIM 的 `main`。不要为了同步引用而将 Android 切换为分离 HEAD。
+2. 按 TEIM 根目录 `AGENTS.md` 中的「Android 唯一工作目录」要求，确认主仓库无其他任务写入，且 Android 工作区干净、仍在 `main`、无其他任务占用后，在 TEIM 根目录暂存 `TUIKit_Android` 引用、提交并推送 TEIM 的 `main`。不要为了同步引用而将 Android 切换为分离 HEAD。
 3. 复核 TEIM 本地与实时远端完整 SHA 一致，且 `git ls-tree HEAD TUIKit_Android` 与 `git -C TUIKit_Android rev-parse HEAD` 均指向已核定的 Android 提交。只读任务或引用已一致时不制造空提交。
 
 ## 双品牌出包
