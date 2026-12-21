@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import io.trtc.tuikit.atomicx.common.util.ScreenUtil.dp2px
 import io.trtc.tuikit.atomicx.theme.ThemeStore
 import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
@@ -122,6 +123,9 @@ class ContactPickerDialog(
                 1f
             )
             setMaxCount(maxSelection)
+            setOnMaxCountExceedListener<ContactInfo> {
+                Toast.makeText(context, R.string.contact_list_capacity_reached, Toast.LENGTH_SHORT).show()
+            }
             setShowIdentifierSubtitle(true)
             setAvatarShape(Avatar.AvatarShape.RoundRectangle)
             setOnSelectedChangedListener<ContactInfo> { visibleSelection ->
@@ -245,7 +249,9 @@ class ContactPickerDialog(
     }
 
     private fun updateConfirmState(colors: ColorTokens) {
-        navBar?.setConfirmEnabled(selectedContacts.isNotEmpty() || allowEmptyConfirm, colors)
+        navBar?.confirmView?.text = context.getString(
+            R.string.contact_list_confirm_selection_progress, selectedContacts.size, maxSelection)
+        navBar?.setConfirmEnabled((selectedContacts.isNotEmpty() || allowEmptyConfirm) && selectedContacts.size <= maxSelection, colors)
     }
 
     private fun colors(): ColorTokens = ThemeStore.shared(context).themeState.value.currentTheme.tokens.color

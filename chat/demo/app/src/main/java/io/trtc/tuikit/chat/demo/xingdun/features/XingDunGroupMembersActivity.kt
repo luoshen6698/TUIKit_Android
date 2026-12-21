@@ -34,6 +34,9 @@ import io.trtc.tuikit.atomicxcore.api.contact.ContactInfo
 import io.trtc.tuikit.atomicxcore.api.contact.ContactStore
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.BaseActivity
+import io.trtc.tuikit.chat.demo.xingdun.network.GroupImport
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
+import io.trtc.tuikit.chat.demo.xingdun.network.readGroupImport
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMember
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupMemberPager
@@ -79,6 +82,10 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private val moderation by lazy { intent.getIntExtra(EXTRA_MODERATION, 0) }
     private var shown = 50
     private var loadVersion = 0
+    private val account by lazy { XingDunSessionManager.currentUiSession()?.scopeKey }
+    private var memberImport: GroupImport? = null
+    private var importing = false
+    private fun sameOwner() = account != null && account == XingDunSessionManager.currentUiSession()?.scopeKey
     private fun XingDunGroupMember.mutedNow() =
         isMuted && (muteUntil <= 0 || muteUntil > System.currentTimeMillis() / 1000)
 
@@ -165,7 +172,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         applyHeaderTheme(colors())
     }
 
-    private fun load() {
+    private fun load(notice: String? = null) {
+        if (importing) { refresh.isRefreshing = false; return }
+        if (!sameOwner()) { finish(); return }
         val version = ++loadVersion
         activityScope?.launch {
             val result = runCatching {
@@ -185,15 +194,74 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                 )
                 loadedDetail to loadedMembers.sortedWith(memberComparator)
             }
-            if (version != loadVersion) return@launch
+            if (version != loadVersion || !sameOwner()) return@launch
             refresh.isRefreshing = false
             result.onSuccess { (loadedDetail, loadedMembers) ->
                 detail = loadedDetail
                 members = loadedMembers
-                warningMessage = null
+                warningMessage = notice
                 render(loadedDetail)
+                if (moderation == 0 && loadedDetail.currentUserRole == "owner" && loadedDetail.groupId == groupID) {
+                    checkImport(loadedDetail)
+                } else memberImport = null
             }.onFailure(::showLoadError)
         }
+    }
+
+    private fun checkImport(value: XingDunGroupDetail, retry: Boolean = false) {
+        if (isDebugPreview || !sameOwner() || value.currentUserRole != "owner" || value.groupId != groupID ||
+            importing || operatingUserID != null || (retry && memberImport?.state != "partial")) return
+        val version = loadVersion
+        importing = true
+        activityScope?.launch {
+            val result = runCatching {
+                val session = requireNotNull(XingDunSessionManager.currentSession())
+                check(sameOwner())
+                readGroupImport(XingDunSessionManager.apiClient(), session, groupID = groupID, retry = retry)
+            }
+            importing = false
+            if (!sameOwner() || isDestroyed || version != loadVersion) return@launch
+            result.onSuccess { group ->
+                val previous = memberImport
+                memberImport = group.progress
+                if (retry && group.progress?.state == "completed") {
+                    Toast.makeText(this@XingDunGroupMembersActivity, R.string.xingdun_import_complete, Toast.LENGTH_SHORT).show()
+                }
+                if (retry) load() else if (previous != memberImport) render(value)
+            }.onFailure { failure ->
+                val api = failure as? XingDunApiException
+                if (api?.businessCode == 404 || api?.httpStatus == 404) {
+                    memberImport = null // Old groups have no import operation.
+                } else {
+                    warningMessage = getString(R.string.xingdun_import_unknown)
+                    memberImport = null
+                }
+                render(value)
+            }
+        }
+    }
+
+    private fun showImportRow(value: XingDunGroupDetail, progress: GroupImport) {
+        val status = getString(R.string.xingdun_import_progress, progress.joined, progress.total,
+            progress.pending.size, progress.failed.size)
+        val canRetry = progress.state == "partial" && progress.failed.isNotEmpty()
+        content.addView(infoView(status), matchWrap())
+        content.addView(Button(this).apply {
+            setText(if (canRetry) R.string.xingdun_import_retry else R.string.xingdun_import_refresh)
+            isEnabled = operatingUserID == null
+            setOnClickListener {
+                if (importing || !sameOwner() || progress != memberImport) return@setOnClickListener
+                if (canRetry) {
+                    AlertDialog.Builder(this@XingDunGroupMembersActivity)
+                        .setTitle(R.string.xingdun_import_retry)
+                        .setMessage(getString(R.string.xingdun_import_retry_confirm) + "\n" + status)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(android.R.string.ok) { _, _ ->
+                            if (progress == memberImport && value == detail) checkImport(value, retry = true)
+                        }.show()
+                } else load()
+            }
+        }, matchWrap())
     }
 
     private fun showLoading() {
@@ -248,6 +316,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         content.gravity = Gravity.NO_GRAVITY
         content.setBackgroundColor(current.bgColorTopBar)
 
+        if (moderation == 0 && value.currentUserRole == "owner") {
+            memberImport?.takeUnless { it.state == "completed" }?.let { showImportRow(value, it) }
+        }
         if (moderation == 0 && XingDunGroupMemberPolicy.canInvite(value)) {
             content.addView(inviteMembersRow(current), matchWrap())
         }
@@ -433,6 +504,10 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
     private fun showInviteMembersPicker() {
         if (operatingUserID != null) return
+        if (importing) {
+            Toast.makeText(this, R.string.xingdun_group_members_loading, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (isDebugPreview) {
             Toast.makeText(this, R.string.xingdun_group_invite_preview, Toast.LENGTH_SHORT).show()
             return
@@ -442,7 +517,15 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         ContactStore.shared.loadFriends(object : CompletionHandler {
             override fun onSuccess() = runOnUiThread {
                 operatingUserID = null
+                if (!sameOwner() || isDestroyed) return@runOnUiThread
                 val existing = members.mapTo(mutableSetOf()) { it.userId }
+                val slots = detail?.let { it.maxMember?.minus(maxOf(it.memberCount, existing.size)) } ?: 100
+                if (slots <= 0) {
+                    warningMessage = getString(R.string.xingdun_invite_full)
+                    detail?.let(::render)
+                    return@runOnUiThread
+                }
+                existing.addAll(memberImport?.pending.orEmpty())
                 val contacts = ContactStore.shared.state.friendList.value.filterNot { it.userID in existing }
                 detail?.let(::render)
                 if (contacts.isEmpty()) {
@@ -457,7 +540,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                     context = this@XingDunGroupMembersActivity,
                     title = getString(R.string.xingdun_group_invite_members),
                     contacts = contacts,
-                    maxSelection = MAX_INVITE_COUNT,
+                    maxSelection = slots,
                     onConfirm = { selected -> inviteMembers(selected) },
                 ).show()
             }
@@ -471,7 +554,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     }
 
     private fun inviteMembers(contacts: List<ContactInfo>) {
-        if (contacts.isEmpty() || operatingUserID != null) return
+        if (contacts.isEmpty() || operatingUserID != null || !sameOwner()) return
         operatingUserID = OPERATION_INVITE
         warningMessage = null
         detail?.let(::render)
@@ -490,8 +573,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
                 override fun onFailure(code: Int, description: String) = runOnUiThread {
                     operatingUserID = null
-                    warningMessage = description.ifBlank { getString(R.string.xingdun_group_invite_failed) }
-                    detail?.let(::render)
+                    load(description.ifBlank { getString(R.string.xingdun_group_invite_failed) })
                 }
             },
         )
@@ -720,7 +802,6 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         private const val BRAND = 0xFF23B39C.toInt()
         private const val WARNING = 0xFFB36A00.toInt()
         private const val DANGER = 0xFFE34D59.toInt()
-        private const val MAX_INVITE_COUNT = 20
         private const val OPERATION_INVITE = "__invite__"
 
         private val memberComparator = compareBy<XingDunGroupMember> {

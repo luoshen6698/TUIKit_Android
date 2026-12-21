@@ -72,6 +72,10 @@ class GroupChatSettingView @JvmOverloads constructor(
     private var displayGroupID: String? = null
     private var showInternalGroupID = true
     private var canInviteMembersOverride: Boolean? = null
+    private var inviteCapacity: Int? = null
+    fun setInviteCapacity(value: Int?) {
+        inviteCapacity = value?.takeIf { it in 2..6000 }
+    }
 
     private var viewModel: GroupChatSettingViewModel? = null
     private var viewScope: CoroutineScope? = null
@@ -556,11 +560,17 @@ class GroupChatSettingView @JvmOverloads constructor(
         val vm = viewModel ?: return
         vm.loadAllGroupMembers {
             val existingMemberIds = vm.memberList.value.map { it.userID }.toSet()
+            val slots = inviteCapacity?.minus(maxOf(vm.memberCount.value, existingMemberIds.size)) ?: 100
+            if (slots <= 0) {
+                Toast.makeText(context, R.string.contact_list_capacity_reached, Toast.LENGTH_SHORT).show()
+                return@loadAllGroupMembers
+            }
             val availableContacts = vm.friendList.value.filterNot { existingMemberIds.contains(it.userID) }
             ContactPickerDialog(
                 context = context,
                 title = context.getString(R.string.chat_setting_add_group_members),
                 contacts = availableContacts,
+                maxSelection = slots,
                 onConfirm = { selectedContacts ->
                     vm.addMember(selectedContacts.map(ContactInfo::userID))
                 }

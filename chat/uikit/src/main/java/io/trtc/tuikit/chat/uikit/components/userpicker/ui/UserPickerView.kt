@@ -173,6 +173,7 @@ class UserPickerView @JvmOverloads constructor(
     }
 
     fun setMaxCount(maxCount: Int?) {
+        if (this.maxCount == maxCount) return
         this.maxCount = maxCount
         rebuildAdapter()
     }
@@ -197,10 +198,7 @@ class UserPickerView @JvmOverloads constructor(
 
     @Suppress("UNCHECKED_CAST")
     fun <T> getSelectedItems(): List<UserPickerData<T>> {
-        val allItems = groups.flatMap { it.items }
-        return selectionState.keys.mapNotNull { key ->
-            allItems.firstOrNull { it.key == key }
-        } as List<UserPickerData<T>>
+        return getSelectedItemsInternal() as List<UserPickerData<T>>
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -247,10 +245,8 @@ class UserPickerView @JvmOverloads constructor(
     }
 
     private fun getSelectedItemsInternal(): List<UserPickerData<Any?>> {
-        val allItems = groups.flatMap { it.items }
-        return selectionState.keys.mapNotNull { key ->
-            allItems.firstOrNull { it.key == key }
-        }
+        val byKey = dataSourceRaw.associateBy { it.key }
+        return selectionState.keys.mapNotNull(byKey::get)
     }
 
     private fun setupIndexBar() {

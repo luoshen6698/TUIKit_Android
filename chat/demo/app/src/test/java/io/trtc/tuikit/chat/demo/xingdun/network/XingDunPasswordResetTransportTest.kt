@@ -18,7 +18,8 @@ import org.junit.Test
 
 class XingDunPasswordResetTransportTest {
     private val paths = listOf("auth/login", "auth/sendResetCode", "auth/resetPassword", "auth/sendPhoneCode",
-        "auth/register", "auth/registerByPhone", "auth/sendBindCode", "auth/bindPhone", "auth/bindEmail")
+        "auth/register", "auth/registerByPhone", "auth/sendBindCode", "auth/bindPhone", "auth/bindEmail",
+        "team/create", "team/create-retry", "team/invite")
     private fun request(url: String) = Request.Builder().url(url)
         .header("X-Test-Context", "synthetic")
         .post("{\"company_code\":\"fixture\",\"target\":\"19900000001\"}".toRequestBody("application/json".toMediaType()))

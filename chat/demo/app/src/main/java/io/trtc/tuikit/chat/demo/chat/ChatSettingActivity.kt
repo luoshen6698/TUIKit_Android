@@ -280,6 +280,7 @@ open class ChatSettingActivity : BaseActivity() {
                     )
                 }.onSuccess { detail ->
                     groupSettingView?.setDisplayGroupID(detail.publicGroupId)
+                    groupSettingView?.setInviteCapacity(detail.maxMember)
                     groupSettingView?.setCanInviteMembersOverride(XingDunGroupMemberPolicy.canInvite(detail))
                 }
             }

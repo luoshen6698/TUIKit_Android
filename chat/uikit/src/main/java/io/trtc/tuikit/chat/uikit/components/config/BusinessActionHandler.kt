@@ -16,12 +16,14 @@ sealed interface BusinessAction {
     data class SetFriendBlacklist(val targetUserID: String, val enabled: Boolean) : BusinessAction
     data class SetFriendRemark(val targetUserID: String, val remark: String) : BusinessAction
 
+    object LoadGroupCapacity : BusinessAction
     data class CreateGroup(
         val groupName: String,
         val requestedGroupID: String?,
         val avatarURL: String?,
         val memberUserIDs: List<String>,
-        val groupType: String
+        val groupType: String,
+        val policy: GroupCreationPolicy? = null
     ) : BusinessAction
 
     data class JoinGroup(val groupID: String, val message: String) : BusinessAction
@@ -57,7 +59,23 @@ sealed interface BusinessAction {
     data class DismissGroup(val groupID: String) : BusinessAction
 }
 
-data class BusinessActionResult(val identifier: String? = null, val relationshipStatus: String? = null)
+data class GroupCreationPolicy(
+    val limit: Int,
+    val autoFriend: String = "",
+    val scope: String = "",
+    val idempotent: Boolean = false,
+) {
+    val minimum: Int get() = minOf(2, limit)
+    fun accepts(count: Int) = limit > 0 && count in minimum..limit
+}
+
+data class BusinessActionResult(
+    val identifier: String? = null,
+    val relationshipStatus: String? = null,
+    val creationPolicy: GroupCreationPolicy? = null,
+    val creationNotice: String? = null,
+    val acknowledgeCreation: (() -> Unit)? = null,
+)
 
 interface BusinessActionCompletion {
     fun onSuccess(result: BusinessActionResult = BusinessActionResult())

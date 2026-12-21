@@ -92,4 +92,7 @@
     <string name="contact_list_remove_selected_contact">Remove %1$s</string>
     <string name="contact_list_cannot_found_group">No related groups found</string>
     <string name="contact_list_cannot_found_blacklist_user">No related blacklisted users found</string>
+    <string name="contact_list_retry_capacity">Retry</string>
+    <string name="contact_list_loading_capacity">Loading…</string>
+    <string name="contact_list_capacity_reached">The group has no available places left.</string>
 </resources>

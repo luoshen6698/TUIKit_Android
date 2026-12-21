@@ -16,6 +16,7 @@ import io.trtc.tuikit.chat.uikit.components.config.BusinessAction
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionCompletion
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionHandler
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,17 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val receipts by lazy {
+        val prefs = appContext.getSharedPreferences("group_creation_receipts", Context.MODE_PRIVATE)
+        GroupCreationReceipts({ prefs.getString(it, null) }, { key, value -> prefs.edit().putString(key, value).commit() })
+    }
+    private val inviting = mutableSetOf<Pair<String?, String>>()
+
+    private fun checkOwner(owner: String?) {
+        check(owner != null && owner == XingDunSessionManager.currentUiSession()?.scopeKey) {
+            appContext.getString(R.string.xingdun_session_expired)
+        }
+    }
 
     override fun handle(action: BusinessAction, completion: BusinessActionCompletion): Boolean {
         // The existing server has no direct join endpoint. Keep the same Tencent SDK join path
@@ -48,6 +60,8 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
             try {
                 val result = perform(action, owner)
                 withContext(Dispatchers.Main) {
+                    if (action is BusinessAction.CreateGroup || action is BusinessAction.InviteGroupMembers ||
+                        action is BusinessAction.LoadGroupCapacity) checkOwner(owner)
                     if (action is BusinessAction.SetFriendBlacklist) {
                         check(owner != null && owner == XingDunSessionManager.currentUiSession()?.scopeKey) {
                             appContext.getString(R.string.xingdun_session_expired)
@@ -61,10 +75,14 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                     ?: (error as? XingDunApiException)?.httpStatus
                     ?: -1
                 withContext(Dispatchers.Main) {
-                    val message = error.message.orEmpty().ifBlank {
-                        appContext.getString(R.string.xingdun_action_failed)
+                    val message = when {
+                        error is UncertainCreation -> appContext.getString(R.string.xingdun_create_uncertain)
+                        error is CreationStorageUnavailable -> appContext.getString(R.string.xingdun_create_storage_failed)
+                        action is BusinessAction.LoadGroupCapacity && error !is XingDunApiException ->
+                            appContext.getString(R.string.xingdun_capacity_unavailable)
+                        else -> error.message.orEmpty().ifBlank { appContext.getString(R.string.xingdun_action_failed) }
                     }
-                    Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                    if (action !is BusinessAction.CreateGroup) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                     completion.onFailure(code, message)
                 }
             }
@@ -120,29 +138,74 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                 )
                 BusinessActionResult()
             }
+            BusinessAction.LoadGroupCapacity -> {
+                checkOwner(owner)
+                val data = client.get<JsonObject>(session, "team/create-capacity", emptyMap(), JsonObject::class.java)
+                val policy = data.creationPolicy(requireNotNull(owner))
+                val account = GroupCreationReceipts.account(session.companyCode, session.sdkAppId, session.timUserId)
+                val restored = if (policy.idempotent) receipts.resume(account) { id ->
+                    checkOwner(owner)
+                    readGroupImport(client, session, requestID = id)
+                } else null
+                if (restored != null) creationResult(restored.first, restored.second, true, restored = true)
+                else if (policy.limit == 0) throw XingDunApiException(400, 200, appContext.getString(R.string.xingdun_invite_full))
+                else BusinessActionResult(creationPolicy = policy)
+            }
             is BusinessAction.CreateGroup -> {
-                val avatarFile = action.avatarURL?.takeIf(String::isNotBlank)?.let(::downloadGroupAvatar)
-                val response: JsonObject = client.postMultipart(
-                    session,
-                    "team/create",
-                    mapOf(
-                        "name" to action.groupName,
-                        "member_user_ids" to Gson().toJson(action.memberUserIDs),
-                        "be_invite_mode" to 2,
-                        "app_language" to if (Locale.getDefault().language == "zh") "zh-Hans" else "en"
-                    ),
-                    avatarFile?.let(::listOf).orEmpty(),
-                    JsonObject::class.java
-                )
-                BusinessActionResult(response.string("group_id"))
+                checkOwner(owner)
+                val policy = action.policy
+                val ids = action.memberUserIDs.distinct()
+                check(policy != null && policy.scope == owner && policy.accepts(ids.size) &&
+                    ids.none { it.isBlank() || it == session.timUserId || it == policy.autoFriend }) {
+                    appContext.getString(R.string.xingdun_capacity_unavailable)
+                }
+                val key = GroupCreationReceipts.key(session.companyCode, session.sdkAppId, session.timUserId,
+                    action.groupName, ids)
+                var file: XingDunUploadFile? = null
+                val (receipt, group) = receipts.submit(key, policy.idempotent, query = { id ->
+                    checkOwner(owner)
+                    readGroupImport(client, session, requestID = id)
+                }, prepare = {
+                    file = action.avatarURL?.takeIf(String::isNotBlank)?.let(::downloadGroupAvatar)
+                    checkOwner(owner)
+                }) { id ->
+                    checkOwner(owner)
+                    val response = client.postMultipart<JsonObject>(
+                        session, "team/create",
+                        mapOf(
+                            "name" to action.groupName, "member_user_ids" to Gson().toJson(ids),
+                            "client_request_id" to id, "be_invite_mode" to 2,
+                            "app_language" to if (Locale.getDefault().language == "zh") "zh-Hans" else "en"
+                        ), file?.let(::listOf).orEmpty(), JsonObject::class.java
+                    )
+                    CreatedGroup.parse(response, session.timUserId)
+                }
+                creationResult(receipt, group, policy.idempotent)
             }
             is BusinessAction.InviteGroupMembers -> {
-                client.postEmpty(
-                    session,
-                    "team/invite",
-                    mapOf("team_id" to action.groupID, "member_user_ids" to action.memberUserIDs,
-                        "app_language" to if (Locale.getDefault().language == "zh") "zh-Hans" else "en")
-                )
+                checkOwner(owner)
+                val key = owner to action.groupID
+                check(synchronized(inviting) { inviting.add(key) }) { appContext.getString(R.string.xingdun_invite_busy) }
+                try {
+                    val ids = action.memberUserIDs.distinct()
+                    var confirmed = 0
+                    try {
+                        inviteInBatches(ids) { batch ->
+                            checkOwner(owner)
+                            client.postEmpty(session, "team/invite", mapOf(
+                                "team_id" to action.groupID, "member_user_ids" to batch,
+                                "app_language" to if (Locale.getDefault().language == "zh") "zh-Hans" else "en"))
+                            confirmed += batch.size
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (confirmed == 0 && error is XingDunApiException && error.businessCode == 400) throw error
+                        error(appContext.getString(R.string.xingdun_invite_uncertain, confirmed, ids.size))
+                    }
+                } finally {
+                    synchronized(inviting) { inviting.remove(key) }
+                }
                 BusinessActionResult()
             }
             is BusinessAction.HandleGroupApplication -> {
@@ -233,6 +296,24 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
             }
             is BusinessAction.JoinGroup -> error("JoinGroup must use the Tencent SDK path")
         }
+    }
+
+    private fun creationResult(
+        receipt: GroupCreationReceipts.Receipt,
+        group: CreatedGroup,
+        idempotent: Boolean,
+        restored: Boolean = false,
+    ): BusinessActionResult {
+        val progress = group.progress
+        val notice = when {
+            progress != null && progress.state != "completed" ->
+                appContext.getString(R.string.xingdun_create_progress, progress.joined, progress.total)
+            progress == null && idempotent -> appContext.getString(R.string.xingdun_create_check_members)
+            restored -> appContext.getString(R.string.xingdun_create_restored)
+            else -> null
+        }
+        return BusinessActionResult(group.groupID, creationNotice = notice,
+            acknowledgeCreation = { scope.launch { receipts.forget(receipt) } })
     }
 
     private suspend fun kickGroupMembers(groupID: String, userIDs: List<String>) =

@@ -119,7 +119,7 @@ internal class AddNewChatDialog(
                 confirmText = context.getString(
                     R.string.contact_list_confirm_selection_progress,
                     0,
-                    MIN_GROUP_MEMBER_COUNT,
+                    0,
                 ),
                 leadingContentDescription = context.getString(R.string.uikit_back)
             )
@@ -226,6 +226,7 @@ internal class AddNewChatDialog(
 
     private fun handleBack() {
         val state = viewModel.uiState.value
+        if (state.isCreating) return
         when (state.groupFlowStep) {
             GroupFlowStep.CONTACT_SELECTION -> dismiss()
             GroupFlowStep.GROUP_SETTINGS -> viewModel.clearGroupSettingsScreen()
@@ -259,6 +260,7 @@ internal class AddNewChatDialog(
 
     private fun showContactSelectionStep() {
         if (currentDisplayedStep == GroupFlowStep.CONTACT_SELECTION) {
+            applyInitialSelection()
             applyWindowTheme()
             applyFilteredContactDataSource()
             updateSelectionBottomBar(viewModel.uiState.value.selectedContacts)
@@ -357,12 +359,16 @@ internal class AddNewChatDialog(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setMaxCount(if (chatType == ChatType.SINGLE) 1 else 199)
+            setMaxCount(if (chatType == ChatType.SINGLE) 1 else viewModel.uiState.value.creationPolicy?.limit ?: 0)
+            setOnMaxCountExceedListener<ContactInfo> {
+                Toast.makeText(context, R.string.contact_list_capacity_reached, Toast.LENGTH_SHORT).show()
+            }
             setShowCheckbox(chatType != ChatType.SINGLE)
             setLockedItems(initialSelectedUserIDs)
             setShowIdentifierSubtitle(chatType == ChatType.GROUP)
             setAvatarShape(Avatar.AvatarShape.RoundRectangle)
         }
+        visibleContacts = null
         userPickerView = picker
         pickerContainer.addView(picker)
 
@@ -381,23 +387,30 @@ internal class AddNewChatDialog(
         }
 
         contentContainer.addView(rootContainer)
+        applyInitialSelection()
         applyFilteredContactDataSource()
+        updateSelectionBottomBar(viewModel.uiState.value.selectedContacts)
     }
 
     private fun updateSelectionBottomBar(selectedContacts: List<ContactInfo>) {
         selectionBottomBar?.update(selectedContacts)
         if (chatType == ChatType.GROUP && currentDisplayedStep == GroupFlowStep.CONTACT_SELECTION) {
-            navBar.confirmView.text = context.getString(
-                R.string.contact_list_confirm_selection_progress,
-                selectedContacts.size,
-                MIN_GROUP_MEMBER_COUNT,
-            )
-            navBar.setConfirmEnabled(selectedContacts.size >= MIN_GROUP_MEMBER_COUNT, getColors())
+            val state = viewModel.uiState.value
+            val policy = state.creationPolicy
+            navBar.confirmView.text = when {
+                state.capacityFailed -> context.getString(R.string.contact_list_retry_capacity)
+                policy == null -> context.getString(R.string.contact_list_loading_capacity)
+                else -> context.getString(R.string.contact_list_confirm_selection_progress, selectedContacts.size, policy.limit)
+            }
+            navBar.setConfirmEnabled(state.capacityFailed || policy?.accepts(selectedContacts.size) == true, getColors())
         }
     }
 
     private fun handleContactSelectionConfirm() {
-        if (viewModel.uiState.value.selectedContacts.size >= MIN_GROUP_MEMBER_COUNT) {
+        val state = viewModel.uiState.value
+        if (state.capacityFailed) {
+            viewModel.loadCapacity()
+        } else if (state.creationPolicy?.accepts(state.selectedContacts.size) == true) {
             viewModel.startChat()
         } else {
             Toast.makeText(
@@ -410,15 +423,19 @@ internal class AddNewChatDialog(
 
     private fun updateUserPickerIfVisible(dataSource: List<UserPickerData<ContactInfo>>) {
         allContactDataSource = dataSource
-        if (!hasAppliedInitialSelection && chatType == ChatType.GROUP && initialSelectedUserIDs.isNotEmpty()) {
-            val initialItems = dataSource.filter { it.key in initialSelectedUserIDs }
-            if (initialItems.isNotEmpty()) {
-                viewModel.setSelectedContacts(initialItems)
-                updateSelectionBottomBar(viewModel.uiState.value.selectedContacts)
-            }
-            hasAppliedInitialSelection = dataSource.isNotEmpty()
-        }
+        applyInitialSelection()
         applyFilteredContactDataSource()
+    }
+
+    private fun applyInitialSelection() {
+        val policy = viewModel.uiState.value.creationPolicy ?: return
+        if (hasAppliedInitialSelection || allContactDataSource.isEmpty()) return
+        hasAppliedInitialSelection = true
+        val initial = allContactDataSource.filter { it.key != policy.autoFriend && it.key in initialSelectedUserIDs }
+        if (initial.size in 1..policy.limit) {
+            viewModel.setSelectedContacts(initial)
+            updateSelectionBottomBar(viewModel.uiState.value.selectedContacts)
+        }
     }
 
     private fun updateRecentUserPickerIfVisible(dataSource: List<UserPickerData<ContactInfo>>) {
@@ -426,11 +443,17 @@ internal class AddNewChatDialog(
         applyFilteredContactDataSource()
     }
 
+    private var visibleContacts: List<UserPickerData<ContactInfo>>? = null
     private fun applyFilteredContactDataSource() {
         val picker = userPickerView ?: return
+        if (chatType == ChatType.GROUP) picker.setMaxCount(viewModel.uiState.value.creationPolicy?.limit ?: 0)
         picker.setDefaultSelectedItems(viewModel.uiState.value.selectedContacts.map { it.userID })
         picker.setAlphabeticalGroupingEnabled(!(chatType == ChatType.GROUP && showsRecentContacts))
-        picker.setDataSource(getFilteredContactDataSource())
+        val next = getFilteredContactDataSource()
+        if (visibleContacts != next) {
+            visibleContacts = next
+            picker.setDataSource(next)
+        }
     }
 
     private fun getFilteredContactDataSource(): List<UserPickerData<ContactInfo>> {
@@ -440,11 +463,10 @@ internal class AddNewChatDialog(
         } else {
             allContactDataSource
         }
-        if (keyword.isEmpty()) {
-            return source
-        }
+        val policy = viewModel.uiState.value.creationPolicy
+        if (chatType == ChatType.GROUP && policy == null) return emptyList()
         return source.filter { item ->
-            item.extraData.matchesSearchQuery(keyword)
+            item.key != policy?.autoFriend && (keyword.isEmpty() || item.extraData.matchesSearchQuery(keyword))
         }
     }
 
@@ -846,7 +868,7 @@ internal class AddNewChatDialog(
         if (currentState.isCreating) return
         val normalizedName = currentState.groupName.trim()
         val error = when {
-            currentState.selectedContacts.size < 2 -> R.string.contact_list_select_two_friends
+            currentState.creationPolicy?.accepts(currentState.selectedContacts.size) != true -> R.string.contact_list_select_two_friends
             normalizedName.isEmpty() -> R.string.contact_list_enter_group_name
             normalizedName.toByteArray(Charsets.UTF_8).size > 100 -> R.string.contact_list_group_name_too_long
             else -> null
@@ -897,7 +919,6 @@ internal class AddNewChatDialog(
     }
 
     private companion object {
-        const val MIN_GROUP_MEMBER_COUNT = 2
         const val MAX_CUSTOM_AVATAR_BYTES = 5 * 1024 * 1024
         val SUPPORTED_CUSTOM_AVATAR_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
     }

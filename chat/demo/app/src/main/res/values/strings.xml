@@ -1440,4 +1440,19 @@
     <string name="xingdun_registration_policy_unavailable">Could not load registration options for this enterprise.</string>
     <string name="xd_peer_deactivated">This account has been deactivated. Messages cannot be sent.</string>
     <string name="xd_peer_unavailable">Cannot verify this account. Please try again.</string>
+    <string name="xingdun_create_uncertain">Group creation is unconfirmed. Check your chats or submit the same group name and contacts to check again.</string>
+    <string name="xingdun_create_storage_failed">Cannot save the group request. Check available storage before retrying.</string>
+    <string name="xingdun_capacity_unavailable">Cannot confirm group capacity. Please load it again.</string>
+    <string name="xingdun_create_progress">Group created. %1$d of %2$d selected contacts joined. Open Group Members to check progress or retry.</string>
+    <string name="xingdun_create_check_members">Group created. Open Group Members to verify who joined.</string>
+    <string name="xingdun_invite_busy">Invitations are in progress.</string>
+    <string name="xingdun_invite_uncertain">Confirmed %1$d/%2$d invitations. Stopped to avoid duplicates. Check the group before inviting again.</string>
+    <string name="xingdun_invite_full">This group is full.</string>
+    <string name="xingdun_import_progress">Joined %1$d/%2$d · Pending %3$d · Failed %4$d</string>
+    <string name="xingdun_import_retry">Retry missing members</string>
+    <string name="xingdun_import_retry_confirm">Check membership and add only the contacts who failed to join?</string>
+    <string name="xingdun_import_refresh">Refresh progress</string>
+    <string name="xingdun_import_unknown">Cannot confirm progress. Pull down to refresh before retrying.</string>
+    <string name="xingdun_import_complete">All selected contacts have joined.</string>
+    <string name="xingdun_create_restored">Recovered the group created earlier.</string>
 </resources>

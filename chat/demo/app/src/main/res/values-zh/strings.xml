@@ -1425,4 +1425,19 @@
     <string name="xingdun_registration_policy_unavailable">暂时无法获取企业注册方式。</string>
     <string name="xd_peer_deactivated">对方账号已注销，无法发送消息。</string>
     <string name="xd_peer_unavailable">暂时无法确认对方账号状态，请稍后重试。</string>
+    <string name="xingdun_create_uncertain">建群结果待确认。请查看会话，或使用相同群名和成员重新提交以核对。</string>
+    <string name="xingdun_create_storage_failed">无法保存建群请求，请检查存储空间后重试。</string>
+    <string name="xingdun_capacity_unavailable">暂时无法确认群容量，请重新获取。</string>
+    <string name="xingdun_create_progress">群已创建，已加入所选好友 %1$d/%2$d 人。在群成员页面可查看进度或补加。</string>
+    <string name="xingdun_create_check_members">群已创建，请在群成员页面核对入群结果。</string>
+    <string name="xingdun_invite_busy">正在邀请成员，请稍候。</string>
+    <string name="xingdun_invite_uncertain">已确认 %1$d/%2$d 人的邀请。为避免重复，已停止后续批次，请核对后再邀请。</string>
+    <string name="xingdun_invite_full">群人数已满。</string>
+    <string name="xingdun_import_progress">已加入 %1$d/%2$d 人 · 待处理 %3$d 人 · 失败 %4$d 人</string>
+    <string name="xingdun_import_retry">补加未成功成员</string>
+    <string name="xingdun_import_retry_confirm">核对入群结果后，仅补加之前未成功的成员？</string>
+    <string name="xingdun_import_refresh">刷新进度</string>
+    <string name="xingdun_import_unknown">入群进度待确认，请下拉刷新后再试。</string>
+    <string name="xingdun_import_complete">所选好友已全部入群。</string>
+    <string name="xingdun_create_restored">已找回上次创建的群。</string>
 </resources>

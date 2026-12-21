@@ -92,4 +92,7 @@
     <string name="contact_list_remove_selected_contact">移除%1$s</string>
     <string name="contact_list_cannot_found_group">未找到相关群组</string>
     <string name="contact_list_cannot_found_blacklist_user">未找到相关黑名单用户</string>
+    <string name="contact_list_retry_capacity">重新获取</string>
+    <string name="contact_list_loading_capacity">获取中…</string>
+    <string name="contact_list_capacity_reached">已达到本群可选人数上限。</string>
 </resources>

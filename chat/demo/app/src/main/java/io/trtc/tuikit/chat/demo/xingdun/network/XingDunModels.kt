@@ -220,6 +220,7 @@ data class XingDunGroupDetail(
     val announcement: String? = null,
     val intro: String? = null,
     val memberCount: Int = 0,
+    val maxMember: Int? = null,
     val ownerUserId: String? = null,
     val currentUserRole: String = "unknown",
     val groupType: String = "unknown",

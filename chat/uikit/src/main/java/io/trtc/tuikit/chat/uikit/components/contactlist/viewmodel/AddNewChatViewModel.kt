@@ -17,6 +17,7 @@ import io.trtc.tuikit.atomicxcore.api.group.GroupCreateParams
 import io.trtc.tuikit.atomicxcore.api.group.GroupStore
 import io.trtc.tuikit.atomicxcore.api.group.GroupType
 import io.trtc.tuikit.chat.uikit.components.config.BusinessAction
+import io.trtc.tuikit.chat.uikit.components.config.GroupCreationPolicy
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionCompletion
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionRegistry
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionResult
@@ -48,6 +49,8 @@ data class GroupTypeOption(
 data class AddNewChatUiState(
     val chatType: ChatType = ChatType.SINGLE,
     val selectedContacts: List<ContactInfo> = emptyList(),
+    val creationPolicy: GroupCreationPolicy? = null,
+    val capacityFailed: Boolean = false,
     val isCreating: Boolean = false,
     val error: String? = null,
     val createdConversationId: String? = null,
@@ -107,6 +110,7 @@ class AddNewChatViewModel(
 
     private val groupCreateMessageSender = GroupCreateMessageSender()
     private var lastCreatedGroupID: String? = null
+    private var acknowledgeCreation: (() -> Unit)? = null
 
     val contactDataSource: StateFlow<List<UserPickerData<ContactInfo>>> = contactState.friendList.map { list ->
         list.map {
@@ -162,16 +166,39 @@ class AddNewChatViewModel(
     }
 
     fun setChatType(chatType: ChatType) {
-        _uiState.value = _uiState.value.copy(
-            chatType = chatType,
-            selectedContacts = emptyList(),
-            error = null
-        )
+        _uiState.value = AddNewChatUiState(chatType = chatType)
+        if (chatType == ChatType.GROUP) loadCapacity()
+    }
+
+    fun loadCapacity() {
+        if (_uiState.value.isCreating) return
+        _uiState.value = _uiState.value.copy(capacityFailed = false, creationPolicy = null)
+        val handled = BusinessActionRegistry.dispatch(BusinessAction.LoadGroupCapacity, object : BusinessActionCompletion {
+            override fun onSuccess(result: BusinessActionResult) {
+                val restored = result.identifier
+                if (!restored.isNullOrBlank()) {
+                    lastCreatedGroupID = restored
+                    acknowledgeCreation = result.acknowledgeCreation
+                    groupStore.loadJoinedGroups()
+                    _uiState.value = _uiState.value.copy(
+                        createdConversationId = ConversationIDUtil.fromGroup(restored), error = result.creationNotice)
+                } else {
+                    val policy = result.creationPolicy
+                    _uiState.value = _uiState.value.copy(creationPolicy = policy, capacityFailed = policy == null)
+                }
+            }
+
+            override fun onFailure(code: Int, description: String) {
+                _uiState.value = _uiState.value.copy(capacityFailed = true)
+            }
+        })
+        // Only the standalone UIKit sample uses the stock SDK without a tenant policy.
+        if (!handled) _uiState.value = _uiState.value.copy(creationPolicy = GroupCreationPolicy(199))
     }
 
     fun setSelectedContacts(contacts: List<UserPickerData<ContactInfo>>) {
         _uiState.value = _uiState.value.copy(
-            selectedContacts = contacts.map { it.extraData },
+            selectedContacts = contacts.distinctBy { it.key }.map { it.extraData },
             error = null
         )
     }
@@ -189,6 +216,8 @@ class AddNewChatViewModel(
     fun getCreatedGroupID(): String? = lastCreatedGroupID
 
     fun consumeCreatedConversationId() {
+        acknowledgeCreation?.invoke()
+        acknowledgeCreation = null
         _uiState.value = _uiState.value.copy(createdConversationId = null)
     }
 
@@ -197,7 +226,7 @@ class AddNewChatViewModel(
         val hasEnoughContacts = if (currentState.chatType == ChatType.SINGLE) {
             currentState.selectedContacts.isNotEmpty()
         } else {
-            currentState.selectedContacts.size >= 2
+            currentState.creationPolicy?.accepts(currentState.selectedContacts.size) == true
         }
         if (!hasEnoughContacts) {
             _uiState.value = currentState.copy(error = "")
@@ -284,7 +313,7 @@ class AddNewChatViewModel(
         if (currentState.isCreating) {
             return
         }
-        if (currentState.selectedContacts.size !in 2..199) {
+        if (currentState.creationPolicy?.accepts(currentState.selectedContacts.size) != true) {
             _uiState.value = currentState.copy(error = "")
             return
         }
@@ -329,7 +358,8 @@ class AddNewChatViewModel(
                     requestedGroupID = groupID,
                     avatarURL = groupAvatarUrl,
                     memberUserIDs = currentState.selectedContacts.map { it.userID },
-                    groupType = currentSelectedGroupType.value.type.name
+                    groupType = currentSelectedGroupType.value.type.name,
+                    policy = currentState.creationPolicy
                 ),
                 object : BusinessActionCompletion {
                     override fun onSuccess(result: BusinessActionResult) {
@@ -337,6 +367,8 @@ class AddNewChatViewModel(
                         if (createdGroupID.isBlank()) {
                             fail(-1, "Group ID is missing")
                         } else {
+                            acknowledgeCreation = result.acknowledgeCreation
+                            _uiState.value = _uiState.value.copy(error = result.creationNotice)
                             complete(createdGroupID, shouldSendClientCreateMessage = false)
                         }
                     }
@@ -346,6 +378,10 @@ class AddNewChatViewModel(
             )
         ) return
 
+        if (currentState.creationPolicy.scope.isNotEmpty()) {
+            fail(-1, ContextProvider.getApplicationContext()?.getString(R.string.contact_list_retry_capacity).orEmpty())
+            return
+        }
         groupStore.createGroup(
             params = GroupCreateParams(
                 groupType = currentSelectedGroupType.value.type,
