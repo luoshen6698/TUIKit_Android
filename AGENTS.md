@@ -1,18 +1,25 @@
 # Android 主分支协作规则
 
-执行 Android 开发任务前，必须同时读取 TEIM 根目录的 `AGENTS.md`（`/Users/mac/Documents/project/TEIM/AGENTS.md`），遵循其中的通用开发与质量保障规范。Android 专项规则作为补充。
+执行 Android 任务前，同时读取本文件和 TEIM 根目录的 `/Users/mac/Documents/project/TEIM/AGENTS.md`。沟通与客户反馈、语言与界面、环境清理、版本管理及九条专业开发与质量保障规范按根目录执行。以下是 Android 专项要求。
 
 ## Android 唯一工作目录
 
 - 叙音坊、白羽及共用代码的开发、更新、优化、修复、测试、构建、签名和打包统一在 **`/Users/mac/Documents/project/TEIM/TUIKit_Android` 的 `main`** 进行。Android Studio 打开此目录下的 `chat/demo`。不得使用迁移前独立目录、历史备份或临时副本，不自行新建分支或工作树。
-- 写入或构建前用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 核对实际根目录及分支。确认 `origin` 为 `https://github.com/luoshen6698/TUIKit_Android.git`，检查已有修改、完整 SHA、实时 `origin/main` 与 TEIM 子模块引用。路径或分支不符时停止，提交不一致先核对差异。保留用户修改、历史工作树及未合入成果。
+- 写入或构建前用 `git rev-parse --show-toplevel` 和 `git branch --show-current` 核对实际根目录及分支。用 `git remote get-url origin` 确认仓库为 `https://github.com/luoshen6698/TUIKit_Android.git`。检查 `git status --short --branch`，对比 `git rev-parse HEAD`、`git ls-remote origin refs/heads/main` 和 TEIM 根目录的 `git ls-tree HEAD TUIKit_Android`。路径或分支不符时停止写入和构建，提交不一致先核对差异。保留用户修改、历史工作树及未合入成果。
 - 叙音坊使用 `brands/xuyinfang`，白羽使用 `brands/baiyu`。品牌资源、包名、签名、推送与隐私协议分别核验。共用代码或构建工具变更要验证两个品牌。禁止复制历史配置覆盖现有文件，私钥和厂商配置不得提交。
+
+## Android 客户反馈与验收
+
+- 从客户材料先辨认品牌、机型、系统版本、应用版本和安装渠道，只补问影响复现的缺项。涉及消息或通知时，区分应用内收发、后台推送和系统通知显示，按客户当时的前台、后台或锁屏状态复测。
+- 核对实际安装包与被测版本。涉及厂商推送、后台运行等设备能力时，用对应渠道和适用真机验证，注明未覆盖的机型或渠道。更新相关问题优先检查从客户原版本覆盖升级后，登录状态、聊天记录和未发内容是否符合预期。
+- 给客户的回复使用实际品牌名和可见版本号。需要更新时先核实对应渠道已可下载，再给出入口、操作和预期结果。仅有测试包或提交记录时说明尚未确认客户可用，不把测试包当作正式更新。
 
 ## GitHub 与 TEIM 子模块同步
 
 1. 验证通过后，仅提交本次范围内的改动，推送到 Android 的 `origin/main`，复核本地 `main` 和实时远端完整 SHA 一致。
-2. 按 TEIM 根目录 `AGENTS.md` 中的「Android 唯一工作目录」要求，确认主仓库无其他任务写入，且 Android 工作区干净、仍在 `main`、无其他任务占用后，在 TEIM 根目录暂存 `TUIKit_Android` 引用、提交并推送 TEIM 的 `main`。不要为了同步引用而将 Android 切换为分离 HEAD。
-3. 复核 TEIM 本地与实时远端完整 SHA 一致，且 `git ls-tree HEAD TUIKit_Android` 与 `git -C TUIKit_Android rev-parse HEAD` 均指向已核定的 Android 提交。只读任务或引用已一致时不制造空提交。
+2. 先协调在用任务，确认没有其他任务写入主仓库或占用 Android 工作区。在 `/Users/mac/Documents/project/TEIM` 确认主仓库当前为 `main`，复核已有修改及远端版本。用 `git -C TUIKit_Android status --short --branch` 确认子模块干净且仍在 `main`。用 `git add -- TUIKit_Android` 暂存引用，核对 `git diff --cached --submodule=short -- TUIKit_Android` 指向上一步已上传的提交。只提交本次核准的改动，再推送 TEIM 的 `main`。
+3. 在 TEIM 核对 `git rev-parse main` 与 `git ls-remote origin refs/heads/main` 的完整 SHA 一致。另核对 `git ls-tree HEAD TUIKit_Android`、`git -C TUIKit_Android rev-parse HEAD` 和 `git -C TUIKit_Android ls-remote origin refs/heads/main` 三者的 Android SHA 一致。
+4. 任一步受阻时说明哪个仓库已上传、哪个仍待同步。禁止用强制检出、重置、切换为分离 HEAD 或忽略子模块变更消除差异。只读任务或引用已一致时不制造空提交。
 
 ## 双品牌出包
 
