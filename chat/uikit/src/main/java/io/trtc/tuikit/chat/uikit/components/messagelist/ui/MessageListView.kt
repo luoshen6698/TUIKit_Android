@@ -94,9 +94,8 @@ class MessageListView @JvmOverloads constructor(
         const val MENTION_LOCATE_MAX_LOAD_COUNT = 20
         const val PINNED_MESSAGE_LOCATE_TIMEOUT_MS = 3_000L
         const val UNREAD_CLEAR_DEBOUNCE_MS = 300L
-        const val GROUP_RECOVERY_DEBOUNCE_MS = 450L
-        const val GROUP_RECOVERY_RETRY_MS = 1_000L
-        const val GROUP_RECOVERY_TIMEOUT_MS = 10_000L
+        const val HISTORY_RECOVERY_DEBOUNCE_MS = 450L
+        const val HISTORY_RECOVERY_RETRY_MS = 1_000L
     }
 
     private val backgroundView: MessageListBackgroundView
@@ -352,7 +351,7 @@ class MessageListView @JvmOverloads constructor(
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var isHostResumed = false
     private var isResumedAndShown = false
-    private var requestGroupRecovery: (() -> Unit)? = null
+    private var requestHistoryRecovery: (() -> Unit)? = null
     private var requestGroupOlder: (() -> Unit)? = null
     private var requestHiddenHistory: (() -> Unit)? = null
     private var hasPendingDebouncedUnreadClear = false
@@ -638,7 +637,7 @@ class MessageListView @JvmOverloads constructor(
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         viewScope = scope
-        bindGroupRecovery(scope)
+        bindHistoryRecovery(scope)
         bindHiddenDirectHistory(scope)
         bindGroupHistory(scope)
         readReceiptController.scheduleRefresh()
@@ -1024,61 +1023,54 @@ class MessageListView @JvmOverloads constructor(
         }
     }
 
-    private fun bindGroupRecovery(scope: CoroutineScope) {
-        val groupID = currentConversationID?.let(ConversationIDUtil::groupIdOrNull) ?: return
+    private fun bindHistoryRecovery(scope: CoroutineScope) {
+        val conversation = currentConversationID ?: return
+        if (!ConversationIDUtil.isGroup(conversation) && !ConversationIDUtil.isC2C(conversation)) return
         val model = viewModel
-        val requests = Channel<String?>(Channel.CONFLATED)
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        // A routine last-message change must not displace an outstanding reconnect check.
+        val force = java.util.concurrent.atomic.AtomicBoolean()
+        val latest = java.util.concurrent.atomic.AtomicReference<String?>()
+        val requestRecovery: () -> Unit = { force.set(true); requests.trySend(Unit) }
         val sdk = V2TIMManager.getInstance()
         val connectionListener = object : V2TIMSDKListener() {
-            override fun onConnectSuccess() {
-                requests.trySend(null)
-            }
+            override fun onConnectSuccess() = requestRecovery()
         }
         val conversationListener = object : V2TIMConversationListener() {
-            override fun onSyncServerFinish() {
-                requests.trySend(null)
-            }
+            override fun onSyncServerFinish() = requestRecovery()
 
             override fun onConversationChanged(conversations: MutableList<V2TIMConversation>?) {
-                val latestID = conversations?.firstOrNull { it.groupID == groupID }?.lastMessage?.msgID
-                if (!latestID.isNullOrBlank()) requests.trySend(latestID)
+                val id = conversations?.firstOrNull { it.conversationID == conversation }?.lastMessage?.msgID
+                if (!id.isNullOrBlank()) {
+                    latest.set(id)
+                    requests.trySend(Unit)
+                }
             }
         }
-        val requestRecovery: () -> Unit = { requests.trySend(null) }
-        requestGroupRecovery = requestRecovery
-        if (isResumedAndShown && model.initialMessageLoadResult.value != null) requestRecovery()
+        requestHistoryRecovery = requestRecovery
         scope.launch {
             sdk.addIMSDKListener(connectionListener)
-            val conversationManager = V2TIMManager.getConversationManager()
-            conversationManager.addConversationListener(conversationListener)
+            val manager = V2TIMManager.getConversationManager()
+            manager.addConversationListener(conversationListener)
             try {
-                for (expectedID in requests) {
-                    delay(GROUP_RECOVERY_DEBOUNCE_MS)
-                    if (!isResumedAndShown) continue
-                    // Hidden notices and rows awaiting verification are already in the SDK store.
-                    if (expectedID != null && model.messageListState.messageList.value.any { it.msgID == expectedID }) continue
-                    if (model.initialMessageLoadResult.value == null) continue
-                    val firstAttempt = withTimeoutOrNull(GROUP_RECOVERY_TIMEOUT_MS) { model.fetchMissingRecentGroupMessages() }
-                    if (firstAttempt == null && isResumedAndShown) delay(GROUP_RECOVERY_RETRY_MS)
-                    if (!isResumedAndShown) continue
-                    val missing = firstAttempt ?: withTimeoutOrNull(GROUP_RECOVERY_TIMEOUT_MS) {
-                        model.fetchMissingRecentGroupMessages()
-                    }.orEmpty()
-                    if (!isResumedAndShown || missing.isEmpty()) continue
-
-                    val viewingLatest = !model.hasMoreNewerMessage.value &&
-                        (adapter.currentList.isEmpty() || locateCoordinator.isLatestMessageCompletelyVisible())
-                    if (viewingLatest) {
-                        model.reloadLatestMessages()
-                    } else {
-                        floatingEntryStateController.onRecoveredMessages(missing.asReversed())
-                        refreshFloatingEntry()
+                model.initialMessageLoadResult.filterNotNull().first()
+                requestRecovery()
+                for (signal in requests) {
+                    delay(HISTORY_RECOVERY_DEBOUNCE_MS)
+                    requests.tryReceive()
+                    val expected = latest.getAndSet(null)
+                    if (!force.getAndSet(false) && (expected == null ||
+                            model.messageListState.messageList.value.any { it.msgID == expected })) continue
+                    if (!isResumedAndShown || model.locateMessage != null || model.hasMoreNewerMessage.value) continue
+                    if (!model.reconcileHistory() && isResumedAndShown) {
+                        delay(HISTORY_RECOVERY_RETRY_MS)
+                        if (isResumedAndShown) model.reconcileHistory()
                     }
                 }
             } finally {
-                if (requestGroupRecovery === requestRecovery) requestGroupRecovery = null
+                if (requestHistoryRecovery === requestRecovery) requestHistoryRecovery = null
                 requests.close()
-                conversationManager.removeConversationListener(conversationListener)
+                manager.removeConversationListener(conversationListener)
                 sdk.removeIMSDKListener(connectionListener)
             }
         }
@@ -1151,7 +1143,7 @@ class MessageListView @JvmOverloads constructor(
             if (::viewModel.isInitialized) {
                 viewModel.syncConversationAsRead()
             }
-            requestGroupRecovery?.invoke()
+            requestHistoryRecovery?.invoke()
             requestHiddenHistory?.invoke()
         } else {
             flushDebouncedUnreadClear()
@@ -1255,7 +1247,7 @@ class MessageListView @JvmOverloads constructor(
     private fun updateFloatingEntryForScroll() {
         val atLatest = !viewModel.hasMoreNewerMessage.value && locateCoordinator.isLatestMessageCompletelyVisible()
         if (atLatest && floatingEntryStateController.currentEntry() is MessageListFloatingEntry.NewMessages) {
-            requestGroupRecovery?.invoke()
+            requestHistoryRecovery?.invoke()
         }
         floatingEntryStateController.onMentionTargetVisibilityChanged(
             visibility = currentMentionTargetVisibility()
@@ -1681,7 +1673,10 @@ class MessageListView @JvmOverloads constructor(
                     if (boundaryPagingPolicy.shouldLoadOlder(lastVisibleItem, totalItemCount)) {
                         if (requestGroupOlder != null && viewModel.locateMessage == null &&
                             !viewModel.hasMoreNewerMessage.value) requestGroupOlder?.invoke()
-                        else viewModel.loadMoreOlderMessage()
+                        else viewModel.loadMoreOlderMessage(object : CompletionHandler {
+                            override fun onSuccess() = Unit
+                            override fun onFailure(code: Int, desc: String) { boundaryPagingPolicy.rearmOlder() }
+                        })
                     }
                 }
 

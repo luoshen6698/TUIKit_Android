@@ -1,0 +1,22 @@
+// From chat/demo, run ./gradlew --project-cache-dir build/historyDevice/cache -I ../uikit/src/historyDevice/init.gradle -Pbrand=xuyinfang :app:assembleXuyinfangDebug
+// Install only the resulting .continuityqa package. Then adb shell am start -n com.xuyinfang.app.continuityqa/io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.MessageHistoryDeviceActivity
+gradle.beforeProject { project ->
+    if (project.path in [':uikit', ':app']) {
+        project.layout.buildDirectory.set(project.rootProject.file("build/historyDevice/${project.name}"))
+    }
+    if (project.path == ':uikit') {
+        project.plugins.withId('com.android.library') {
+            project.androidComponents.finalizeDsl { dsl ->
+                dsl.sourceSets.debug.java.srcDir('src/historyDevice/java')
+            }
+        }
+    }
+    if (project.path == ':app') {
+        project.plugins.withId('com.android.application') {
+            project.androidComponents.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.continuityqa'
+                dsl.sourceSets.debug.manifest.srcFile(project.rootProject.file('../uikit/src/historyDevice/AndroidManifest.xml'))
+            }
+        }
+    }
+}

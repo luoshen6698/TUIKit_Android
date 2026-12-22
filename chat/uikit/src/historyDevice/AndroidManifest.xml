@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <application>
+        <activity
+            android:name="io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel.MessageHistoryDeviceActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Chat_UIKit_Theme" />
+    </application>
+</manifest>

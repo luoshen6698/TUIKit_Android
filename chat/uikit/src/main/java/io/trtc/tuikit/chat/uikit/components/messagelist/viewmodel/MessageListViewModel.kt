@@ -91,12 +91,13 @@ private const val MESSAGE_LIST_EVENT_SOURCE = "MessageList"
 private const val QUOTE_MESSAGE_EVENT = "onQuoteMessage"
 
 class MessageListViewModel(
-    internal val messageListStore: MessageListStore,
+    messageListStore: MessageListStore,
     val conversationID: String,
     var locateMessage: MessageInfo? = null,
     val messageListConfig: MessageListConfigProtocol = ChatMessageListConfig(),
     private val enableMediaPreviewBoundaryLoading: Boolean = true,
-    private val reverseMediaPreviewMessageOrder: Boolean = true
+    private val reverseMediaPreviewMessageOrder: Boolean = true,
+    pageStoreFactory: (String) -> MessageListStore = { MessageListStore.create(it) },
 ) : ViewModel() {
     companion object {
         private const val TAG = "MessageListViewModel"
@@ -104,7 +105,11 @@ class MessageListViewModel(
     }
     private val conversationListStore = ConversationListStore.create()
     val conversationListState = conversationListStore.state
-    val messageListState = messageListStore.state
+    private val history = MessageHistoryStore(
+        viewModelScope, messageListStore, { pageStoreFactory(conversationID) }, ConversationIDUtil.isGroup(conversationID)
+    )
+    internal val messageListStore: MessageListStore = history
+    val messageListState = history.state
     val messageEvent = messageListStore.messageEventFlow.filter { event ->
         when (event) {
             is MessageEvent.OnReceiveNewMessage -> !TypingMessageProtocol.isTypingMessage(event.message)
@@ -164,6 +169,7 @@ class MessageListViewModel(
         io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.revision,
         confirmedRetries,
     ) { list, processingMessagesByConversation, _, confirmed ->
+        if (!history.currentSession()) return@combine emptyList()
         val processingMessages = processingMessagesByConversation[conversationID].orEmpty()
         val visibleMessages = AlbumPickerProcessingMessageStore.mergeWithMessages(list, processingMessages)
         io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.mapForDisplay(
@@ -193,7 +199,7 @@ class MessageListViewModel(
     val hasMoreNewerMessage = messageListState.hasNewerMessages
 
     private val pagingController = MessageListPagingController(
-        messageListStore = messageListStore,
+        messageListStore = history,
         hasOlderMessages = hasMoreOlderMessage,
         hasNewerMessages = hasMoreNewerMessage
     )
@@ -272,13 +278,6 @@ class MessageListViewModel(
     internal fun loadInitialMessages() {
         val request = ++initialRequest
         _initialMessageLoadResult.value = null
-        if ((messageListConfig as? ChatMessageListConfig)?.groupHistoryReady != null) {
-            viewModelScope.launch {
-                kotlinx.coroutines.delay(10_000)
-                if (request == initialRequest && _initialMessageLoadResult.value == null)
-                    _initialMessageLoadResult.value = false
-            }
-        }
         val callback = object : CompletionHandler {
             override fun onSuccess() {
                 if (request == initialRequest) _initialMessageLoadResult.value = true
@@ -342,28 +341,11 @@ class MessageListViewModel(
         )
     }
 
-    internal suspend fun fetchMissingRecentGroupMessages(): List<MessageInfo>? {
-        val probe = MessageListStore.create(conversationID)
-        return suspendCancellableCoroutine { continuation ->
-            probe.loadMessages(MessageLoadOption(direction = MessageLoadDirection.OLDER), object : CompletionHandler {
-                override fun onSuccess() {
-                    val displayed = messageList.value
-                    val loadedIDs = displayed.mapTo(HashSet()) { it.msgID }
-                    val oldest = displayed.lastOrNull { (it.sequence ?: 0L) > 0L }
-                    val recent = io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
-                        .mapForDisplay(conversationID, probe.state.messageList.value, displayMapper::map)
-                    val missing = recent.filter { message ->
-                        message.msgID !in loadedIDs && (oldest == null ||
-                            (message.sequence ?: 0L) > (oldest.sequence ?: 0L))
-                    }
-                    if (continuation.isActive) continuation.resume(missing)
-                }
-
-                override fun onFailure(code: Int, desc: String) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
-            })
-        }
+    internal suspend fun reconcileHistory(): Boolean {
+        if (locateMessage != null || hasMoreNewerMessage.value) return false
+        val complete = history.reconcile()
+        if (complete) _initialMessageLoadResult.value = true
+        return complete
     }
 
     fun fetchConversationInfo(onResult: (ConversationInfo?) -> Unit) {
