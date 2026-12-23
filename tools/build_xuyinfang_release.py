@@ -19,6 +19,7 @@ ORIGIN = 'https://github.com/luoshen6698/TUIKit_Android.git'
 OUTPUT = ROOT / 'chat/demo/app/build/outputs/apk/xuyinfang/release'
 MATERIALS = {'logo.png', 'signing', '备案+软著资料 (叙音坊).md', '安卓截图'}
 PACKAGE = 'com.xuyinfang.app'
+IM_PACKAGE = 'com.sparuscorp.xuyinfangim'
 CERTIFICATE = 'a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff'
 JDK = Path('/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home')
 SDK = Path.home() / 'Library/Android/sdk'
@@ -127,6 +128,8 @@ def record_artifact(commit, channel, remote, previous_stamp, previous_record, pu
         package = 'com.baiyu365.app'
         settings = json.loads(brand_file.read_bytes())['android']
         certificate = settings['releaseCertificateSha256']
+    elif brand == 'xuyinfangim':
+        package = IM_PACKAGE
     elif brand != 'xuyinfang':
         raise SystemExit('Unknown release brand.')
     metadata = json.loads((output / 'output-metadata.json').read_text())
@@ -156,11 +159,13 @@ def record_artifact(commit, channel, remote, previous_stamp, previous_record, pu
                                    env={**os.environ, 'JAVA_HOME': str(JDK)}, text=True)
     if re.findall(r'certificate SHA-256 digest: ([0-9a-f]+)', cert) != [certificate]:
         raise SystemExit(f'APK was not signed with the expected {brand} certificate.')
-    verify_push(apk, output.parents[2] / f'mapping/{brand}Release/configuration.txt', channel, push_enabled, tool_dir)
+    verify_push(apk, output.parents[2] / f'mapping/{brand}Release/configuration.txt', channel, push_enabled, tool_dir, package)
     record = dict(certificateSha256=certificate, commit=commit, originMain=remote, channel=channel, package=package,
                   versionName=elements[0]['versionName'], versionCode=elements[0]['versionCode'],
                   offlinePush=push_enabled, r8Checked=True, sha256=file_hash(apk), brand=brand,
                   brandConfigSha256=file_hash(brand_file))
+    if brand == 'xuyinfangim':
+        record['baseBrandConfigSha256'] = file_hash(ROOT / 'brands/xuyinfang/brand.json')
     encoded = (json.dumps(record, indent=2) + '\n').encode()
     # An up-to-date Gradle task may reuse an APK. Never assign it a different source.
     if previous_stamp == apk_stamp(brand) and previous_record != encoded:
@@ -202,7 +207,7 @@ def build_signed(commit, brand, channel, tasks=()):
     if any(t != '--rerun' and t.removeprefix(':app:') not in allowed for t in tasks):
         raise SystemExit(f'Only {brand.capitalize()} release tasks are allowed.')
     env = os.environ.copy()
-    if brand == 'xuyinfang':
+    if brand in ('xuyinfang', 'xuyinfangim'):
         keystore, service, alias = KEYSTORE, SERVICE, ALIAS
         push_enabled = env.get('XINGDUN_OFFLINE_PUSH_ENABLED', 'true')
     elif brand == 'baiyu':

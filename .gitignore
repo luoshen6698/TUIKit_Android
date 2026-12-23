@@ -6,6 +6,9 @@ room/tuiroomkit/.gradle/
 chat/demo/app/agconnect-services.json
 chat/demo/app/mcs-services.json
 chat/demo/app/src/main/assets/timpush-configs.json
+chat/demo/app/src/xuyinfangim/agconnect-services.json
+chat/demo/app/src/xuyinfangim/mcs-services.json
+chat/demo/app/src/xuyinfangim/timpush-configs.json
 *.jks
 *.keystore
 *.p12

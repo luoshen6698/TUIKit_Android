@@ -91,7 +91,7 @@ def _verify(channel, enabled, components, classes, cfg):
             raise SystemExit("Missing push component or DEX definition: " + name)
 
 
-def verify_push(apk: Path, config: Path, channel: str, enabled: bool, build_tools: Path) -> None:
+def verify_push(apk: Path, config: Path, channel: str, enabled: bool, build_tools: Path, package: str) -> None:
     try:
         _rules(config.read_text(encoding="utf8"))
         cfg = {}
@@ -100,7 +100,7 @@ def verify_push(apk: Path, config: Path, channel: str, enabled: bool, build_tool
             if archive.namelist().count(asset) != int(enabled):
                 raise SystemExit("Packaged push assets differ from the requested push mode.")
             if enabled:
-                cfg = json.loads(archive.read(asset))["com.xuyinfang.app"]
+                cfg = json.loads(archive.read(asset))[package]
                 if not isinstance(cfg, dict):
                     raise SystemExit("Invalid packaged push configuration.")
         tree = subprocess.check_output([str(build_tools / "aapt"), "dump", "xmltree",

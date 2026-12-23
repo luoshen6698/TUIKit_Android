@@ -77,11 +77,14 @@ class PushChecks(unittest.TestCase):
             for enabled, assets in ((True, []), (False, ["assets/timpush-configs.json"])):
                 apk.namelist.return_value = assets
                 with self.subTest(enabled=enabled), self.assertRaisesRegex(SystemExit, "assets"):
-                    gate.verify_push(Path("apk"), Path("rules"), "vivo", enabled, Path("tools"))
+                    gate.verify_push(Path("apk"), Path("rules"), "vivo", enabled, Path("tools"), "com.xuyinfang.app")
             apk.read.return_value = b"invalid sensitive payload"
             with self.assertRaises(SystemExit) as error:
-                gate.verify_push(Path("apk"), Path("rules"), "vivo", True, Path("tools"))
+                gate.verify_push(Path("apk"), Path("rules"), "vivo", True, Path("tools"), "com.xuyinfang.app")
             self.assertNotIn("sensitive", str(error.exception))
+            apk.read.return_value = b'{"com.xuyinfang.app":{}}'
+            with self.assertRaisesRegex(SystemExit, "Unable to read"):
+                gate.verify_push(Path("apk"), Path("rules"), "vivo", True, Path("tools"), "com.sparuscorp.xuyinfangim")
 
     def test_r8(self):
         gate._rules("# -ignorewarnings\n-dontwarn com.vendor.optional.**")

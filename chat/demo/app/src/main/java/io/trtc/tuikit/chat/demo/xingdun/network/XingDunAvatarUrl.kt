@@ -11,7 +11,7 @@ internal object XingDunAvatarUrl {
     /** IM profiles and old messages can still carry the former URL of a managed image. */
     fun resolve(value: String): String {
         val candidate = value.trim()
-        if (BuildConfig.FLAVOR != "xuyinfang" || !candidate.startsWith("https://$LEGACY_HOST", ignoreCase = true)) return value
+        if (BuildConfig.XINGDUN_APP_CODE != "xuyinfang" || !candidate.startsWith("https://$LEGACY_HOST", ignoreCase = true)) return value
         val uri = runCatching { URI(candidate) }.getOrNull() ?: return value
         val path = uri.rawPath ?: return value
         if (!LEGACY_HOST.equals(uri.host, ignoreCase = true) ||

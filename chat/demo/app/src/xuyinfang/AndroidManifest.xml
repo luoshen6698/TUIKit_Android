@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application>
-        <meta-data android:name="com.xuyinfang.distribution.channel" android:value="${XINGDUN_RELEASE_CHANNEL}" />
+        <meta-data android:name="${distributionKey}" android:value="${XINGDUN_RELEASE_CHANNEL}" />
         <activity android:name="io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupActivity">
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

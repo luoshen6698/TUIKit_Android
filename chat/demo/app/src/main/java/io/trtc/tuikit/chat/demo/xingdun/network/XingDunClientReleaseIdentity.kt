@@ -6,14 +6,22 @@ import java.io.IOException
 
 /** Public build identity. Distribution channel is never inferred from the device manufacturer. */
 internal object XingDunClientReleaseIdentity {
-    // Only the legacy app has directory responses predating app_code.
+    // The shared Xuyinfang directory has responses predating app_code.
     fun acceptsBrand(code: String?): Boolean = code == BuildConfig.XINGDUN_APP_CODE ||
-        (code == null && BuildConfig.FLAVOR == "xuyinfang")
+        (code == null && BuildConfig.XINGDUN_APP_CODE == "xuyinfang")
 
     fun verifyUpdate(data: JsonObject) {
-        // Its original IM version service uses app=xingdun.
+        // Both packages share the directory, but the original APK cannot upgrade the IM package.
         if (BuildConfig.FLAVOR == "xuyinfang") return
         val latest = data.get("latest_version")?.takeUnless { it.isJsonNull }?.asJsonObject
+        if (BuildConfig.FLAVOR == "xuyinfangim") {
+            if (data.get("app")?.asString !in setOf("xingdun", BuildConfig.XINGDUN_APP_CODE) ||
+                data.get("platform")?.asString != "android" ||
+                (latest != null && latest.get("package_name")?.asString != BuildConfig.APPLICATION_ID)) {
+                throw IOException("Unexpected Android package for update")
+            }
+            return
+        }
         if (data.get("app")?.asString != BuildConfig.XINGDUN_APP_CODE ||
             data.get("platform")?.asString != "android" ||
             (latest != null && latest.get("app_code")?.asString != BuildConfig.XINGDUN_APP_CODE)) {

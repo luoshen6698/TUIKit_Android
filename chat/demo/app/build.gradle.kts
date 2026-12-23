@@ -25,8 +25,20 @@ val homeEnabled = (findProperty("XINGDUN_HOME_ENABLED") as String?
 }
 
 val brandsRoot = rootProject.file("../../brands")
-val brands = listOf("xuyinfang", "baiyu").associateWith { id ->
-    val config = JsonSlurper().parse(brandsRoot.resolve("$id/brand.json")) as Map<*, *>
+fun readBrand(id: String) = (JsonSlurper().parse(brandsRoot.resolve("$id/brand.json")) as Map<*, *>)
+    .mapKeys { it.key as String }
+val originalBrand = readBrand("xuyinfang")
+val brands = listOf("xuyinfang", "baiyu", "xuyinfangim").associateWith { id ->
+    val config = when (id) {
+        "xuyinfang" -> originalBrand
+        "xuyinfangim" -> {
+            val identity = readBrand(id)
+            require(identity.keys == setOf("id", "baseBrand", "nameZh", "nameEn", "applicationId"))
+            require(identity["baseBrand"] == "xuyinfang" && identity["applicationId"] == "com.sparuscorp.xuyinfangim")
+            originalBrand + identity
+        }
+        else -> readBrand(id)
+    }
     require(config["id"] == id && (config["nameZh"] as String).isNotBlank())
     require(config["logoAsset"] == "logo.png")
     require(Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+").matches(config["applicationId"] as String))
@@ -75,22 +87,34 @@ if (dedicatedVivoPushEnabled || dedicatedXiaomiPushEnabled || dedicatedOPPOPushE
     }
 }
 
-val releaseApplicationId = brands.getValue("xuyinfang")["applicationId"] as String
-require(releaseApplicationId == "com.xuyinfang.app")
-require(!offlinePushEnabled || selectedBrand == "xuyinfang") {
-    "Vendor push requires explicit -Pbrand=xuyinfang and its own vendor configuration"
-}
-val pushConfigFile = file("src/main/assets/timpush-configs.json")
+require(originalBrand["applicationId"] == "com.xuyinfang.app")
+val releaseApplicationId = brands.getValue(selectedBrand ?: "xuyinfang")["applicationId"] as String
+val supportsPush = selectedBrand == "xuyinfang" || selectedBrand == "xuyinfangim"
+require(!offlinePushEnabled || supportsPush) { "Vendor push requires an explicit brand with its own configuration" }
+// Keep the original plugin inputs in place. The IM package must use flavor-specific files.
+val imPackage = selectedBrand == "xuyinfangim"
+val vendorDirectory = if (imPackage) file("src/xuyinfangim") else projectDir
+val huaweiFile = vendorDirectory.resolve("agconnect-services.json")
+val honorFile = vendorDirectory.resolve("mcs-services.json")
+val pushConfigFile = if (imPackage) vendorDirectory.resolve("timpush-configs.json") else file("src/main/assets/timpush-configs.json")
 val pushConfiguration = if (offlinePushEnabled && pushConfigFile.isFile) {
     JsonSlurper().parse(pushConfigFile) as? Map<*, *>
 } else null
 val packagePushConfiguration = pushConfiguration?.get(releaseApplicationId) as? Map<*, *>
 val pushPlaceholders = packagePushConfiguration?.get("manifestPlaceholders") as? Map<*, *>
 
-if (offlinePushEnabled && file("agconnect-services.json").isFile) {
+if (offlinePushEnabled && imPackage) {
+    require(packagePushConfiguration != null && pushConfiguration != null && pushConfiguration.keys.all { it == "version" || it == releaseApplicationId }) {
+        "Missing or mixed TIMPush configuration for $releaseApplicationId"
+    }
+    require(huaweiFile.isFile && (!(dedicatedHonorPushEnabled || otherVendorPushEnabled) || honorFile.isFile)) {
+        "Missing vendor configuration for $releaseApplicationId"
+    }
+}
+if (offlinePushEnabled && huaweiFile.isFile) {
     apply(plugin = "com.huawei.agconnect")
 }
-if ((dedicatedHonorPushEnabled || otherVendorPushEnabled) && file("mcs-services.json").isFile) {
+if ((dedicatedHonorPushEnabled || otherVendorPushEnabled) && honorFile.isFile) {
     apply(plugin = "com.hihonor.mcs.asplugin")
 }
 
@@ -142,7 +166,7 @@ val generateOfflinePushManifest by tasks.registering {
     }
 }
 
-require(!debugUseReleaseSigning || selectedBrand == "xuyinfang")
+require(!debugUseReleaseSigning || supportsPush)
 require(Regex("^[a-z][a-z0-9_-]{0,31}$").matches(clientReleaseChannel)) { "Invalid XINGDUN_RELEASE_CHANNEL" }
 
 android {
@@ -179,7 +203,8 @@ android {
     // Only generated assets can enter the APK. The local TIMPush file lives in main/assets.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     for ((id, config) in brands) {
-        val directory = brandsRoot.resolve(id)
+        val baseBrand = config["baseBrand"] as? String ?: id
+        val directory = brandsRoot.resolve(baseBrand)
         val settings = config["android"] as Map<*, *>
         val legal = config["legal"] as Map<*, *>
         val localDocuments = (legal["agreementUrlZh"] as String).isBlank() &&
@@ -202,10 +227,10 @@ android {
             })
             require(legal["agreementUrlZh"] != legal["privacyUrlZh"])
         }
-        if (id == "xuyinfang" || invite.toString().isNotEmpty()) {
+        if (baseBrand == "xuyinfang" || invite.toString().isNotEmpty()) {
             require(invite.scheme == "https" && !invite.host.isNullOrBlank() && !invite.path.isNullOrBlank())
         }
-        if (id == "xuyinfang") require(!localDocuments && appCode == "xuyinfang")
+        if (baseBrand == "xuyinfang") require(!localDocuments && appCode == "xuyinfang")
         if (id == "baiyu") require(appCode == "baiyu" && config["applicationId"] == "com.baiyu365.app")
         if (selectedBrand == id || (selectedBrand == null && id == "xuyinfang")) {
             require(option("XINGDUN_APP_CODE")?.let { it == appCode } != false)
@@ -242,6 +267,7 @@ android {
             manifestPlaceholders["inviteHost"] = invite.host.orEmpty()
             manifestPlaceholders["invitePath"] = invite.path.orEmpty()
             manifestPlaceholders["inviteScheme"] = settings["inviteScheme"] as String
+            manifestPlaceholders["distributionKey"] = (config["applicationId"] as String).removeSuffix(".app") + ".distribution.channel"
         }
 
         val output = layout.buildDirectory.dir("generated/brands/$id/$clientReleaseChannel/$offlinePushEnabled")
@@ -250,6 +276,7 @@ android {
         val en = (config["nameEn"] as String).ifBlank { zh }
         val cap = id.replaceFirstChar { it.uppercase() }
         val generate = tasks.register<Sync>("generate${cap}Brand") {
+            inputs.file(brandsRoot.resolve("$id/brand.json"))
             inputs.file(directory.resolve("brand.json"))
             inputs.file(logo)
             doFirst {
@@ -275,7 +302,11 @@ android {
             documentFiles.forEach { inputs.file(documentDirectory.resolve(it)) }
             from(documentDirectory) {
                 into("assets/legal")
-                if (localDocuments) {
+                if (id != baseBrand) {
+                    filteringCharset = "UTF-8"
+                    filter { line: String -> line.replace(originalBrand["nameZh"] as String, zh)
+                        .replace(originalBrand["applicationId"] as String, config["applicationId"] as String) }
+                } else if (localDocuments) {
                     require(!offlinePushEnabled || selectedBrand != id)
                     filteringCharset = "UTF-8"
                     fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -296,10 +327,15 @@ android {
             if (selectedBrand == id && offlinePushEnabled) from(pushConfigFile) { into("assets") }
         }
         sourceSets.getByName(id).apply {
+            if (id != baseBrand) manifest.srcFile("src/$baseBrand/AndroidManifest.xml")
             res.srcDir(output.map { it.dir("res") })
             assets.srcDir(output.map { it.dir("assets") })
         }
-        tasks.matching { it.name.startsWith("pre$cap") && it.name.endsWith("Build") }
+        if (id != baseBrand) {
+            sourceSets.getByName("test$cap").java.srcDir("src/test${baseBrand.replaceFirstChar { it.uppercase() }}/java")
+        }
+        // Xuyinfang is a prefix of Xuyinfangim. Match only this flavor's build types.
+        tasks.matching { it.name == "pre${cap}DebugBuild" || it.name == "pre${cap}ReleaseBuild" }
             .configureEach { dependsOn(generate) }
     }
 
@@ -382,7 +418,7 @@ val verifyReleaseConfiguration by tasks.registering {
     description = "Verifies release signing and, when enabled, offline push configuration."
     doLast {
         val expectedCertificate = when (selectedBrand) {
-            "xuyinfang" -> "a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff"
+            "xuyinfang", "xuyinfangim" -> "a91fe88accabec6d404da6f93e8f1494f52b12c617c142d91d6cee6f25dc82ff"
             "baiyu" -> {
                 check(clientReleaseChannel == "universal" && !offlinePushEnabled) {
                     "Baiyu release requires the universal channel without vendor push."
@@ -414,8 +450,8 @@ val verifyReleaseConfiguration by tasks.registering {
             logger.lifecycle("Offline push disabled: TIMPush and vendor SDKs are excluded from this build.")
             return@doLast
         }
-        val requiredFiles = listOf(pushConfigFile, file("agconnect-services.json")) +
-            if (dedicatedHonorPushEnabled || otherVendorPushEnabled) listOf(file("mcs-services.json")) else emptyList()
+        val requiredFiles = listOf(pushConfigFile, huaweiFile) +
+            if (dedicatedHonorPushEnabled || otherVendorPushEnabled) listOf(honorFile) else emptyList()
         val missingFiles = requiredFiles.filterNot { it.isFile }.map { it.relativeTo(projectDir).path }
         check(missingFiles.isEmpty()) {
             "Missing release vendor configuration: ${missingFiles.joinToString()}"
@@ -423,7 +459,7 @@ val verifyReleaseConfiguration by tasks.registering {
         check(packagePushConfiguration != null) {
             "Push configuration must contain the current package $releaseApplicationId; do not reuse another app's credentials."
         }
-        val huaweiConfig = JsonSlurper().parse(file("agconnect-services.json")) as Map<*, *>
+        val huaweiConfig = JsonSlurper().parse(huaweiFile) as Map<*, *>
         val huaweiClient = huaweiConfig["client"] as? Map<*, *>
         val huaweiApps = huaweiConfig["appInfos"] as? List<*>
         check(huaweiClient?.get("package_name") == releaseApplicationId ||
@@ -454,7 +490,7 @@ val verifyReleaseConfiguration by tasks.registering {
             }
         }
         if (dedicatedHonorPushEnabled || otherVendorPushEnabled) {
-            val honorConfig = JsonSlurper().parse(file("mcs-services.json")) as Map<*, *>
+            val honorConfig = JsonSlurper().parse(honorFile) as Map<*, *>
             check(honorConfig["package_name"] == releaseApplicationId) {
                 "Honor configuration does not match the current package $releaseApplicationId."
             }
@@ -465,10 +501,12 @@ val verifyReleaseConfiguration by tasks.registering {
                 "Honor manifest AppID must match the downloaded Honor application configuration."
             }
         }
-        if (!otherVendorPushEnabled) {
+        if (!otherVendorPushEnabled || imPackage) {
             val huaweiAppId = huaweiClient?.get("app_id")?.toString()
-            check(huaweiClient?.get("package_name") == releaseApplicationId && huaweiAppId == "119729931") {
-                "Huawei release requires the Xuyinfang Huawei AppGallery Connect application."
+            check(huaweiClient?.get("package_name") == releaseApplicationId &&
+                (if (imPackage) huaweiAppId?.toLongOrNull()?.let { it > 0 && it != 119729931L } == true
+                else huaweiAppId == "119729931")) {
+                "Huawei release requires the AppGallery Connect application for $releaseApplicationId."
             }
             check(pushConfiguration?.keys?.all { it == "version" || it == releaseApplicationId } == true) {
                 "Huawei release must not bundle push configuration for another application."
@@ -481,7 +519,8 @@ val verifyReleaseConfiguration by tasks.registering {
 androidComponents.beforeVariants { variant ->
     if (selectedBrand != null && variant.productFlavors.none { it.second == selectedBrand }) variant.enable = false
 }
-tasks.matching { it.name == "preXuyinfangReleaseBuild" || it.name == "preBaiyuReleaseBuild" }.configureEach {
+val releasePreBuilds = brands.keys.map { "pre${it.replaceFirstChar { c -> c.uppercase() }}ReleaseBuild" }
+tasks.matching { it.name in releasePreBuilds }.configureEach {
     dependsOn(verifyReleaseConfiguration)
 }
 if (offlinePushEnabled) {

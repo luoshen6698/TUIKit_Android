@@ -10,7 +10,7 @@ internal object XingDunServerAddressMigration {
     fun website(value: String): String = migrate(value, "www.xingdunim.com", URI(BuildConfig.PRIVACY_URL).host.orEmpty(), null)
 
     private fun migrate(value: String, oldHost: String, newHost: String, apiPath: String?): String {
-        if (BuildConfig.FLAVOR != "xuyinfang") return value
+        if (BuildConfig.XINGDUN_APP_CODE != "xuyinfang") return value
         val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return value
         val scheme = uri.scheme?.lowercase()
         if (scheme !in setOf("https", "http") || !uri.host.equals(oldHost, ignoreCase = true) ||

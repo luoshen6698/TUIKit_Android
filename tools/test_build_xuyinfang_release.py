@@ -210,6 +210,22 @@ class ReleaseSourceTests(unittest.TestCase):
         self.assertEqual(self.gradle.call_args.args[0][-3:], [':app:minifyXuyinfangReleaseWithR8', '--rerun', '--no-build-cache'])
         record.assert_called_once_with(self.current, 'vivo', self.current, None, None, True, 'xuyinfang')
 
+    def test_im_uses_xuyinfang_signing_but_separate_tasks_and_outputs(self):
+        self.marker.write_text('original')
+        self.mock_build(lambda *args, **kwargs: 0)
+        with patch.dict(os.environ, XINGDUN_OFFLINE_PUSH_ENABLED='false'), patch.object(release, 'record_artifact') as record:
+            self.assertEqual(release.build_signed(self.current, 'xuyinfangim', 'universal'), 0)
+        command = self.gradle.call_args.args[0]
+        env = self.gradle.call_args.kwargs['env']
+        self.assertIn(':app:testXuyinfangimReleaseUnitTest', command)
+        self.assertIn(':app:assembleXuyinfangimRelease', command)
+        self.assertIn(':app:minifyXuyinfangimReleaseWithR8', command)
+        self.assertIn('-PXINGDUN_OFFLINE_PUSH_ENABLED=false', command)
+        self.assertEqual(env['XINGDUN_RELEASE_STORE_FILE'], str(release.KEYSTORE))
+        self.assertEqual(env['XINGDUN_RELEASE_KEY_ALIAS'], release.ALIAS)
+        record.assert_called_once_with(self.current, 'universal', self.current, None, None, False, 'xuyinfangim')
+        self.assertEqual(self.marker.read_text(), 'original')
+
     def test_baiyu_rejects_vendor_configuration(self):
         for channel, push in [('honor', 'false'), ('universal', 'true')]:
             with patch.dict(os.environ, XINGDUN_OFFLINE_PUSH_ENABLED=push), self.assertRaisesRegex(SystemExit, 'universal'):
@@ -263,7 +279,7 @@ class ReleaseSourceTests(unittest.TestCase):
             with patch.object(subprocess, 'check_output', side_effect=[identity, manifest, signer]):
                 release.record_artifact(*args)
             verify.assert_called_once_with(apk, source.parents[2] / 'mapping/baiyuRelease/configuration.txt',
-                                           'universal', False, tools)
+                                           'universal', False, tools, package)
         brands.export_release(self.current, 'universal', 'baiyu')
         output = source.parents[1] / 'brands/baiyu/universal/baiyu-1.0.0-build1-universal-release.apk'
         self.assertEqual(output.read_bytes(), apk.read_bytes())
@@ -310,7 +326,7 @@ class ReleaseSourceTests(unittest.TestCase):
             self.assertFalse(self.marker.exists())
             release.record_artifact(self.current, 'vivo', self.current, None, None, True)
             verify.assert_called_with(self.apk, self.output.parents[2] / 'mapping/xuyinfangRelease/configuration.txt',
-                                      'vivo', True, tool_dir)
+                                      'vivo', True, tool_dir, release.PACKAGE)
             self.assertEqual((self.output.parents[1] / 'release/app-release.apk').read_bytes(), b'old')
             proof = self.marker.read_bytes()
             self.assertEqual(json.loads(proof)['originMain'], self.current)

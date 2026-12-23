@@ -80,7 +80,7 @@ internal fun directoryRoutes(
     val date = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("GMT+08:00")
     }.format(now())
-    if (BuildConfig.FLAVOR == "xuyinfang") yield(primary.newBuilder().host("api-$date.xyf365.bid").build())
+    if (BuildConfig.XINGDUN_APP_CODE == "xuyinfang") yield(primary.newBuilder().host("api-$date.xyf365.bid").build())
 }
 
 // Refreshing feature flags must neither discard a working route nor retain a removed host.

@@ -22,6 +22,9 @@ def export_release(commit, channel, brand):
                     brandConfigSha256=release.file_hash(config))
     if brand == 'baiyu':
         expected.update(offlinePush=False, certificateSha256=settings['android']['releaseCertificateSha256'])
+    elif brand == 'xuyinfangim':
+        expected.update(certificateSha256=release.CERTIFICATE,
+                        baseBrandConfigSha256=release.file_hash(config.parents[1] / 'xuyinfang/brand.json'))
     if any(info.get(k) != v for k, v in expected.items()):
         raise SystemExit('Release identity mismatch.')
     folder = source.parents[1] / 'brands' / info['brand'] / channel
@@ -43,7 +46,7 @@ def export_release(commit, channel, brand):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--brand', required=True, choices=['xuyinfang', 'baiyu'])
+    parser.add_argument('--brand', required=True, choices=['xuyinfang', 'baiyu', 'xuyinfangim'])
     parser.add_argument('--channel', default='universal',
                         choices=['universal', 'huawei', 'honor', 'xiaomi', 'oppo', 'vivo'])
     parser.add_argument('--mode', choices=['debug', 'release'], required=True)

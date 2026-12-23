@@ -533,7 +533,8 @@ object XingDunSessionManager {
                     "platform" to "android",
                     "environment" to BuildConfig.XINGDUN_ENVIRONMENT,
                     "current_version" to BuildConfig.VERSION_NAME,
-                    "current_build" to BuildConfig.VERSION_CODE.toString()
+                    "current_build" to BuildConfig.VERSION_CODE.toString(),
+                    "client_package" to BuildConfig.APPLICATION_ID.takeIf { BuildConfig.FLAVOR == "xuyinfangim" }
                 ),
                 JsonObject::class.java
             ).also(XingDunClientReleaseIdentity::verifyUpdate)

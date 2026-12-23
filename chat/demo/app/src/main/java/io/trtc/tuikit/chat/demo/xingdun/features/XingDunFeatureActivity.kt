@@ -4948,7 +4948,7 @@ open class XingDunFeatureActivity : BaseActivity() {
 
         addNotificationSectionHeader(R.string.xingdun_about_product_information)
         val aboutUri = publicWebUri(BuildConfig.ABOUT_URL.takeIf(String::isNotBlank)
-            ?: enterprise?.platform?.aboutUrl?.takeIf { BuildConfig.FLAVOR == "xuyinfang" })
+            ?: enterprise?.platform?.aboutUrl?.takeIf { BuildConfig.XINGDUN_APP_CODE == "xuyinfang" })
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedDrawable(Color.WHITE, 14f)
@@ -4967,7 +4967,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 value = null,
                 showsProgress = true,
             ) { checkAboutUpdates() }.also { aboutUpdateRow = it })
-            enterprise?.platform?.siteRecordNumber?.trim()?.takeIf { BuildConfig.FLAVOR == "xuyinfang" && it.isNotEmpty() }?.let { record ->
+            enterprise?.platform?.siteRecordNumber?.trim()?.takeIf { BuildConfig.XINGDUN_APP_CODE == "xuyinfang" && it.isNotEmpty() }?.let { record ->
                 addView(notificationDivider())
                 addView(aboutValueRow(R.string.xingdun_about_site_record_number, null, record))
             }
