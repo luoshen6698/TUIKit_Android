@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -77,7 +80,13 @@ class IMSendQueue(
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime)
     private val changes = MutableStateFlow(0L)
-    private val tails = mutableMapOf<String, Job>()
+    private class Conversation {
+        val submission = Mutex()
+        val slots = Semaphore(2)
+        var pending = 0
+    }
+    private val accountSlots = Semaphore(3)
+    private val conversations = mutableMapOf<String, Conversation>()
     private var pending = 0
     private var waitingNotified = false
 
@@ -86,7 +95,7 @@ class IMSendQueue(
     private data class TextTicket(val number: Long, val revision: Long)
     private class Window(val conversation: String, val started: Long, val duration: Long, val proof: Proof?) {
         fun valid(now: Long) = now - started in 0L until duration
-        var sending = false
+        var inFlight = 0
         var revoked = false
     }
     private var ticket = 0L
@@ -131,16 +140,16 @@ class IMSendQueue(
         // reply old enough to refer to an evicted revocation rather than accept it.
         if (revoked.size >= 128) discardedBefore = revoked.remove(revoked.keys.first())!!
         revoked[id] = now
-        issued[id]?.let { cancelGrant(it, window === it || it.sending) }
+        issued[id]?.let { cancelGrant(it, window === it || it.inFlight > 0) }
     }
 
     private fun cancelGrant(grant: Window, stopQueued: Boolean) {
         grant.revoked = true
         if (window === grant) invalidatePeers()
-        if (stopQueued && grant.conversation in tails) {
+        if (stopQueued && grant.conversation in conversations) {
             cancelledThrough[grant.conversation] = ticket
         }
-        if (!grant.sending) acknowledgeGrant(grant)
+        if (grant.inFlight == 0) acknowledgeGrant(grant)
     }
 
     private fun acknowledgeGrant(grant: Window) {
@@ -169,13 +178,13 @@ class IMSendQueue(
     fun peerProfileChanged(userId: String?, accountState: String? = null) {
         val id = "c2c_$userId"
         if (accountState != null && inactive.matches(accountState)) {
-            tails.keys.filter { it.startsWith("c2c_") && (userId.isNullOrBlank() || id == it) }
+            conversations.keys.filter { it.startsWith("c2c_") && (userId.isNullOrBlank() || id == it) }
                 .forEach { cancelledThrough[it] = ticket }
         }
-        if (userId.isNullOrBlank() || id == foregroundPeer || id in tails || checkingPeers.any { id in it }) invalidatePeers()
+        if (userId.isNullOrBlank() || id == foregroundPeer || id in conversations || checkingPeers.any { id in it }) invalidatePeers()
     }
 
-    // Manual retries and forward selections run outside the normal conversation tails.
+    // Manual retries and forward selections run outside the normal conversation conversations.
     private suspend fun watching(peers: List<String>, check: suspend () -> String?): String? {
         checkingPeers.add(peers)
         return try { check() } finally { checkingPeers.remove(peers) }
@@ -316,7 +325,7 @@ class IMSendQueue(
         issued.clear()
         revoked.clear()
         cancelledThrough.clear()
-        tails.clear()
+        conversations.clear()
     }
 
     fun submit(
@@ -333,34 +342,50 @@ class IMSendQueue(
         val queued = System.nanoTime()
         val textTicket = if (textOnly && conversation.startsWith("c2c_") && ready())
             TextTicket(++ticket, peerRevision) else null
-        val previous = tails[conversation]
+        val lane = conversations.getOrPut(conversation) { Conversation() }
+        lane.pending++
         pending++
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = withTimeoutOrNull(timeoutMillis) {
-                previous?.join()
-                changes.first {
-                    val canSend = ready()
-                    if (!canSend && !waitingNotified) {
-                        waitingNotified = true
-                        onWaiting()
-                    }
-                    canSend
-                }
-                timing("queue", System.nanoTime() - queued)
-                val first = attempt(conversation, send, textTicket)
-                if (first.code in AUTH_FAILURES) {
-                    val revision = changes.value
-                    recover(first.code)
-                    // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
-                    if (first.code != KICKED) {
-                        changes.first { it != revision && ready() }
-                        if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
-                        val retry = attempt(conversation, send)
-                        if (retry.code in AUTH_FAILURES) recover(retry.code)
-                        return@withTimeoutOrNull retry
+                // Serialize permission checks up to actual SDK submission. Keep
+                // the two capacity permits until the callback or the timeout.
+                lane.submission.lock()
+                var locked = true
+                fun releaseSubmission() {
+                    if (locked) {
+                        locked = false
+                        lane.submission.unlock()
                     }
                 }
-                first
+                try {
+                    lane.slots.withPermit {
+                        accountSlots.withPermit {
+                            changes.first {
+                                val canSend = ready()
+                                if (!canSend && !waitingNotified) {
+                                    waitingNotified = true
+                                    onWaiting()
+                                }
+                                canSend
+                            }
+                            timing("queue", System.nanoTime() - queued)
+                            val first = attempt(conversation, send, textTicket, ::releaseSubmission)
+                            if (first.code in AUTH_FAILURES) {
+                                val revision = changes.value
+                                recover(first.code)
+                                // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
+                                if (first.code != KICKED) {
+                                    changes.first { it != revision && ready() }
+                                    if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
+                                    val retry = attempt(conversation, send)
+                                    if (retry.code in AUTH_FAILURES) recover(retry.code)
+                                    return@withTimeoutOrNull retry
+                                }
+                            }
+                            first
+                        }
+                    }
+                } finally { releaseSubmission() }
             } ?: Result(-1, "Send timed out")
             if (result.code != 0 && conversation.startsWith("c2c_")) invalidatePeers()
             if (lifetime.isActive) {
@@ -368,11 +393,10 @@ class IMSendQueue(
                 else if (!failureOnlyShowsNotice || !result.reasonShown) callback.onFailure(result.code, result.description)
             }
         }
-        tails[conversation] = job
         job.invokeOnCompletion {
             pending--
-            if (tails[conversation] === job) {
-                tails.remove(conversation)
+            if (--lane.pending == 0 && conversations[conversation] === lane) {
+                conversations.remove(conversation)
                 batches.remove(conversation)
                 cancelledThrough.remove(conversation)
             }
@@ -381,7 +405,8 @@ class IMSendQueue(
         return true
     }
 
-    private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: TextTicket? = null): Result {
+    private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: TextTicket? = null,
+                                submitted: () -> Unit = {}): Result {
         val start = System.nanoTime()
         var revision: Long
         val check = try {
@@ -403,7 +428,7 @@ class IMSendQueue(
             }
         }
         val reply = CompletableDeferred<Result>()
-        grant?.sending = true
+        if (grant != null) grant.inFlight++
         try {
             send(object : CompletionHandler {
                 override fun onSuccess() { reply.complete(Result(0, "")) }
@@ -412,11 +437,13 @@ class IMSendQueue(
         } catch (_: RuntimeException) {
             reply.complete(Result(-1, "Send failed"))
         }
+        // Immediate login rejections must enter recovery before admitting the next item.
+        if (!reply.isCompleted) submitted()
         val result = reply.await()
         // A lost SDK result leaves expiry to the server. Never claim to have stopped an in-flight send.
         if (grant != null) {
-            grant.sending = false
-            if (grant.revoked) acknowledgeGrant(grant)
+            grant.inFlight--
+            if (grant.revoked && grant.inFlight == 0) acknowledgeGrant(grant)
         }
         return result
     }

@@ -170,6 +170,7 @@ class ChatActivity : BaseActivity() {
     private fun refreshGroupState(group: String?, selfChanged: Boolean = false) {
         runOnUiThread {
             if (trackingGroup && !isDestroyed && !isFinishing && "group_$group" == conversationID) {
+                groupDeletionController?.invalidateMenu()
                 XingDunGroupRuntime.invalidate()
                 if (selfChanged) {
                     chatPageView.setComposerRestriction(getString(R.string.xingdun_group_sending_permission_loading))

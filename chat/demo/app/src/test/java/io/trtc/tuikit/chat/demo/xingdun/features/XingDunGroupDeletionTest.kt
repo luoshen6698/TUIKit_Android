@@ -15,6 +15,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class XingDunGroupDeletionTest {
+    @Test fun slowMenuDoesNotStopVisibilityOrBuildAnUnboundedQueue() = runBlocking {
+        val job = SupervisorJob()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var reads = 0
+        val menu = GroupMenuRefresh(CoroutineScope(coroutineContext + job)) {
+            reads++
+            started.complete(Unit)
+            release.await()
+        }
+        try {
+            menu.request()
+            started.await()
+            val before = System.nanoTime()
+            val timeline = (1..3).map {
+                kotlinx.coroutines.delay(24)
+                repeat(100) { menu.request() }
+                (System.nanoTime() - before) / 1e6
+            }
+            assertEquals(1, reads)
+            assertTrue(timeline.last() < 5000)
+            kotlinx.coroutines.delay(10_000)
+            release.complete(Unit)
+            yield()
+            assertEquals(2, reads)
+            println("P12 visibility Android " + timeline)
+        } finally { job.cancel() }
+    }
     @Test fun `previously allowed sender stays visible while a permission refresh is overdue`() {
         var now = 0L
         val permissions = XingDunGroupDeletionMenuPermissions { now }

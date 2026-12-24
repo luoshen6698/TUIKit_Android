@@ -18,7 +18,7 @@ internal class XingDunGroupDeletionActions(
     private val scope: CoroutineScope,
     private val conversationID: String,
 ) {
-    private val permissions = XingDunGroupDeletionMenuPermissions(SystemClock::elapsedRealtime)
+    private var permissions = XingDunGroupDeletionMenuPermissions(SystemClock::elapsedRealtime)
     private val generation = XingDunSessionManager.currentUiSession()?.authenticationGeneration
     private var confirming: String? = null
     private val active = mutableSetOf<String>()
@@ -29,8 +29,13 @@ internal class XingDunGroupDeletionActions(
 
     private fun isCurrent() = currentUser() != null
 
+    fun invalidate() {
+        permissions = XingDunGroupDeletionMenuPermissions(SystemClock::elapsedRealtime)
+    }
+
     suspend fun refresh(messages: List<MessageInfo>, force: Boolean = false) {
         val self = currentUser() ?: return
+        val original = permissions
         val senders = messages.filter { eligible(it, self) }.map { it.from.userID }
             .filter { it != self && XingDunGroupDeletionPolicy.validSender(it) }
             .filter { force || permissions.needsRefresh(it) }.toSet()
@@ -38,10 +43,10 @@ internal class XingDunGroupDeletionActions(
             val ids = chunk.toSet()
             try {
                 val allowed = XingDunGroupDeletionRepository.allowed(activity, conversationID, ids)
-                if (!isCurrent()) return
+                if (!isCurrent() || original !== permissions) return
                 permissions.record(ids, allowed)
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) { /* Retain recent decisions while the permission read is retried. */ }
+            catch (_: Exception) { ids.forEach(original::invalidate) }
         }
     }
 
@@ -65,7 +70,7 @@ internal class XingDunGroupDeletionActions(
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.xingdun_group_delete_action) { _, _ ->
                 val self = currentUser()
-                if (self != null && eligible(message, self)) perform(message)
+                if (self != null && canOffer(message)) perform(message)
             }
             .setOnDismissListener { confirming = null }
             .show()

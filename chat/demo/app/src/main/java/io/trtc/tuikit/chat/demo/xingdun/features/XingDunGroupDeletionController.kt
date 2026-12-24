@@ -38,6 +38,10 @@ internal class XingDunGroupDeletionController(
         checks.clear()
         XingDunGroupDeletionRepository.addListener(listener)
         job = scope.launch {
+            // Keep only the latest SDK snapshot while menu authorization is in flight.
+            val menus = GroupMenuRefresh(this) {
+                actions.refresh(store.state.messageList.value.toList())
+            }
             launch { store.state.messageList.collect { updates.trySend(Unit) } }
             launch {
                 for (signal in updates) {
@@ -46,6 +50,7 @@ internal class XingDunGroupDeletionController(
                     delay(24)
                     updates.tryReceive()
                     reconcile()
+                    menus.request()
                 }
             }
             var nextPinCheck = 0L
@@ -63,7 +68,8 @@ internal class XingDunGroupDeletionController(
         }
     }
     fun retry() { checks.clear(); updates.trySend(Unit) }
-    fun stop() { job?.cancel(); job = null; XingDunGroupDeletionRepository.removeListener(listener) }
+    fun invalidateMenu() { actions.invalidate(); updates.trySend(Unit) }
+    fun stop() { actions.invalidate(); job?.cancel(); job = null; XingDunGroupDeletionRepository.removeListener(listener) }
 
     private suspend fun reconcile() {
         if (generation == null || generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return
@@ -88,15 +94,26 @@ internal class XingDunGroupDeletionController(
             override fun onFailure(code: Int, desc: String) = Unit
         })
         var failed = false
-        try {
-            for (chunk in ids.chunked(100)) {
+        for (chunk in ids.chunked(100)) {
+            try {
                 XingDunGroupDeletionRepository.check(context, conversationID, chunk.toSet())
                 checks.verified(chunk, now)
-            }
-        } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { failed = true }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { failed = true }
+            if (generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return
+        }
         if (generation != XingDunSessionManager.currentUiSession()?.authenticationGeneration) return
         onVerificationFailure(failed)
-        actions.refresh(messages)
     }
+}
+
+// Lifecycle-owned consumer. A slow request gets only one trailing refresh, never a backlog of pages.
+internal class GroupMenuRefresh(scope: CoroutineScope, refresh: suspend () -> Unit) {
+    private val requests = Channel<Unit>(Channel.CONFLATED)
+    init {
+        scope.launch {
+            for (signal in requests) refresh()
+        }
+    }
+    fun request() { requests.trySend(Unit) }
 }
