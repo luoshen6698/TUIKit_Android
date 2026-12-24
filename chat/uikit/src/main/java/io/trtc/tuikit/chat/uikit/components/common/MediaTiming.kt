@@ -30,13 +30,25 @@ internal object MediaTiming {
 
     private val arrivals = linkedMapOf<String, Long>()
 
+    private fun enabled(): Boolean {
+        if (!Log.isLoggable(TAG, Log.DEBUG)) {
+            arrivals.clear()
+            return false
+        }
+        val now = System.nanoTime()
+        while (arrivals.isNotEmpty() && now - arrivals.values.first() >= 300_000_000_000L) {
+            arrivals.remove(arrivals.keys.first())
+        }
+        return true
+    }
+
     @Synchronized fun received(id: String) {
-        if (id.isEmpty() || !Log.isLoggable(TAG, Log.DEBUG)) return
+        if (!enabled() || id.isEmpty() || arrivals.containsKey(id)) return
         if (arrivals.size >= 64) arrivals.remove(arrivals.keys.first())
         arrivals[id] = System.nanoTime()
     }
 
     @Synchronized fun bound(id: String, kind: String) {
-        arrivals.remove(id)?.let { record("$kind-receive-bind", it) }
+        if (enabled()) arrivals.remove(id)?.let { record("$kind-receive-bind", it) }
     }
 }

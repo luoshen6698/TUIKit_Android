@@ -744,7 +744,7 @@ class MessageListView @JvmOverloads constructor(
                     is MessageEvent.OnReceiveNewMessage -> {
                         val incoming = event.message
                         if (!incoming.isSentBySelf && when (incoming.messageType) {
-                            MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO -> true
+                            MessageType.TEXT, MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO -> true
                             else -> false
                         }) MediaTiming.received(incoming.msgID)
                         scheduleDebouncedUnreadClear()

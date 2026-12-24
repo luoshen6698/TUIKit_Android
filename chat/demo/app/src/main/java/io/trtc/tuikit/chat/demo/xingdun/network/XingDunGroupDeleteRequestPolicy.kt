@@ -56,8 +56,8 @@ internal object XingDunGroupDeleteRequestPolicy {
     fun client(base: OkHttpClient): OkHttpClient = base.newBuilder()
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
 
-    fun protect(request: Request): Request {
-        if (!appliesTo(request)) return request
+    fun protect(request: Request, oneShotRead: Boolean = false): Request {
+        if (!oneShotRead && !appliesTo(request)) return request
         val body = request.body ?: return request
         return request.newBuilder().post(object : RequestBody() {
             override fun contentType() = body.contentType()

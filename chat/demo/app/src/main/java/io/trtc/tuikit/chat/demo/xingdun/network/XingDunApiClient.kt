@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -99,6 +101,7 @@ class XingDunApiClient(
     private val gatewayProbe = directoryClient.newBuilder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .callTimeout(8, TimeUnit.SECONDS).build()
+    private val chatRoutes = XingDunChatRoutes()
     private val groupDeleteHttpClient = XingDunGroupDeleteRequestPolicy.client(httpClient)
     private val passwordResetTransport = XingDunPasswordResetTransport(httpClient)
     private val authenticatedRequestExecutor = XingDunAuthenticatedRequestExecutor()
@@ -362,6 +365,8 @@ class XingDunApiClient(
             request,
             responseType,
             session.takeIf { allowAuthenticatedRecovery },
+            safeChatRead = XingDunChatRoutes.safe(request, body),
+            peerCheck = XingDunChatRoutes.peerCheck(request, body),
         )
     }
 
@@ -388,25 +393,74 @@ class XingDunApiClient(
         request: Request,
         responseType: Type,
         session: XingDunStoredSession? = null,
+        safeChatRead: Boolean = false,
+        peerCheck: Map<*, *>? = null,
     ): T {
         // Never redirect or replay a group deletion or authenticated revocation receipt.
         if (XingDunGroupDeleteRequestPolicy.appliesTo(request)) return executeGroupDeletionOnce(request, responseType)
         val strictData = XingDunGroupDeleteRequestPolicy.requiresStrictData(request)
+        suspend fun attempt(call: Request, owner: XingDunStoredSession?): T = when {
+            (safeChatRead || peerCheck != null) && owner != null -> readChat(call, responseType, owner, peerCheck)
+            strictData -> executeGroupDeletionOnce(call, responseType)
+            else -> executeOnce(call, responseType)
+        }
         return authenticatedRequestExecutor.execute(
             session = session,
-            initialRequest = { if (strictData) executeGroupDeletionOnce(request, responseType) else executeOnce(request, responseType) },
+            initialRequest = { attempt(request, session) },
             replayRequest = { refreshed ->
                 val replayed = replayRequest(request, refreshed)
-                if (strictData) executeGroupDeletionOnce(replayed, responseType) else executeOnce(replayed, responseType)
+                attempt(replayed, refreshed)
             },
         )
     }
 
-    private suspend fun <T> executeGroupDeletionOnce(request: Request, responseType: Type): T =
-        (if (XingDunGroupDeleteRequestPolicy.appliesTo(request)) groupDeleteHttpClient else httpClient)
-            .newCall(XingDunGroupDeleteRequestPolicy.protect(request)).executeCancellable { response ->
+    private suspend fun <T> readChat(request: Request, type: Type, session: XingDunStoredSession, peerCheck: Map<*, *>?): T {
+        val base = session.apiBaseUrl.toHttpUrl()
+        val revision = sessionStore.currentReadRevision()
+        if (revision == null || !base.isHttps || base.port != 443 || request.url.host != base.host ||
+            !request.url.encodedPath.startsWith(base.encodedPath.trimEnd('/') + "/message/")) {
+            return executeGroupDeletionOnce(request, type)
+        }
+        val scope = XingDunChatRoutes.Scope(base, session.companyCode, session.sdkAppId, session.timUserId, revision)
+        val current = { revision == sessionStore.currentReadRevision() }
+        var first = true
+        return chatRoutes.read(scope, current, verify = { failed ->
+            val enterprise = withContext(Dispatchers.IO) {
+                val bound = sessionStore.loadDisplayBoundSession()
+                if (bound?.accessToken != session.accessToken || bound.timUserId != session.timUserId ||
+                    bound.sdkAppId != session.sdkAppId || bound.companyCode != session.companyCode) null
+                else sessionStore.loadEnterprise()
+            } ?: throw IOException("Session changed")
+            val primary = enterprise.apiBaseUrl?.trim()?.takeIf(String::isNotEmpty)
+                ?: enterprise.company?.apiBaseUrl?.trim()?.takeIf(String::isNotEmpty)
+                ?: BuildConfig.XINGDUN_API_BASE_URL
+            val candidates = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
+            if (base !in candidates || !current()) throw IOException("Tenant route changed")
+            val other = candidates.firstOrNull { it.host != failed } ?: throw IOException("No alternate route")
+            verifyEnterpriseRoute(primary, other, enterprise, ::readDirectory)
+            other.host
+        }) { host, budget ->
+            if (!current()) throw IOException("Session changed")
+            val routed = request.newBuilder().url(request.url.newBuilder().host(host).build())
+            if (!first && peerCheck != null) routed.post(gson.toJson(peerCheck).toRequestBody(JSON_MEDIA_TYPE))
+            first = false
+            executeGroupDeletionOnce(routed.build(), type, budget)
+        }
+    }
+
+    private suspend fun <T> executeGroupDeletionOnce(request: Request, responseType: Type, budget: Long? = null): T =
+        (if (budget != null || XingDunGroupDeleteRequestPolicy.appliesTo(request)) groupDeleteHttpClient else httpClient)
+            .newCall(XingDunGroupDeleteRequestPolicy.protect(request, oneShotRead = budget != null))
+            .apply { if (budget != null) timeout().timeout(budget, TimeUnit.MILLISECONDS) }
+            .executeCancellable { response ->
                 val payload = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw apiException(payload, response.code)
+                if (!response.isSuccessful) {
+                    val error = apiException(payload, response.code)
+                    if (budget != null && response.header("Retry-After") != null && XingDunChatRoutes.transient(error)) {
+                        throw XingDunApiException(null, response.code, error.message, error.traceId, "retry_after")
+                    }
+                    throw error
+                }
                 val data: T = try {
                     gson.fromJson(XingDunGroupDeleteRequestPolicy.responseData(payload), responseType)
                 } catch (error: XingDunGroupEndpointBusinessException) {

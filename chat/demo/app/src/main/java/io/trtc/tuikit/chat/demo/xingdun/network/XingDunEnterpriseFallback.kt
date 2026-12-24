@@ -143,16 +143,24 @@ internal suspend fun authenticationBase(
     val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
     if (routes.size == 1) return primary
     return attemptRoutes(routes.asSequence()) { base ->
-        val probe = base.newBuilder().addPathSegments("config/bootstrap")
-            .addQueryParameter("scope", "registration_ip_limit")
-            .addQueryParameter("company_code", enterprise.companyCode).build()
-        val request = Request.Builder().url(probe).header("Cache-Control", "no-cache")
-        if (primary == API_158) request.header("X-XingDun-Client-Platform", "android")
-        val result = read(request.build())
-        if (!result.configured || !result.companyCode.equals(enterprise.companyCode, ignoreCase = true)) {
-            throw IOException("Enterprise route mismatch")
-        }
-        currentCoroutineContext().ensureActive()
+        verifyEnterpriseRoute(primary, base, enterprise, read)
         base.toString()
     }
+}
+
+internal suspend fun verifyEnterpriseRoute(
+    primary: String, base: HttpUrl, enterprise: XingDunBootstrapConfiguration,
+    read: suspend (Request) -> XingDunBootstrapConfiguration
+) {
+    if (primary == API_158 && enterprise.companyCode != "158158") throw IOException("Enterprise route mismatch")
+    val probe = base.newBuilder().addPathSegments("config/bootstrap")
+        .addQueryParameter("scope", "registration_ip_limit")
+        .addQueryParameter("company_code", enterprise.companyCode).build()
+    val request = Request.Builder().url(probe).header("Cache-Control", "no-cache")
+    if (primary == API_158) request.header("X-XingDun-Client-Platform", "android")
+    val result = read(request.build())
+    if (!result.configured || !result.companyCode.equals(enterprise.companyCode, ignoreCase = true)) {
+        throw IOException("Enterprise route mismatch")
+    }
+    currentCoroutineContext().ensureActive()
 }
