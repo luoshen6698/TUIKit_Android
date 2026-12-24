@@ -10,6 +10,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.Dns
@@ -142,9 +145,31 @@ internal suspend fun authenticationBase(
     if (primary == API_158 && enterprise.companyCode != "158158") throw IOException("Enterprise route mismatch")
     val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
     if (routes.size == 1) return primary
-    return attemptRoutes(routes.asSequence()) { base ->
-        verifyEnterpriseRoute(primary, base, enterprise, read)
-        base.toString()
+    return coroutineScope {
+        // endpointCandidates bounds this race to the configured HTTPS origins.
+        val results = Channel<Result<HttpUrl>>(routes.size)
+        val jobs = routes.map { base ->
+            launch {
+                try {
+                    verifyEnterpriseRoute(primary, base, enterprise, read)
+                    results.send(Result.success(base))
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    results.send(Result.failure(error))
+                }
+            }
+        }
+        try {
+            repeat(routes.size) { index ->
+                val result = results.receive()
+                result.getOrNull()?.let { return@coroutineScope it.toString() }
+                val error = result.exceptionOrNull() as Exception
+                if (!error.isRouteFailure(false) || index == routes.lastIndex) throw error
+            }
+            error("No tenant route")
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
     }
 }
 

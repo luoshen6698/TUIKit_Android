@@ -424,7 +424,7 @@ class XingDunApiClient(
         val scope = XingDunChatRoutes.Scope(base, session.companyCode, session.sdkAppId, session.timUserId, revision)
         val current = { revision == sessionStore.currentReadRevision() }
         var first = true
-        return chatRoutes.read(scope, current, verify = { failed ->
+        suspend fun selectHost(failed: String?): String {
             val enterprise = withContext(Dispatchers.IO) {
                 val bound = sessionStore.loadDisplayBoundSession()
                 if (bound?.accessToken != session.accessToken || bound.timUserId != session.timUserId ||
@@ -436,10 +436,12 @@ class XingDunApiClient(
                 ?: BuildConfig.XINGDUN_API_BASE_URL
             val candidates = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
             if (base !in candidates || !current()) throw IOException("Tenant route changed")
+            if (failed == null) return authenticationBaseUrl(primary, enterprise).toHttpUrl().host
             val other = candidates.firstOrNull { it.host != failed } ?: throw IOException("No alternate route")
             verifyEnterpriseRoute(primary, other, enterprise, ::readDirectory)
-            other.host
-        }) { host, budget ->
+            return other.host
+        }
+        return chatRoutes.read(scope, current, verify = { selectHost(it) }, select = { selectHost(null) }) { host, budget ->
             if (!current()) throw IOException("Session changed")
             val routed = request.newBuilder().url(request.url.newBuilder().host(host).build())
             if (!first && peerCheck != null) routed.post(gson.toJson(peerCheck).toRequestBody(JSON_MEDIA_TYPE))

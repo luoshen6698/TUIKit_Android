@@ -13,6 +13,25 @@ import javax.net.ssl.SSLHandshakeException
 class XingDunChatRoutesTest {
     private val scope = XingDunChatRoutes.Scope(API_158.toHttpUrl(), "158158", 1, "qa", 1)
 
+    @Test fun fastestVerifiedRouteWinsOncePerSessionAndCancelsLoser() = runBlocking {
+        var probes = 0
+        var cancelled = 0
+        val routes = XingDunChatRoutes()
+        suspend fun query() = routes.read(scope, { true }, { error("no replay") }, select = {
+            authenticationBase(API_158, XingDunBootstrapConfiguration(companyCode = "158158")) { request ->
+                probes++
+                assertNull(request.header("Authorization"))
+                if (request.url.host != GW_158) try { awaitCancellation() } finally { cancelled++ }
+                delay(10)
+                XingDunBootstrapConfiguration(configured = true, companyCode = "158158")
+            }.toHttpUrl().host
+        }) { host, _ -> host }
+        assertTrue(withTimeout(1500) { List(10) { async { query() } }.awaitAll() }.all { it == GW_158 })
+        assertEquals(GW_158, query())
+        assertEquals(2, probes)
+        assertEquals(1, cancelled)
+    }
+
     @Test fun transientOnlyAndNoGrantReplay() {
         for (error in listOf(UnknownHostException(), SocketTimeoutException(), XingDunApiException(null, 503, ""))) {
             assertTrue(XingDunChatRoutes.transient(error))

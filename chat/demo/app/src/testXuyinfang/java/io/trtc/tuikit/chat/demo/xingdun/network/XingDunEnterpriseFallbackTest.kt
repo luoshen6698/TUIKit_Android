@@ -250,15 +250,17 @@ class XingDunEnterpriseFallbackTest {
             throw lost
         }
         assertSame(lost, failure.exceptionOrNull())
-        assertEquals(1, reads)
+        assertEquals(1 + lines.size, reads)
         assertEquals(1, writes)
         for (error in listOf(XingDunApiException(40310, 403, "disabled"),
             XingDunApiException(null, 204, "empty"), XingDunApiException(503, 503, "unavailable"),
             XingDunApiException(null, 429, "limit"), java.util.concurrent.CancellationException())) {
             reads = 0
             val denied = runCatching { authenticationBase(tenantBase, tenant) { reads++; throw error } }
-            assertSame(error, denied.exceptionOrNull())
-            assertEquals(1, reads)
+            if (error is java.util.concurrent.CancellationException) {
+                assertTrue(denied.exceptionOrNull() is java.util.concurrent.CancellationException)
+            } else assertSame(error, denied.exceptionOrNull())
+            assertEquals(1 + lines.size, reads)
         }
     }
 

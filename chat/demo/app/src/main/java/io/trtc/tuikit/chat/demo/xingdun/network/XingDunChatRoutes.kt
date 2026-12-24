@@ -40,21 +40,33 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
 
     suspend fun <T> read(
         scope: Scope, current: () -> Boolean, verify: suspend (String) -> String,
+        select: (suspend () -> String)? = null,
         send: suspend (String, Long) -> T
     ): T {
         val base = scope.base.host
-        val first = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }?.host ?: base
         val outcome = withTimeoutOrNull(8000) {
+            val cached = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }
+            val first = cached?.host ?: if (select == null) base else try {
+                probes.run(scope to "") {
+                    val selected = select()
+                    if (!current()) throw java.io.IOException("Session changed")
+                    preferred = Choice(scope, selected, clock())
+                    selected
+                }
+            } catch (failure: XingDunApiException) {
+                throw java.io.IOException("Route unavailable", failure)
+            }
+            if (!current()) throw java.io.IOException("Session changed")
             try {
                 // A blocking DNS resolver may outlive the OkHttp socket timeout.
                 val result = withTimeoutOrNull(3000) { Result.success(send(first, 3000)) }
                     ?: throw SocketTimeoutException("Chat first route deadline")
                 if (!current()) throw java.io.IOException("Session changed")
-                if (first == base && preferred?.scope == scope) preferred = null
                 result
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!transient(e) || !current()) throw e
+                if (preferred?.scope == scope && preferred?.host == first) preferred = null
                 val other = try {
                     probes.run(scope to first) { verify(first) }
                 } catch (failure: XingDunApiException) {
