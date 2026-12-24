@@ -71,7 +71,7 @@ internal class PlainTextDelivery(
         if (!active.add(item.id)) return
         var claimed = false
         val completion = object : CompletionHandler {
-            private fun finish(success: Boolean) {
+            fun finish(success: Boolean) {
                 scope.launch {
                     try { withContext(Dispatchers.IO) { journal.finish(item.id, success) } }
                     catch (e: CancellationException) { throw e }
@@ -89,7 +89,9 @@ internal class PlainTextDelivery(
             }
         }
         // On recovery check current permissions again, without a foreground grant.
-        queue.submit(item.conversation, completion, textOnly = callback != null) { handler ->
+        queue.submit(item.conversation, completion, textOnly = callback != null,
+            onNoticeHandled = { completion.finish(false) },
+            onLateSuccess = { if (current()) completion.finish(true) }) { handler ->
             if (!current()) return@submit handler.onFailure(-1, "Session changed")
             if (!claimed) {
                 claimed = try { journal.claim(item.id) } catch (_: Exception) { false }

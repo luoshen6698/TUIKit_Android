@@ -38,19 +38,28 @@ internal object XingDunC2CDeletionRepository {
                     session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
                 val read: suspend (Map<String, Any>) -> JsonObject = { body ->
                     check(owner == XingDunSessionManager.currentUiSession())
-                    XingDunSessionManager.apiClient().post(session, "message/c2cPeerState", body, JsonObject::class.java)
+                    XingDunSessionManager.apiClient().post(session, "message/c2cPeerState", body + ("reason_version" to 1), JsonObject::class.java)
                 }
                 if (requestWindow) XingDunForwardPeerState.single(ids.single(), true, read)
                 else XingDunForwardPeerState.Peer(XingDunForwardPeerState.check(ids, read))
             }
         } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: java.io.IOException) { XingDunForwardPeerState.Peer("network") }
+        catch (error: io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException) {
+            if (error.httpStatus in listOf(502, 503, 504)) XingDunForwardPeerState.Peer("network") else null
+        }
         catch (_: Exception) { null }
         if (owner == null || owner != XingDunSessionManager.currentUiSession()) {
             return IMSendQueue.PeerCheck(context.getString(io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable))
         }
         if (result?.state == "active") return IMSendQueue.PeerCheck(null, result.windowMillis, proof = result.proof)
-        val reason = context.getString(if (result?.state == "deactivated") io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
-            else io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable)
+        val reason = context.getString(when (result?.state) {
+            "deactivated" -> io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
+            "recipient_rejected" -> io.trtc.tuikit.chat.uikit.R.string.message_input_peer_rejected
+            "self_blocked" -> io.trtc.tuikit.chat.app.R.string.xd_peer_self_blocked
+            "network" -> io.trtc.tuikit.chat.app.R.string.xingdun_network_error
+            else -> io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable
+        })
         android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
         return IMSendQueue.PeerCheck(reason, reasonShown = true)
     }

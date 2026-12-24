@@ -24,7 +24,18 @@ internal object XingDunForwardPeerState {
         val target = item.getAsJsonPrimitive("peer_user_id")
         val state = item.getAsJsonPrimitive("state")
         require(target.isString && target.asString == id && state.isString)
-        return state.asString
+        if (state.asString == "deactivated") return "deactivated"
+        if (state.asString == "unavailable" && item.has("reason")) {
+            return when (val reason = item.string("reason")) {
+                "self_blocked", "recipient_rejected" -> reason
+                else -> "unavailable"
+            }
+        }
+        if (state.asString != "active" || item.has("reason")) return "unavailable"
+        for (field in listOf("blocked_by_peer", "is_blocked")) {
+            if (item.has(field) && item[field] != com.google.gson.JsonPrimitive(false)) return "unavailable"
+        }
+        return "active"
     }
 
     /** Only a direct foreground text may ask for a lease. Forward selections never request one. */

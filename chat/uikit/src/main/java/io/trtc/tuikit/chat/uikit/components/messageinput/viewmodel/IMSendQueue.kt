@@ -348,6 +348,8 @@ class IMSendQueue(
         callback: CompletionHandler,
         textOnly: Boolean = false,
         failureOnlyShowsNotice: Boolean = false,
+        onNoticeHandled: (() -> Unit)? = null,
+        onLateSuccess: (() -> Unit)? = null,
         send: (CompletionHandler) -> Unit,
     ): Boolean {
         if (!lifetime.isActive || pending >= 100) {
@@ -361,7 +363,8 @@ class IMSendQueue(
         lane.pending++
         pending++
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            val result = withTimeoutOrNull(timeoutMillis) {
+            var lastSubmission: CompletableDeferred<Result>? = null
+            val completed = withTimeoutOrNull(timeoutMillis) {
                 // Serialize permission checks up to actual SDK submission. Keep
                 // the two capacity permits until the callback or the timeout.
                 lane.submission.lock()
@@ -384,7 +387,7 @@ class IMSendQueue(
                                 canSend
                             }
                             timing("queue", System.nanoTime() - queued)
-                            val first = attempt(conversation, send, textTicket, ::releaseSubmission)
+                            val first = attempt(conversation, send, textTicket, ::releaseSubmission) { lastSubmission = it }
                             if (first.code in AUTH_FAILURES) {
                                 val revision = changes.value
                                 recover(first.code)
@@ -392,7 +395,7 @@ class IMSendQueue(
                                 if (first.code != KICKED) {
                                     changes.first { it != revision && ready() }
                                     if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
-                                    val retry = attempt(conversation, send)
+                                    val retry = attempt(conversation, send) { lastSubmission = it }
                                     if (retry.code in AUTH_FAILURES) recover(retry.code)
                                     return@withTimeoutOrNull retry
                                 }
@@ -401,11 +404,22 @@ class IMSendQueue(
                         }
                     }
                 } finally { releaseSubmission() }
-            } ?: Result(-1, "Send timed out")
+            }
+            val result = completed ?: Result(-1, "Send timed out")
             if (result.code != 0 && conversation.startsWith("c2c_")) invalidatePeers()
             if (lifetime.isActive) {
                 if (result.code == 0) callback.onSuccess()
+                else if (result.reasonShown && onNoticeHandled != null) onNoticeHandled()
                 else if (!failureOnlyShowsNotice || !result.reasonShown) callback.onFailure(result.code, result.description)
+                // This callback belongs to a single SDK submission. Never re-enqueue or
+                // call the UI failure/success callback twice when its acknowledgement is late.
+                if (completed == null && onLateSuccess != null) lastSubmission?.let { reply ->
+                    reply.invokeOnCompletion { cause ->
+                        if (cause == null) scope.launch {
+                            if (reply.await().code == 0) onLateSuccess()
+                        }
+                    }
+                }
             }
         }
         job.invokeOnCompletion {
@@ -421,7 +435,7 @@ class IMSendQueue(
     }
 
     private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: TextTicket? = null,
-                                submitted: () -> Unit = {}): Result {
+                                submitted: () -> Unit = {}, observe: (CompletableDeferred<Result>) -> Unit): Result {
         val start = System.nanoTime()
         var revision: Long
         val check = try {
@@ -442,7 +456,9 @@ class IMSendQueue(
                 return Result(-1, "Authorization expired")
             }
         }
+        val sdkStarted = System.nanoTime()
         val reply = CompletableDeferred<Result>()
+        observe(reply)
         if (grant != null) grant.inFlight++
         try {
             send(object : CompletionHandler {
@@ -454,7 +470,9 @@ class IMSendQueue(
         }
         // Immediate login rejections must enter recovery before admitting the next item.
         if (!reply.isCompleted) submitted()
-        val result = reply.await()
+        val result = try { reply.await() } finally {
+            timing(if (reply.isCompleted) "sdk-result" else "sdk-interrupted", System.nanoTime() - sdkStarted)
+        }
         // A lost SDK result leaves expiry to the server. Never claim to have stopped an in-flight send.
         if (grant != null) {
             grant.inFlight--

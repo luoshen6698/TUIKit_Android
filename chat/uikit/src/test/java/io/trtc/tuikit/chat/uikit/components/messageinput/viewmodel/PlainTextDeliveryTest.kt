@@ -27,7 +27,7 @@ class PlainTextDeliveryTest {
         override fun pending() = rows.asFlow()
         override fun claim(id: String) = claimed.add(id)
         override fun finish(id: String, success: Boolean) { done[id] = success }
-        override suspend fun review(conversation: String) = rows.filter { it.conversation == conversation && it.id in claimed }
+        override suspend fun review(conversation: String) = rows.filter { it.conversation == conversation && it.id in claimed && done[it.id] != true }
         override fun close() {}
     }
 
@@ -90,6 +90,17 @@ class PlainTextDeliveryTest {
         assertEquals(1, count)
     }
 
+    @Test fun alreadyDisplayedRefusalStillCompletesJournalOnce() = scenario {
+        val journal = Journal(listOf(row("a")))
+        val queue = IMSendQueue(this, { true }, {}, restriction = { IMSendQueue.PeerCheck("blocked", reasonShown = true) })
+        var notices = 0
+        PlainTextDelivery(this, queue, journal, { true }, { notices++ }) { _, _ -> fail() }
+        while (journal.done.isEmpty()) delay(1)
+        assertEquals(false, journal.done["a"])
+        assertTrue(journal.claimed.isEmpty())
+        assertEquals(0, notices)
+    }
+
     @Test fun rejectedClaimCannotBeReplayedAndReviewIsScoped() = scenario {
         val journal = Journal(listOf(row("a"))).apply { claim("a") }
         val queue = IMSendQueue(this, { true }, {})
@@ -134,10 +145,13 @@ class PlainTextDeliveryTest {
         while (journal.done.isEmpty()) delay(1)
         assertEquals(false, journal.done["pending"])
         repeat(3) { queue.resume() }
-        callbacks.single().onSuccess()
         val notice = CompletableDeferred<String>()
         delivery.review("c2c_peer") { text, _ -> notice.complete(text) }
         assertEquals("pending", notice.await())
+        repeat(2) { callbacks.single().onSuccess() }
+        callbacks.single().onFailure(-1, "duplicate")
+        while (journal.done["pending"] != true) delay(1)
+        assertTrue(journal.review("c2c_peer").isEmpty())
         assertEquals(1, callbacks.size)
     }
 }

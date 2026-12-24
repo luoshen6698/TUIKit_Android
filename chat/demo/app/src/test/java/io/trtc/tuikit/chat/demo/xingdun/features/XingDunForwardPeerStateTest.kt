@@ -13,6 +13,19 @@ class XingDunForwardPeerStateTest {
         addProperty("state", value)
     }
 
+    @Test fun reasonsCannotGrantAccessOrInventDeactivation() = runBlocking {
+        for (reason in listOf("self_blocked", "recipient_rejected", "deactivated", "unknown")) {
+            for (status in listOf("unavailable", "active")) {
+                val result = XingDunForwardPeerState.single("QA", true) {
+                    state("QA", status).apply { addProperty("reason", reason); addProperty("send_window_ms", 4000) }
+                }
+                assertEquals(if (status == "unavailable" && reason in listOf("self_blocked", "recipient_rejected"))
+                    reason else "unavailable", result.state)
+                assertNull(result.windowMillis)
+            }
+        }
+    }
+
     @Test fun onlyAnExplicitActiveIntegerWindowIsReusable() = runBlocking {
         for (request in listOf(true, false)) {
             for (status in listOf("active", "deactivated", "unavailable")) {
