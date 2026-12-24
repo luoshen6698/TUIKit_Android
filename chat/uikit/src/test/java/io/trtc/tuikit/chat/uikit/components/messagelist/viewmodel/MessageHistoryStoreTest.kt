@@ -75,6 +75,25 @@ class MessageHistoryStoreTest {
         }
     }
 
+    @Test fun pendingRowsWithoutSDKIDsAreNotCollapsedOnReopen() {
+        val rows = List(2) { MessageInfo(msgID = "", timestamp = 8L, status = MessageStatus.SENDING,
+            messageType = MessageType.TEXT) }
+        assertEquals(2, mergeChatHistory(rows, emptyList(), true).size)
+        assertEquals(2, mergeChatHistory(rows.take(1), rows.drop(1), false).size)
+    }
+
+    @Test fun overlappingCloudPagesDeduplicateEvenBeforeLiveRowsAndRespectGroupSequence() {
+        fun row(id: Long, time: Long, status: MessageStatus = MessageStatus.SEND_SUCCESS) =
+            MessageInfo(msgID = "m$id", sequence = id, timestamp = time, status = status, messageType = MessageType.TEXT)
+        val history = listOf(row(2, 10), row(1, 11), row(2, 10, MessageStatus.SEND_FAIL))
+        val cloud = mergeChatHistory(history, emptyList(), true)
+        assertEquals(listOf("m1", "m2"), cloud.map { it.msgID })
+        assertEquals(MessageStatus.SEND_SUCCESS, cloud.last().status)
+        assertEquals(listOf("m2", "m1"), mergeChatHistory(history, emptyList(), false).map { it.msgID })
+        val replay = mergeChatHistory(history, listOf(row(2, 10, MessageStatus.REVOKED), row(2, 12)), true)
+        assertEquals(MessageStatus.REVOKED, replay.last().status)
+    }
+
     @Test fun lateFirstPageCannotDropBurstAndDuplicates() = both { store ->
         server = records(1..40)
         hold = true

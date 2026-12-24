@@ -23,6 +23,7 @@ import io.trtc.tuikit.chat.uikit.components.widgets.Avatar
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import java.text.Collator
 import java.util.Locale
 
@@ -59,12 +60,16 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
     private var loading=true
     private var failed=false
     private var revision=0
+    private var retained = emptyList<RetainedContact>()
+    private var retainedJob: Job? = null
+    private var lastBlacklist: Set<String>? = null
+    private var lastFriends: Set<String>? = null
     private val signatures=HashMap<String,String?>()
     private val requested=HashSet<String>()
     private val pending = linkedSetOf<String>()
     private var batchJob: Job? = null
     private val collator=Collator.getInstance(Locale.CHINA)
-    private data class Row(val id:String,val name:String,val subtitle:String,val avatar:String?,val team:Boolean,val footer:Boolean=false)
+    private data class Row(val id:String,val name:String,val subtitle:String,val avatar:String?,val team:Boolean,val footer:Boolean=false,val blocked:Boolean=false)
     private var rows=listOf<Row>()
     private val adapter=DirectoryAdapter()
     init {
@@ -73,23 +78,74 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
     }
     private fun key():String {
         val s=XingDunSessionManager.currentUiSession()?:return ""
-        return s.scopeKey
+        return s.scopeKey + "|" + s.sdkAppId + "|" + s.tenantKey
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow();val lifecycle=context as? LifecycleOwner?:return
         profiles=SupervisorJob();scope=CoroutineScope(Dispatchers.Main.immediate+checkNotNull(profiles))
+        if (owner != key()) retained = emptyList()
         owner=key()
         observer=lifecycle.lifecycleScope.launch { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             combine(ContactStore.shared.state.friendList,GroupStore.shared.state.joinedGroupList,ContactStore.shared.state.blackList,LoginStore.shared.loginState.loginUserInfo) { _,_,_,_->Unit }.collect {
-                if(owner!=key()){owner=key();signatures.clear();requested.clear();refresh()};render()
+                if (owner != key()) {
+                    owner = key()
+                    retained = emptyList()
+                    refresh()
+                } else if (lastBlacklist != blockedIDs() || lastFriends != friendIDs()) {
+                    val removed = lastFriends.orEmpty() - friendIDs()
+                    retained = retained.filterNot { it.id in removed }
+                    loadRetained()
+                }
+                render()
             }
         } }
         refresh()
     }
+
+    private fun friendIDs() = ContactStore.shared.state.friendList.value.map { it.userID }.toSet()
+    private fun blockedIDs() = ContactStore.shared.state.blackList.value.map { it.userID }.toSet()
+
+    private fun loadRetained() {
+        retainedJob?.cancel()
+        lastBlacklist = blockedIDs()
+        lastFriends = friendIDs()
+        val token = revision
+        val account = key()
+        val uiSession = XingDunSessionManager.currentUiSession() ?: return
+        retainedJob = scope?.launch {
+            try {
+                // One directory read after a burst of SDK friend and block list callbacks.
+                delay(100)
+                val session = withContext(Dispatchers.IO) { XingDunSessionManager.currentSession() } ?: return@launch
+                if (account != key() || token != revision || session.companyCode != uiSession.companyCode ||
+                    session.sdkAppId != uiSession.sdkAppId || session.timUserId != uiSession.timUserId) return@launch
+                val client = XingDunSessionManager.apiClient()
+                val reply = client.get<JsonElement>(session, "friend/list",
+                    mapOf("directory_version" to "1"), JsonElement::class.java)
+                ensureActive()
+                if (account != key() || token != revision) return@launch
+                val rows = retainedDirectory(reply, session.timUserId) ?: retainedContacts(
+                    client.get<JsonArray>(session, "friend/blacklist", emptyMap(), JsonArray::class.java), session.timUserId)
+                ensureActive()
+                if (account != key() || token != revision) return@launch
+                retained = rows
+                render()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (account == key() && token == revision) {
+                    retained = emptyList()
+                    render()
+                }
+            }
+        }
+    }
+
     override fun onDetachedFromWindow() { observer?.cancel();profiles?.cancel();scope=null;requested.clear();pending.clear();super.onDetachedFromWindow() }
     fun setConnectionNotice(message:CharSequence?,warning:Boolean=false){header.setConnectionNotice(message)}
     fun refresh(done:()->Unit={}) {
         val token=++revision;val account=key();loading=true;failed=false;batchJob?.cancel();pending.clear();requested.clear();signatures.clear();render()
+        loadRetained()
         var remaining=3
         fun complete(success:Boolean){post { if(token!=revision || account!=key() || !isAttachedToWindow)return@post;failed=failed||!success;remaining--;if(remaining==0){loading=false;render();done()} }}
         fun callback()=object:CompletionHandler{override fun onSuccess(){complete(true)};override fun onFailure(code:Int,desc:String){complete(false)}}
@@ -99,10 +155,19 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
     private fun render() {
         val session=XingDunSessionManager.currentUiSession()
         val ready=mineCanUseIMData(session?.timUserId,LoginStore.shared.loginState.loginUserInfo.value?.userID)
-        val blocked=ContactStore.shared.state.blackList.value.map { it.userID }.toSet()
-        val friends=if(ready)ContactStore.shared.state.friendList.value.filter { it.userID !in blocked }.distinctBy { it.userID }.sortedWith { a,b->collator.compare(a.displayName,b.displayName) }.map {
-            Row(it.userID,it.displayName,signatures[it.userID]?:context.getString(R.string.jd_friend_subtitle),it.avatarURL,false)
-        }else emptyList()
+        val blocked = blockedIDs()
+        val friends = if (ready && owner == key()) {
+            val confirmed = retained.filter { it.blocked || it.id !in blocked }.map {
+                val subtitle = if (it.blocked) context.getString(R.string.xingdun_friend_relationship_blocked)
+                    else signatures[it.id] ?: context.getString(R.string.jd_friend_subtitle)
+                Row(it.id, it.name, subtitle, it.avatar, false, blocked = it.blocked)
+            }
+            val ordinary = ContactStore.shared.state.friendList.value.filter { it.userID !in blocked }.map {
+                Row(it.userID, it.displayName, signatures[it.userID] ?: context.getString(R.string.jd_friend_subtitle), it.avatarURL, false)
+            }
+            (confirmed.filter { it.blocked } + ordinary + confirmed.filterNot { it.blocked })
+                .distinctBy { it.id }.sortedWith { a, b -> collator.compare(a.name, b.name) }
+        } else emptyList()
         val teams=if(ready)GroupStore.shared.state.joinedGroupList.value.distinctBy { it.groupID }.map {
             Row(it.groupID,it.groupName?.takeIf(String::isNotBlank)?:it.groupID,it.memberCount?.let { count->context.getString(R.string.jd_members,count) }?:context.getString(R.string.jd_members_pending),it.avatarURL,true)
         }else emptyList()
@@ -120,7 +185,7 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
         }
     }
     private fun requestSignature(row:Row) {
-        if(row.team||!requested.add(row.id))return
+        if(row.team||row.blocked||!requested.add(row.id))return
         pending.add(row.id)
         if (batchJob?.isActive == true) return
         val account=key();val token=revision
@@ -158,9 +223,10 @@ internal class XingDunDirectoryPageView(context: Context, initialCategory:Int=0)
         override fun onBindViewHolder(holder:Holder,position:Int){
             if(getItem(position).footer){holder.footer.text=getItem(position).name;return}
             val row=getItem(position);holder.name.text=row.name;holder.subtitle.text=row.subtitle
-            holder.avatar.setContent(Avatar.AvatarContent.Image(row.avatar,row.name));holder.presence.bind(if(row.team)null else row.id)
+            holder.avatar.setContent(Avatar.AvatarContent.Image(row.avatar,row.name));holder.presence.bind(if(row.team||row.blocked)null else row.id)
             fun chat(){ChatActivity.start(context,(if(row.team)"group_" else "c2c_")+row.id)}
             holder.itemView.setOnClickListener { if(row.team)chat() else XingDunContactDetailActivity.start(context,row.id,row.name,row.avatar) }
+            holder.chat.visibility = if (row.blocked) View.GONE else View.VISIBLE
             holder.chat.contentDescription=context.getString(R.string.jd_chat_with,row.name);holder.chat.setOnClickListener { chat() };requestSignature(row)
         }
     }

@@ -265,17 +265,23 @@ internal class MessageHistoryStore(
 }
 
 internal fun mergeChatHistory(history: List<MessageInfo>, live: List<MessageInfo>, group: Boolean): List<MessageInfo> {
-    if (live.isEmpty()) return history
-    val combined = LinkedHashMap<String, MessageInfo>(history.size + live.size)
+    if (live.isEmpty() && history.size < 2) return history
+    val combined = LinkedHashMap<Any, MessageInfo>(history.size + live.size)
     fun add(row: MessageInfo) {
-        val prior = combined[row.msgID]
+        // An unassigned SDK ID is not a shared key, even for identical text in the same second.
+        val key: Any = if (row.msgID.isBlank()) combined.size else row.msgID
+        val prior = combined[key]
         if (prior?.status == MessageStatus.REVOKED || prior?.status == MessageStatus.DELETED) return
         if (prior?.status == MessageStatus.SEND_SUCCESS &&
             (row.status == MessageStatus.SENDING || row.status == MessageStatus.SEND_FAIL)) return
-        combined[row.msgID] = row
+        combined[key] = row
     }
     history.forEach(::add)
     live.forEach(::add)
+    // Once all group rows have cloud sequence numbers, device clock skew must not
+    // reorder them. Pending rows retain the existing timestamp / insertion order.
+    val sequenced = group && combined.values.all { (it.sequence ?: 0L) > 0L }
+    if (sequenced) return combined.values.sortedBy { it.sequence }
     return combined.values.sortedWith(compareBy<MessageInfo> { it.timestamp ?: Long.MAX_VALUE }
         .thenBy { if (group) it.sequence ?: Long.MAX_VALUE else 0L })
 }

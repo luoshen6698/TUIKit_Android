@@ -14,7 +14,48 @@ import org.junit.Test
 class XingDunDeletionReadsTest {
     private fun json(vararg values: Pair<String, Any?>) = Gson().toJsonTree(mapOf(*values)).asJsonObject
     private fun reply(path: String, body: Map<String, Any>): JsonObject =
-        if (path.endsWith("deletionSync")) json("results" to body["queries"]) else Gson().toJsonTree(body).asJsonObject
+        if (path.endsWith("deletionSync")) json("results" to body["queries"]) else Gson().toJsonTree(body - "delta_version" - "cursor").asJsonObject
+
+    @Test fun groupDeltaRequiresSameOwnerAndRangeAndResetsAfterGaps() = runBlocking {
+        var owner = "A"
+        val ids = (1..100).map { "id$it" }
+        val tag = "a".repeat(64) + ":"
+        var now = 1L
+        val ranges = XingDunGroupDeletionRanges { now }
+        suspend fun read(from: String, to: String, reset: Boolean, deleted: List<String>, group: String = "g",
+                         range: List<String> = ids) = ranges.read(owner, group, range.toSet(), { true }) {
+            assertEquals(from, it)
+            json("group_id" to group, "message_ids" to deleted, "cursor" to to, "reset" to reset)
+        }
+        assertEquals(9, read("", tag+9, true, ids.take(9)).size)
+        assertEquals(ids.take(17).toSet(), read(tag+9, tag+17, false, ids.slice(9..16), range=ids.reversed()))
+        assertTrue(runCatching { read(tag+17, tag+16, false, emptyList()) }.isFailure)
+        assertTrue(runCatching { read("", tag+18, false, emptyList()) }.isFailure)
+        assertTrue(runCatching { read("", tag+18, true, listOf("foreign")) }.isFailure)
+        read("", tag+19, true, emptyList())
+        assertTrue(runCatching { read(tag+19, tag+120, false, emptyList()) }.isFailure)
+        read("", tag+120, true, ids.take(17))
+        read("", tag+1, true, emptyList(), group="other")
+        read("", tag+1, true, emptyList(), range=ids.take(10))
+        now += 30_000_000_000L
+        read("", tag+121, true, ids.take(17))
+        owner = "B"
+        assertTrue(read("", tag+1, true, emptyList()).isEmpty())
+    }
+
+    @Test fun groupCheckpointsReachSingleGroupRequestAndOldReplyDiscardsProgress() = runBlocking {
+        val seen = mutableListOf<Any?>()
+        val cursor = "b".repeat(64)+":1"
+        val batch = XingDunDeletionReads(this, { "A" }) { _, path, body ->
+            assertEquals("message/groupDeleted", path)
+            assertEquals(1, body["delta_version"])
+            seen += body["cursor"]
+            if (seen.size == 1) json("group_id" to "g", "message_ids" to listOf("m"), "cursor" to cursor, "reset" to true)
+            else reply(path, body)
+        }
+        repeat(3) { assertEquals(setOf("m"), batch.query("group_g", setOf("m"))) }
+        assertEquals(listOf("",cursor,""), seen)
+    }
 
     @Test fun simultaneousBodyPreviewAndMixedTargetsUseOneReadAndReturnOnlyMatchingIDs() = runBlocking {
         val calls = mutableListOf<String>()

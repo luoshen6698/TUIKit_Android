@@ -33,6 +33,7 @@ internal class XingDunDeletionReads(
             else XingDunC2CDeletionPolicy.deletedIDs(target, ids, data)
     }
 
+    private val ranges = XingDunGroupDeletionRanges()
     private val pending = mutableMapOf<String, MutableList<Read>>()
 
     suspend fun query(conversation: String, ids: Set<String>): Set<String> {
@@ -80,7 +81,12 @@ internal class XingDunDeletionReads(
             if (rows.size == 1) {
                 val row = rows.single()
                 val path = if (row.group) "message/groupDeleted" else "message/c2cDeleted"
-                resolve(owner, row, post(owner, path, row.body()))
+                if (row.group) {
+                    val deleted = ranges.read(owner, row.target, row.ids, { currentOwner() == owner }) { cursor ->
+                        post(owner, path, row.body() + mapOf("delta_version" to 1, "cursor" to cursor))
+                    }
+                    row.reads.forEach { it.answer.complete(deleted.intersect(it.ids)) }
+                } else resolve(owner, row, post(owner, path, row.body()))
                 return
             }
             val data = try {
@@ -116,11 +122,14 @@ internal class XingDunDeletionReads(
     internal class Rejected : Exception("Deletion scope unavailable")
 
     companion object {
+        private fun ownerKey() = XingDunSessionManager.currentUiSession()?.let {
+            "${it.sdkAppId}|${it.companyCode}|${it.scopeKey}"
+        }
         val shared by lazy {
             XingDunDeletionReads(CoroutineScope(SupervisorJob() + Dispatchers.IO),
-                { XingDunSessionManager.currentUiSession()?.scopeKey }) { owner, path, body ->
+                { ownerKey() }) { owner, path, body ->
                 val session = requireNotNull(XingDunSessionManager.currentSession())
-                check(owner == XingDunSessionManager.currentUiSession()?.scopeKey)
+                check(owner == ownerKey())
                 val fallback = path == "message/c2cDeleted" &&
                     XingDunC2CDeletionSync.owner()?.let(XingDunC2CDeletionSync::allowVisibleCheck) == true
                 XingDunSessionManager.apiClient().post(session, path, body, JsonObject::class.java,
