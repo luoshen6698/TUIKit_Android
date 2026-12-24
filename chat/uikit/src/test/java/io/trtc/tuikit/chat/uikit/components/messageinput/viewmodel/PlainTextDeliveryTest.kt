@@ -1,0 +1,143 @@
+package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
+
+import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.atomicxcore.api.message.SendMessageOption
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.asFlow
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.ConcurrentHashMap
+
+class PlainTextDeliveryTest {
+    private fun row(id: String) = SavedText("c2c_peer", id, SendMessageOption(), id)
+
+    private class Journal(val rows: List<SavedText> = emptyList()) : TextJournal {
+        val saved = ConcurrentHashMap.newKeySet<String>()
+        val claimed = ConcurrentHashMap.newKeySet<String>()
+        val done = ConcurrentHashMap<String, Boolean>()
+        var full = false
+        override fun save(item: SavedText) { check(!full); saved.add(item.id) }
+        override fun pending() = rows.asFlow()
+        override fun claim(id: String) = claimed.add(id)
+        override fun finish(id: String, success: Boolean) { done[id] = success }
+        override suspend fun review(conversation: String) = rows.filter { it.conversation == conversation && it.id in claimed }
+        override fun close() {}
+    }
+
+    private class Callback : CompletionHandler {
+        val result = CompletableDeferred<Int>()
+        override fun onSuccess() { result.complete(0) }
+        override fun onFailure(code: Int, desc: String) { result.complete(code) }
+    }
+
+    private fun scenario(body: suspend CoroutineScope.() -> Unit) = runBlocking {
+        withTimeout(5000) {
+            val parent = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
+            try { body(parent) } finally { parent.coroutineContext[Job]!!.cancelAndJoin() }
+        }
+    }
+
+    @Test fun replayWaitsForConnectionAndClaimsOnceBeforeSdk() = scenario {
+        val journal = Journal((1..32).map { row(it.toString()) })
+        var online = false
+        val queue = IMSendQueue(this, { online }, { error("auth") })
+        val submitted = mutableListOf<String>()
+        var errors = 0
+        PlainTextDelivery(this, queue, journal, { true }, { errors++ }) { item, callback ->
+            assertTrue(item.id in journal.claimed)
+            submitted.add(item.id)
+            callback.onSuccess()
+            callback.onFailure(-1, "duplicate")
+        }
+        while (queue.size < journal.rows.size) delay(1)
+        assertTrue(submitted.isEmpty())
+        assertTrue(journal.claimed.isEmpty())
+        online = true
+        repeat(3) { queue.resume() }
+        while (journal.done.size < journal.rows.size) delay(1)
+        assertEquals(journal.rows.map { it.id }, submitted)
+        assertTrue(journal.done.values.all { it })
+        assertEquals(0, errors)
+    }
+
+    @Test fun failedSaveDoesNotClearComposerOrCallSdk() = scenario {
+        val journal = Journal().apply { full = true }
+        val queue = IMSendQueue(this, { true }, {})
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, {})
+        val callback = Callback()
+        var cleared = false
+        delivery.enqueue(row("a"), callback, { cleared = true }) { fail() }
+        assertEquals(-1, callback.result.await())
+        assertFalse(cleared)
+        assertTrue(journal.claimed.isEmpty())
+    }
+
+    @Test fun recoveredTextChecksPermissionEvenWithoutForegroundGrant() = scenario {
+        val journal = Journal(listOf(row("a")))
+        val queue = IMSendQueue(this, { true }, {}, restriction = { IMSendQueue.PeerCheck("blocked") })
+        var count = 0
+        PlainTextDelivery(this, queue, journal, { true }, { count++ }) { _, _ -> fail() }
+        while (journal.done.isEmpty()) delay(1)
+        assertEquals(false, journal.done["a"])
+        assertTrue(journal.claimed.isEmpty())
+        assertEquals(1, count)
+    }
+
+    @Test fun rejectedClaimCannotBeReplayedAndReviewIsScoped() = scenario {
+        val journal = Journal(listOf(row("a"))).apply { claim("a") }
+        val queue = IMSendQueue(this, { true }, {})
+        var current = true
+        val delivery = PlainTextDelivery(this, queue, journal, { current }, {}) { _, _ -> fail() }
+        while (journal.done.isEmpty()) delay(1)
+        assertEquals(false, journal.done["a"])
+        delivery.review("c2c_other") { _, _ -> fail() }
+        val notice = CompletableDeferred<String>()
+        delivery.review("c2c_peer") { text, _ -> notice.complete(text) }
+        assertEquals("a", notice.await())
+        current = false
+        val callback = Callback()
+        assertFalse(delivery.enqueue(row("new"), callback, { fail() }) { fail() })
+        assertEquals(-1, callback.result.await())
+        assertTrue(journal.saved.isEmpty())
+    }
+
+    @Test fun offlineLimitKeepsOverflowInComposerAndDoesNotClaimAnyRow() = scenario {
+        val journal = Journal()
+        val queue = IMSendQueue(this, { false }, {})
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, {})
+        val cleared = mutableListOf<Int>()
+        repeat(100) { n ->
+            assertTrue(delivery.enqueue(row(n.toString()), Callback(), { cleared.add(n) }) { fail() })
+        }
+        val overflow = Callback()
+        assertFalse(delivery.enqueue(row("overflow"), overflow, { fail() }) { fail() })
+        assertEquals(-1, overflow.result.await())
+        while (cleared.size < 100) delay(1)
+        assertEquals((0..99).toList(), cleared)
+        assertEquals(100, journal.saved.size)
+        assertFalse(journal.saved.contains("overflow"))
+        assertTrue(journal.claimed.isEmpty())
+    }
+
+    @Test fun unknownSdkResultPersistsForReviewWithoutReplayAfterResume() = scenario {
+        val journal = Journal(listOf(row("pending")))
+        val queue = IMSendQueue(this, { true }, {}, timeoutMillis = 100)
+        val callbacks = mutableListOf<CompletionHandler>()
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, {}) { _, cb -> callbacks.add(cb) }
+        while (journal.done.isEmpty()) delay(1)
+        assertEquals(false, journal.done["pending"])
+        repeat(3) { queue.resume() }
+        callbacks.single().onSuccess()
+        val notice = CompletableDeferred<String>()
+        delivery.review("c2c_peer") { text, _ -> notice.complete(text) }
+        assertEquals("pending", notice.await())
+        assertEquals(1, callbacks.size)
+    }
+}

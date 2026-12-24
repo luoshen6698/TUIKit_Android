@@ -1,0 +1,6 @@
+<resources>
+    <string name="xingdun_outbox_failure">تعذرت استعادة بعض الرسائل. راجع سجل المحادثة.</string>
+    <string name="xingdun_outbox_review">تحقق من الرسائل</string>
+    <string name="xingdun_outbox_explain">لم تتم إعادة الإرسال تلقائيًا. راجع المحادثة قبل الإرسال مجددًا. اضغط مطولًا للنسخ.\n\n%1$s</string>
+    <string name="xingdun_outbox_dismiss">إخفاء التذكير</string>
+</resources>

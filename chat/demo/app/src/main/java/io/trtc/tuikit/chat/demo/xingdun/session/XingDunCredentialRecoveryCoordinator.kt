@@ -242,6 +242,10 @@ internal object XingDunCredentialRecoveryCoordinator {
         }, onWaiting = {
             Toast.makeText(appContext, R.string.xingdun_im_disconnected_notice, Toast.LENGTH_SHORT).show()
         }))
+        IMSendQueue.current?.enableTextRecovery(appContext,
+            expected.outboxOwner, { ownsSession() && XingDunSessionManager.currentUiSession()?.outboxOwner == expected.outboxOwner }) {
+            Toast.makeText(appContext, R.string.xingdun_outbox_failure, Toast.LENGTH_LONG).show()
+        }
         V2TIMManager.getFriendshipManager().addFriendListener(friendListener)
         observeLogin()
         val listener = object : V2TIMSDKListener() {

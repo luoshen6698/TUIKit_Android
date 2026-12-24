@@ -1,0 +1,6 @@
+<resources>
+    <string name="xingdun_outbox_failure">일부 메시지를 복구하지 못했습니다. 대화 기록을 확인하세요.</string>
+    <string name="xingdun_outbox_review">메시지를 확인하세요</string>
+    <string name="xingdun_outbox_explain">자동 재전송하지 않았습니다. 대화 기록을 확인한 후 전송되지 않은 경우에만 다시 보내세요. 길게 눌러 복사할 수 있습니다.\n\n%1$s</string>
+    <string name="xingdun_outbox_dismiss">다시 알리지 않기</string>
+</resources>

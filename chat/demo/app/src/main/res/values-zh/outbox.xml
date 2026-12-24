@@ -1,0 +1,6 @@
+<resources>
+    <string name="xingdun_outbox_failure">有消息未能恢复，请先核对聊天记录。</string>
+    <string name="xingdun_outbox_review">请核对以下消息</string>
+    <string name="xingdun_outbox_explain">这些消息没有自动重发。请先查看聊天记录，确认未发出后再发送。长按可复制。\n\n%1$s</string>
+    <string name="xingdun_outbox_dismiss">不再提醒</string>
+</resources>

@@ -12,6 +12,18 @@ class XingDunUiSessionCacheTest {
         userSig = "fixture-sig", userSigExpiresAtMillis = 1000, username = user, nickname = user,
     )
 
+    @Test fun textOutboxFollowsOnlyTheSameLoginAcrossRouteChanges() {
+        val legacy = XingDunUiSessionCache({ XingDunSessionReadStamp(1, 1) }) { session() }.current()!!
+        val current = legacy.copy(outboxGeneration = "first-login")
+        val owner = current.outboxOwner
+        assertEquals(owner, current.copy(apiBaseUrl = "https://backup.test/api").outboxOwner)
+        assertNotEquals(owner, legacy.outboxOwner)
+        assertNotEquals(owner, current.copy(outboxGeneration = "second-login").outboxOwner)
+        assertNotEquals(owner, current.copy(timUserId = "second").outboxOwner)
+        assertNotEquals(owner, current.copy(tenantKey = "other").outboxOwner)
+        assertNotEquals(owner, current.copy(sdkAppId = 999).outboxOwner)
+    }
+
     @Test fun repeatedUiReadsDoNotDecryptAgain() {
         var reads = 0
         val cache = XingDunUiSessionCache({ XingDunSessionReadStamp(1, 1) }) { reads++; session() }

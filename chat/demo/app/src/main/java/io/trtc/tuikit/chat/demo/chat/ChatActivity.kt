@@ -251,6 +251,8 @@ class ChatActivity : BaseActivity() {
     private var isPeerTyping = false
     private var latestChatTitle: String = ""
     private var peerPresence = io.trtc.tuikit.chat.uikit.components.presence.UserPresence.UNKNOWN
+    private var recoveryDialog: AlertDialog? = null
+    private var reviewGeneration = 0L
     private lateinit var conversationID: String
     private var messageFavoriteEnabled = false
     private var messagePinEnabled = false
@@ -1499,6 +1501,21 @@ class ChatActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        val generation = ++reviewGeneration
+        val queue = IMSendQueue.current
+        if (::conversationID.isInitialized) {
+            val chat = conversationID
+            queue?.reviewUnconfirmed(chat) { body, dismissReminder ->
+                if (generation != reviewGeneration || isFinishing || isDestroyed ||
+                    queue !== IMSendQueue.current || chat != conversationID) return@reviewUnconfirmed
+                recoveryDialog = AlertDialog.Builder(this)
+                    .setTitle(R.string.xingdun_outbox_review)
+                    .setMessage(getString(R.string.xingdun_outbox_explain, body))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.xingdun_outbox_dismiss) { _, _ -> dismissReminder() }
+                    .show().also { it.findViewById<android.widget.TextView>(android.R.id.message)?.setTextIsSelectable(true) }
+            }
+        }
         if (::conversationID.isInitialized) getUserID(conversationID)?.let { peer ->
             IMSendQueue.current?.enterPeer(conversationID)
             io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.observe(this, peer) {
@@ -1538,6 +1555,9 @@ class ChatActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        reviewGeneration++
+        recoveryDialog?.dismiss()
+        recoveryDialog = null
         if (::conversationID.isInitialized) IMSendQueue.current?.leavePeer(conversationID)
         if (trackingGroup) {
             trackingGroup = false

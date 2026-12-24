@@ -15,8 +15,14 @@ internal data class XingDunUiSession(
     val features: XingDunFeatures,
     val authenticationGeneration: Long,
     val tenantKey: String,
+    val outboxGeneration: String? = null,
 ) {
     fun conversationCacheKey(conversationID: String): String = "$tenantKey:$timUserId:$conversationID"
+
+    // A failover only changes the API route. A fresh login must never inherit pending sends.
+    val outboxOwner: String get() = com.google.gson.JsonArray().apply {
+        add(tenantKey); add(sdkAppId); add(timUserId); add(outboxGeneration ?: "legacy")
+    }.toString()
 
     val scopeKey: String get() = "$apiBaseUrl|$companyId|$timUserId|$authenticationGeneration"
     // Preserve the durable message namespace exactly; this is not an authentication credential.
@@ -42,7 +48,7 @@ internal class XingDunUiSessionCache(
         val tenant = XingDunTenantBoundary.identity(session) ?: run { cached = null; return null }
         val display = XingDunUiSession(session.apiBaseUrl, session.companyId, session.companyCode,
             session.sdkAppId, session.timUserId, session.username, session.nickname, session.features,
-            snapshot.first.authenticationGeneration, tenant.key)
+            snapshot.first.authenticationGeneration, tenant.key, session.outboxGeneration)
         cached = snapshot.first to display
         return display.takeIf { stamp() == snapshot.first }
     }

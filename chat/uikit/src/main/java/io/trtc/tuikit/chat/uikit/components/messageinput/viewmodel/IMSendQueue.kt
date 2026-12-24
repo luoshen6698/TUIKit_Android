@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Main-thread, one instance per login. Each conversation waits for its previous SDK result. */
+/** Main-thread, one instance per login. SDK admissions are ordered and acknowledgements are bounded. */
 class IMSendQueue(
     parent: CoroutineScope,
     private val ready: () -> Boolean,
@@ -87,6 +87,21 @@ class IMSendQueue(
     }
     private val accountSlots = Semaphore(3)
     private val conversations = mutableMapOf<String, Conversation>()
+    internal val size get() = pending
+    internal var texts: PlainTextDelivery? = null
+        private set
+
+    fun enableTextRecovery(context: android.content.Context, namespace: String, currentLogin: () -> Boolean,
+                           failure: () -> Unit) {
+        check(texts == null)
+        texts = PlainTextDelivery(scope, this, TextOutbox(context, namespace),
+            { lifetime.isActive && current === this && currentLogin() }, failure)
+    }
+
+    fun reviewUnconfirmed(conversation: String, show: (String, () -> Unit) -> Unit) {
+        texts?.review(conversation, show)
+    }
+
     private var pending = 0
     private var waitingNotified = false
 

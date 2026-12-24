@@ -602,6 +602,7 @@ object XingDunSessionManager {
         }
         require(response.accessToken.isNotBlank()) { message(R.string.xingdun_error_credential_missing) }
         return XingDunStoredSession(
+            outboxGeneration = java.util.UUID.randomUUID().toString(),
             accessToken = response.accessToken,
             tokenType = response.tokenType?.takeIf(String::isNotBlank) ?: "Bearer",
             accessExpiresAtMillis = now + accessExpiresIn * 1000L,

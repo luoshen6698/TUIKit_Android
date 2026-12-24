@@ -423,7 +423,8 @@ data class XingDunStoredSession(
     val nickname: String,
     val push: XingDunPushConfiguration = XingDunPushConfiguration(),
     val features: XingDunFeatures = XingDunFeatures(),
-    val privacy: XingDunPrivacy = XingDunPrivacy()
+    val privacy: XingDunPrivacy = XingDunPrivacy(),
+    val outboxGeneration: String? = null
 )
 
 class XingDunApiException(

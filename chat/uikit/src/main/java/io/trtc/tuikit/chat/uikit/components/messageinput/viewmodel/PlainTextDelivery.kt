@@ -1,0 +1,121 @@
+package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
+
+import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.atomicxcore.api.message.MessageInputStore
+import io.trtc.tuikit.atomicxcore.api.message.SendMessagePayload
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Owned by one login. Serialize persistence, including startup recovery, not network replies. */
+internal class PlainTextDelivery(
+    private val scope: CoroutineScope,
+    private val queue: IMSendQueue,
+    private val journal: TextJournal,
+    private val current: () -> Boolean,
+    private val reportFailure: () -> Unit,
+    private val deliver: (SavedText, CompletionHandler) -> Unit = { item, callback ->
+        MessageInputStore.create(item.conversation).sendMessage(
+            SendMessagePayload.TextSendMessagePayload(item.text), item.option, callback)
+    }
+) {
+    private val writes = Mutex()
+    private val active = mutableSetOf<String>()
+    private var saving = 0
+
+    init {
+        scope.coroutineContext[Job]!!.invokeOnCompletion { journal.close() }
+        scope.launch {
+            writes.withLock {
+                try {
+                    journal.pending().flowOn(Dispatchers.IO).collect { item ->
+                        if (current()) dispatch(item, null, null)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { if (current()) reportFailure() }
+            }
+        }
+    }
+
+    fun enqueue(item: SavedText, callback: CompletionHandler, saved: () -> Unit,
+                send: (CompletionHandler) -> Unit): Boolean {
+        if (!current() || saving + queue.size >= 100) {
+            callback.onFailure(-1, "Send unavailable")
+            return false
+        }
+        saving++
+        scope.launch {
+            try {
+                writes.withLock {
+                    if (!current()) return@withLock
+                    withContext(Dispatchers.IO) { journal.save(item) }
+                    if (!current()) return@withLock
+                    dispatch(item, callback, send)
+                    saved()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (current()) callback.onFailure(-1, "Outbox unavailable") }
+            finally { saving-- }
+        }
+        return true
+    }
+
+    private fun dispatch(item: SavedText, callback: CompletionHandler?, send: ((CompletionHandler) -> Unit)?) {
+        if (!active.add(item.id)) return
+        var claimed = false
+        val completion = object : CompletionHandler {
+            private fun finish(success: Boolean) {
+                scope.launch {
+                    try { withContext(Dispatchers.IO) { journal.finish(item.id, success) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { if (current()) reportFailure() }
+                    finally { active.remove(item.id) }
+                }
+            }
+            override fun onSuccess() {
+                finish(true)
+                callback?.onSuccess()
+            }
+            override fun onFailure(code: Int, desc: String) {
+                finish(false)
+                if (current()) callback?.onFailure(code, desc) ?: reportFailure()
+            }
+        }
+        // On recovery check current permissions again, without a foreground grant.
+        queue.submit(item.conversation, completion, textOnly = callback != null) { handler ->
+            if (!current()) return@submit handler.onFailure(-1, "Session changed")
+            if (!claimed) {
+                claimed = try { journal.claim(item.id) } catch (_: Exception) { false }
+                if (!claimed) return@submit handler.onFailure(-1, "Outbox unavailable")
+            }
+            if (send != null) send(handler) else deliver(item, handler)
+        }
+    }
+
+    fun review(conversation: String, show: (String, () -> Unit) -> Unit) {
+        scope.launch {
+            try {
+                val items = writes.withLock { withContext(Dispatchers.IO) { journal.review(conversation) } }
+                if (!current()) return@launch
+                val rows = items.filterNot { it.id in active }
+                if (rows.isEmpty()) return@launch
+                show(rows.joinToString("\n\n") { it.text }) {
+                    scope.launch dismiss@{
+                        if (!current()) return@dismiss
+                        try { withContext(Dispatchers.IO) { rows.forEach { journal.finish(it.id, true) } } }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { if (current()) reportFailure() }
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (current()) reportFailure() }
+        }
+    }
+}
