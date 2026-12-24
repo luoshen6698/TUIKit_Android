@@ -2,6 +2,7 @@ package io.trtc.tuikit.chat.demo.xingdun.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -29,6 +30,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -98,9 +100,9 @@ class XingDunApiClient(
     private val directoryClient = httpClient.newBuilder()
         .followRedirects(false).followSslRedirects(false)
         .callTimeout(3, TimeUnit.SECONDS).build()
-    private val gatewayProbe = directoryClient.newBuilder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS).build()
+    private val tenantProbe = directoryClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(TENANT_PROBE_MS, TimeUnit.MILLISECONDS).build()
     private val chatRoutes = XingDunChatRoutes()
     private val groupDeleteHttpClient = XingDunGroupDeleteRequestPolicy.client(httpClient)
     private val passwordResetTransport = XingDunPasswordResetTransport(httpClient)
@@ -150,15 +152,14 @@ class XingDunApiClient(
         return result
     }
 
-    private suspend fun readDirectory(request: Request): XingDunBootstrapConfiguration =
-        executeOnce(request, XingDunBootstrapConfiguration::class.java, directoryClient.newCall(request))
-
-    internal suspend fun authenticationBaseUrl(primary: String, enterprise: XingDunBootstrapConfiguration): String {
-        return authenticationBase(primary, enterprise) { request ->
-            if (request.url.host == GW_158) {
-                executeOnce(request, XingDunBootstrapConfiguration::class.java, gatewayProbe.newCall(request))
-            } else readDirectory(request)
-        }
+    internal suspend fun authenticationBaseUrl(
+        primary: String, enterprise: XingDunBootstrapConfiguration, excludingHost: String? = null
+    ): String {
+        return withTimeoutOrNull(TENANT_PROBE_MS) {
+            authenticationBase(primary, enterprise, excludingHost) { request ->
+                executeOnce(request, XingDunBootstrapConfiguration::class.java, tenantProbe.newCall(request))
+            }
+        } ?: throw SocketTimeoutException("Tenant probe deadline")
     }
 
     suspend fun login(
@@ -409,15 +410,20 @@ class XingDunApiClient(
             initialRequest = { attempt(request, session) },
             replayRequest = { refreshed ->
                 val replayed = replayRequest(request, refreshed)
-                attempt(replayed, refreshed)
+                if (safeChatRead || peerCheck != null) {
+                    // The first call may have reached the server before a later 401.
+                    // Use the renewed login's bound route and never request a second lease.
+                    val read = XingDunChatRoutes.retryRead(replayed, refreshed.apiBaseUrl.toHttpUrl(), peerCheck, gson)
+                    readChat(read, responseType, refreshed, null)
+                } else attempt(replayed, refreshed)
             },
         )
     }
 
     private suspend fun <T> readChat(request: Request, type: Type, session: XingDunStoredSession, peerCheck: Map<*, *>?): T {
         val base = session.apiBaseUrl.toHttpUrl()
-        val revision = sessionStore.currentReadRevision()
-        if (revision == null || !base.isHttps || base.port != 443 || request.url.host != base.host ||
+        val revision = sessionStore.currentReadRevision() ?: throw IOException("Session changing")
+        if (!base.isHttps || base.port != 443 || request.url.host != base.host ||
             !request.url.encodedPath.startsWith(base.encodedPath.trimEnd('/') + "/message/")) {
             return executeGroupDeletionOnce(request, type)
         }
@@ -429,6 +435,7 @@ class XingDunApiClient(
                 val bound = sessionStore.loadDisplayBoundSession()
                 if (bound?.accessToken != session.accessToken || bound.timUserId != session.timUserId ||
                     bound.sdkAppId != session.sdkAppId || bound.companyCode != session.companyCode ||
+                    bound.companyId != session.companyId || bound.outboxGeneration != session.outboxGeneration ||
                     bound.apiBaseUrl.toHttpUrl() != base) null
                 else sessionStore.loadEnterprise()
             } ?: throw IOException("Session changed")
@@ -444,18 +451,20 @@ class XingDunApiClient(
                 if (XingDunChatRoutes.useBoundPeerRoute(request, base, candidates)) return base.host
                 return authenticationBaseUrl(primary, enterprise).toHttpUrl().host
             }
-            val other = candidates.firstOrNull { it.host != failed } ?: throw IOException("No alternate route")
-            verifyEnterpriseRoute(primary, other, enterprise, ::readDirectory)
-            return other.host
+            // Race only anonymous tenant probes. The authenticated read still
+            // runs once on the winner, even if several alternates respond.
+            return authenticationBaseUrl(primary, enterprise, failed).toHttpUrl().host
         }
         return chatRoutes.read(scope, current, verify = { selectHost(it) }, select = { selectHost(null) },
-            singleUsePeerCheck = peerCheck == null && request.url.encodedPath.endsWith("/message/c2cPeerState")
+            singleUsePeerCheck = peerCheck == null && request.url.encodedPath.endsWith("/message/c2cPeerState"),
+            requestingPeerWindow = peerCheck != null
         ) { host, budget ->
             if (!current()) throw IOException("Session changed")
-            val routed = request.newBuilder().url(request.url.newBuilder().host(host).build())
-            if (!first && peerCheck != null) routed.post(gson.toJson(peerCheck).toRequestBody(JSON_MEDIA_TYPE))
+            val target = base.newBuilder().host(host).build()
+            val routed = if (first) request.newBuilder().url(request.url.newBuilder().host(host).build()).build()
+                else XingDunChatRoutes.retryRead(request, target, peerCheck, gson)
             first = false
-            executeGroupDeletionOnce(routed.build(), type, budget)
+            executeGroupDeletionOnce(routed, type, budget)
         }
     }
 

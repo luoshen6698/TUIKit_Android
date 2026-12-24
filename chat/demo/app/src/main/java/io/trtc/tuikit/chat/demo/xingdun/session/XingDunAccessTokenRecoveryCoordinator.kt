@@ -14,7 +14,7 @@ internal class XingDunAccessTokenRecoveryCoordinator(
         val current = loadCurrentSession() ?: return null
         if (!sameIdentity(current, rejectedSession)) return null
         if (current.accessToken != rejectedSession.accessToken) return current
-        refreshCurrentSession(current)
+        refreshCurrentSession(current)?.takeIf { sameIdentity(it, rejectedSession) }
     }
 
     companion object {
@@ -22,6 +22,7 @@ internal class XingDunAccessTokenRecoveryCoordinator(
             first.sdkAppId == second.sdkAppId &&
                 first.timUserId == second.timUserId &&
                 first.companyCode.equals(second.companyCode, ignoreCase = true) &&
-                first.companyId == second.companyId
+                first.companyId == second.companyId &&
+                first.outboxGeneration == second.outboxGeneration
     }
 }

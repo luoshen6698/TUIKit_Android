@@ -40,6 +40,20 @@ class XingDunAccessTokenRecoveryCoordinatorTest {
     }
 
     @Test
+    fun refreshFollowsTheSameLoginAcrossRoutesButNotANewLoginForTheSameUser() = runBlocking {
+        val rejected = session("old").copy(outboxGeneration = "first")
+        val renewed = rejected.copy(accessToken = "new", apiBaseUrl = "https://backup.example.com/prod/im/v1")
+        val replacement = renewed.copy(outboxGeneration = "second")
+        var current = renewed
+        val coordinator = XingDunAccessTokenRecoveryCoordinator({ current }, { replacement })
+        assertEquals(renewed, coordinator.recover(rejected))
+        current = replacement
+        assertNull(coordinator.recover(rejected))
+        current = rejected
+        assertNull(coordinator.recover(rejected))
+    }
+
+    @Test
     fun staleRequestCannotRecoverWithAnotherAccountSession() = runBlocking {
         val rejected = session("old-access", userId = "user-a")
         val current = session("new-access", userId = "user-b")

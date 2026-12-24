@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -12,6 +14,47 @@ import javax.net.ssl.SSLHandshakeException
 
 class XingDunChatRoutesTest {
     private val scope = XingDunChatRoutes.Scope(API_158.toHttpUrl(), "158158", 1, "qa", 1)
+
+    @Test fun recoveryExcludesTheFailedHostAndVerifiesEachTenantBeforeOneRetry() = runBlocking {
+        for (code in listOf("xc2026", "xyf01", "xyf888", "XT8899", "666888", "158158")) {
+            val path = if (code == "xyf01") "/xyf01/prod/im/v1" else "/prod/im/v1"
+            val primary = if (code == "158158") API_158 else "https://api.example.com$path"
+            val config = XingDunBootstrapConfiguration(configured = true, companyCode = code,
+                backupDomains = listOf("https://slow.example.com", "https://ok.example.com"))
+            val current = scope.copy(base = primary.toHttpUrl(), company = code)
+            val probes = mutableListOf<String>()
+            val reads = mutableListOf<String>()
+            val expected = if (code == "158158") GW_158 else "ok.example.com"
+            val host = withTimeout(2000) {
+                XingDunChatRoutes().read(current, { true }, { failed ->
+                    authenticationBase(primary, config, failed) { probe ->
+                        assertNull(probe.header("Authorization"))
+                        assertNotEquals(failed, probe.url.host)
+                        assertEquals(code, probe.url.queryParameter("company_code"))
+                        assertEquals("$path/config/bootstrap", probe.url.encodedPath)
+                        probes.add(probe.url.host)
+                        if (probe.url.host != expected) awaitCancellation()
+                        config
+                    }.toHttpUrl().host
+                }, singleUsePeerCheck = true) { target, _ ->
+                    reads.add(target)
+                    if (target == current.base.host) throw SocketTimeoutException()
+                    target
+                }
+            }
+            assertEquals(expected, host)
+            assertTrue(expected in probes)
+            assertEquals(listOf(current.base.host, expected), reads)
+        }
+    }
+
+    @Test fun neverTrustTheLastRemainingHostWithoutCheckingItsCompany() = runBlocking {
+        val company = XingDunBootstrapConfiguration(configured = true, companyCode = "158158")
+        val error = runCatching {
+            authenticationBase(API_158, company, scope.base.host) { company.copy(companyCode = "other") }
+        }.exceptionOrNull()
+        assertTrue(error is java.io.IOException)
+    }
 
     @Test fun peerCheckReusesOnlyTheCurrentBoundOrigin() {
         val base = scope.base
@@ -78,6 +121,34 @@ class XingDunChatRoutesTest {
         assertEquals(fields, XingDunChatRoutes.peerCheck(peer, fields + mapOf("send_window" to 1, "revoke_version" to 1)))
         assertNull(XingDunChatRoutes.peerCheck(peer, fields))
         assertTrue(XingDunGroupDeleteRequestPolicy.protect(peer, oneShotRead = true).body!!.isOneShot())
+    }
+
+    @Test fun refreshAndFailoverKeepPeerIdentityButNeverRequestAnotherWindow() {
+        val fields = mapOf("peer_user_id" to "qa", "reason_version" to 1, "send_window" to 1, "revoke_version" to 1)
+        val gson = Gson()
+        val original = Request.Builder().url("$API_158/message/c2cPeerState")
+            .post(gson.toJson(fields).toRequestBody()).build()
+        val singleUse = XingDunChatRoutes.peerCheck(original, fields)!!
+        val retry = XingDunChatRoutes.retryRead(original, scope.base.newBuilder().host(GW_158).build(), singleUse, gson)
+        assertEquals(GW_158, retry.url.host)
+        assertEquals(original.url.encodedPath, retry.url.encodedPath)
+        val payload = okio.Buffer().apply { retry.body!!.writeTo(this) }.readUtf8()
+        assertEquals(gson.toJsonTree(mapOf("peer_user_id" to "qa", "reason_version" to 1)), JsonParser.parseString(payload))
+        assertTrue(runCatching { XingDunChatRoutes.retryRead(original, scope.base, fields, gson) }.isFailure)
+    }
+
+    @Test fun slowAnonymousVerificationLeavesTimeForOneSingleUseReadAfterALeaseTimeout() = runBlocking {
+        val budgets = mutableListOf<Long>()
+        val answer = XingDunChatRoutes().read(scope, { true }, verify = {
+            delay(8_100)
+            GW_158
+        }, requestingPeerWindow = true) { host, budget ->
+            budgets.add(budget)
+            if (host == scope.base.host) throw SocketTimeoutException()
+            host
+        }
+        assertEquals(GW_158, answer)
+        assertEquals(listOf(3_000L, 8_000L), budgets)
     }
 
     @Test fun oneProbeForBurstAndRecoverAfterCooldown() = runBlocking {

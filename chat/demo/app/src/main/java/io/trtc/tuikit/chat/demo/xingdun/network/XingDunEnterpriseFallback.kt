@@ -29,6 +29,8 @@ private val publicOrigin = Regex("https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])
 
 internal const val API_158 = "https://api.xyf158158.bid/prod/im/v1"
 internal const val GW_158 = "gw.xyf158158.bid"
+// One race of public tenant probes, independent of the global directory timeout.
+internal const val TENANT_PROBE_MS = 10_000L
 
 // Both names may share CDN edges. Prefer a different address from the primary's
 // last connection attempt, without ever adding addresses outside gateway DNS.
@@ -140,11 +142,15 @@ internal suspend fun <T> fetchEnterprise(
 // Probe only public tenant metadata. Never retry an uncertain credential, registration or SMS write.
 internal suspend fun authenticationBase(
     primary: String, enterprise: XingDunBootstrapConfiguration,
+    excludingHost: String? = null,
     read: suspend (Request) -> XingDunBootstrapConfiguration
 ): String {
     if (primary == API_158 && enterprise.companyCode != "158158") throw IOException("Enterprise route mismatch")
-    val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
-    if (routes.size == 1) return primary
+    val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains).filterNot { it.host == excludingHost }
+    if (routes.isEmpty()) throw IOException("No alternate route")
+    // A lone *alternate* still requires verification. Only the original
+    // directory-provided primary can use the initial single-route shortcut.
+    if (excludingHost == null && routes.size == 1) return primary
     return coroutineScope {
         // endpointCandidates bounds this race to the configured HTTPS origins.
         val results = Channel<Result<HttpUrl>>(routes.size)

@@ -1,10 +1,12 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
+import com.google.gson.Gson
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.EOFException
 import java.io.InterruptedIOException
 import java.net.SocketException
@@ -16,7 +18,8 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
     data class Scope(val base: HttpUrl, val company: String, val sdk: Int, val user: String, val revision: Long)
     private data class Choice(val scope: Scope, val host: String, val at: Long)
     @Volatile private var preferred: Choice? = null
-    private val probes = XingDunRequestCoalescer<Pair<Scope, String>, String>()
+    // A shorter background deletion deadline must not cancel the peer's probe.
+    private val probes = XingDunRequestCoalescer<Triple<Scope, String, Boolean>, String>()
 
     companion object {
         fun useBoundPeerRoute(request: Request, base: HttpUrl, candidates: List<HttpUrl>): Boolean =
@@ -35,6 +38,18 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
             return body.filterKeys { it != "send_window" && it != "revoke_version" }
         }
 
+        fun retryRead(request: Request, base: HttpUrl, singleUseBody: Map<*, *>?, gson: Gson): Request {
+            require(XingDunGroupDeleteRequestPolicy.isRead(request) && base.isHttps && base.port == 443 &&
+                request.url.isHttps && request.url.port == 443 &&
+                request.url.encodedPath.startsWith(base.encodedPath.trimEnd('/') + "/message/"))
+            val builder = request.newBuilder().url(request.url.newBuilder().host(base.host).build())
+            if (singleUseBody != null) {
+                require(safe(request, singleUseBody))
+                builder.post(gson.toJson(singleUseBody).toRequestBody(request.body?.contentType()))
+            }
+            return builder.build()
+        }
+
         fun transient(error: Exception): Boolean = when (error) {
             is XingDunApiException -> error.businessCode == null && error.reason == null &&
                 error.httpStatus in setOf(408, 502, 503, 504)
@@ -47,18 +62,23 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
         scope: Scope, current: () -> Boolean, verify: suspend (String) -> String,
         select: (suspend () -> String)? = null,
         singleUsePeerCheck: Boolean = false,
+        requestingPeerWindow: Boolean = false,
         send: suspend (String, Long) -> T
     ): T {
         val base = scope.base.host
         // A single-use permission read issues no grant. On a cold connection TLS and
         // the response may together exceed three seconds, especially after a handover.
         // Keep the short deadlines for lease requests and all other chat operations.
+        val peer = singleUsePeerCheck || requestingPeerWindow
         val firstBudget = if (singleUsePeerCheck) 8_000L else 3_000L
-        val alternateBudget = if (singleUsePeerCheck) 8_000L else 5_000L
-        val outcome = withTimeoutOrNull(if (singleUsePeerCheck) 19_000L else 8_000L) {
+        val alternateBudget = if (peer) 8_000L else 5_000L
+        // The alternate peer read never asks for a lease. Reserve its whole
+        // budget even when both the first read and the anonymous probe are slow.
+        val deadline = if (peer) firstBudget + TENANT_PROBE_MS + alternateBudget else 8_000L
+        val outcome = withTimeoutOrNull(deadline) {
             val cached = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }
             val first = cached?.host ?: if (select == null) base else try {
-                probes.run(scope to "") {
+                probes.run(Triple(scope, "", peer)) {
                     val selected = select()
                     if (!current()) throw java.io.IOException("Session changed")
                     preferred = Choice(scope, selected, clock())
@@ -79,17 +99,18 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
                 if (!transient(e) || !current()) throw e
                 if (preferred?.scope == scope && preferred?.host == first) preferred = null
                 val other = try {
-                    probes.run(scope to first) { verify(first) }
+                    probes.run(Triple(scope, first, peer)) { verify(first) }
                 } catch (failure: XingDunApiException) {
                     // An anonymous bootstrap denial cannot invalidate a signed-in account.
                     throw java.io.IOException("Alternate unavailable", failure)
                 }
                 currentCoroutineContext().ensureActive()
                 if (first == other || !current()) throw e
-                val result = send(other, alternateBudget)
+                val result = withTimeoutOrNull(alternateBudget) { Result.success(send(other, alternateBudget)) }
+                    ?: throw SocketTimeoutException("Chat alternate route deadline")
                 if (!current()) throw java.io.IOException("Session changed")
                 preferred = Choice(scope, other, clock())
-                Result.success(result)
+                result
             }
         } ?: throw SocketTimeoutException("Chat read deadline")
         return outcome.getOrThrow()
