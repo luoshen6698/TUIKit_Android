@@ -17,6 +17,14 @@ internal data class XingDunUiSession(
     val tenantKey: String,
     val outboxGeneration: String? = null,
 ) {
+    // Only compare already tenant-bound snapshots. A verified API failover changes the
+    // endpoint, not the login that owns the SDK listener and the pending messages.
+    fun sameIMLogin(current: XingDunUiSession): Boolean =
+        authenticationGeneration == current.authenticationGeneration && tenantKey == current.tenantKey &&
+            companyId == current.companyId && companyCode.equals(current.companyCode, ignoreCase = true) &&
+            sdkAppId == current.sdkAppId && timUserId == current.timUserId &&
+            outboxGeneration == current.outboxGeneration
+
     fun conversationCacheKey(conversationID: String): String = "$tenantKey:$timUserId:$conversationID"
 
     // A failover only changes the API route. A fresh login must never inherit pending sends.

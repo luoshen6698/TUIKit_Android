@@ -24,6 +24,18 @@ class XingDunUiSessionCacheTest {
         assertNotEquals(owner, current.copy(sdkAppId = 999).outboxOwner)
     }
 
+    @Test fun transportOwnerFollowsVerifiedRoutesButNeverAnotherLogin() {
+        val primary = XingDunUiSessionCache({ XingDunSessionReadStamp(1, 7) }) { session() }.current()!!
+        val backup = primary.copy(apiBaseUrl = "https://backup.test/api")
+        assertTrue(primary.sameIMLogin(backup))
+        assertTrue(backup.sameIMLogin(primary))
+        listOf(backup.copy(authenticationGeneration = 8), backup.copy(tenantKey = "other"),
+            backup.copy(companyCode = "other"), backup.copy(companyId = 2), backup.copy(sdkAppId = 999),
+            backup.copy(timUserId = "other"), backup.copy(outboxGeneration = "other")).forEach {
+            assertFalse(primary.sameIMLogin(it))
+        }
+    }
+
     @Test fun repeatedUiReadsDoNotDecryptAgain() {
         var reads = 0
         val cache = XingDunUiSessionCache({ XingDunSessionReadStamp(1, 1) }) { reads++; session() }

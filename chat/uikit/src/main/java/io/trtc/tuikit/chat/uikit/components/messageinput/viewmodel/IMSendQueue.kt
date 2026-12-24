@@ -17,7 +17,9 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -44,8 +46,11 @@ class IMSendQueue(
     class Proof(val id: String, val key: String) {
         init { require(id.matches(Regex("[a-f0-9]{32}")) && key.matches(Regex("[a-f0-9]{64}"))) }
     }
+    // Only a failed read may defer its notice for one retry. A denial is always final.
     data class PeerCheck(val reason: String?, val windowMillis: Long? = null, val reasonShown: Boolean = false,
-                         val proof: Proof? = null)
+                         val proof: Proof? = null, val transientNotice: (() -> Unit)? = null) {
+        init { require(transientNotice == null || (reason != null && !reasonShown && proof == null && windowMillis == null)) }
+    }
 
     companion object {
         private val inactive = Regex("1:(?:0|[1-9][0-9]{0,19}):(?:unavailable|deactivated)")
@@ -80,6 +85,7 @@ class IMSendQueue(
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime)
     private val changes = MutableStateFlow(0L)
+    private var reconnectRevision = 0L
     private class Conversation {
         val submission = Mutex()
         val slots = Semaphore(2)
@@ -107,7 +113,9 @@ class IMSendQueue(
 
     // A legacy response covers only the text tasks waiting when that request started.
     private data class TextBatch(val lastTicket: Long, val checkedAt: Long)
-    private data class TextTicket(val number: Long, val revision: Long)
+    private data class TextTicket(val number: Long, val revision: Long?) {
+        fun withoutGrant() = copy(revision = null)
+    }
     private class Window(val conversation: String, val started: Long, val duration: Long, val proof: Proof?) {
         fun valid(now: Long) = now - started in 0L until duration
         var inFlight = 0
@@ -211,7 +219,7 @@ class IMSendQueue(
         batches.clear()
     }
 
-    private suspend fun checkPeer(conversation: String, textTicket: TextTicket?): PeerCheck {
+    private suspend fun checkPeer(conversation: String, textTicket: TextTicket?, sending: Boolean = false): PeerCheck {
         if (cancelled(conversation, textTicket)) return PeerCheck("")
         val continuous = textTicket != null && textTicket.revision == peerRevision
         val request = textRestriction?.takeIf { continuous && foregroundPeer == conversation && eligiblePeer(conversation) }
@@ -226,11 +234,15 @@ class IMSendQueue(
         }
         batches.remove(conversation)
         while (lifetime.isActive) {
+            // A reconnect can invalidate the authorization while the HTTP read is in flight.
+            if (sending) awaitReady()
+            if (cancelled(conversation, textTicket)) return PeerCheck("")
             val revision = peerRevision
             val last = ticket
             val leaseCheck = request?.takeIf { textTicket?.revision == revision }
             val start = if (leaseCheck != null) elapsedMillis() else 0L
             val result = leaseCheck?.invoke(conversation) ?: restriction(conversation)
+            if (!sending && lifetime.isActive) result.transientNotice?.invoke()
             if (result.reason != null) return result
             if (!lifetime.isActive) return PeerCheck("")
             val duration = result.windowMillis
@@ -254,7 +266,7 @@ class IMSendQueue(
                 window = grant
             } else if (cancelled(conversation, textTicket)) return PeerCheck("")
             else if (revision != peerRevision) continue
-            else if (textTicket?.revision == revision && textTicket.number < last) {
+            else if (textTicket != null && textTicket.revision == revision && textTicket.number < last) {
                 batches[conversation] = TextBatch(last, System.nanoTime())
             }
             return result
@@ -302,10 +314,14 @@ class IMSendQueue(
         return "" // Caller presents its localized session-change error.
     }
 
-    suspend fun checkRestriction(conversation: String): String? {
+    suspend fun checkRestriction(conversation: String): String? = checkRestriction(conversation, sending = false)
+
+    private suspend fun checkRestriction(conversation: String, sending: Boolean): String? {
         if (conversation.startsWith("c2c_")) return watching(listOf(conversation)) { checkPeer(conversation, null).reason }
         if (!conversation.startsWith("group_")) return null
         while (true) {
+            if (sending) awaitReady()
+            val connection = reconnectRevision
             val version = groupVersions[conversation]
             val grant = ordinaryGrant?.takeIf { (id, time) ->
                 conversation == id && System.nanoTime() - time in 0L until 5_000_000_000L
@@ -313,12 +329,15 @@ class IMSendQueue(
             if (grant != null) {
                 // A prior group-level grant never grants an individual permission to speak.
                 val reason = cachedGroupMemberRestriction(conversation)
+                if (reason != null) {
+                    if (ordinaryGrant === grant) ordinaryGrant = null
+                    return reason
+                }
                 if (version != groupVersions[conversation] || ordinaryGrant !== grant) continue
-                if (reason != null) ordinaryGrant = null
-                return reason
+                return null
             }
             val result = groupRestriction(conversation)
-            if (version == groupVersions[conversation]) return result
+            if (result != null || (version == groupVersions[conversation] && connection == reconnectRevision)) return result
         }
     }
 
@@ -330,8 +349,18 @@ class IMSendQueue(
         changes.value++
     }
     fun resume() {
+        reconnectRevision++
         invalidatePeers()
         wakeWaitingSends()
+    }
+    private suspend fun awaitReady() {
+        currentCoroutineContext().ensureActive()
+        if (ready()) return
+        if (!waitingNotified) {
+            waitingNotified = true
+            onWaiting()
+        }
+        changes.first { ready() }
     }
     fun close() {
         lifetime.cancel()
@@ -357,6 +386,7 @@ class IMSendQueue(
             return false
         }
         val queued = System.nanoTime()
+        val queuedConnection = reconnectRevision
         val textTicket = if (textOnly && conversation.startsWith("c2c_") && ready())
             TextTicket(++ticket, peerRevision) else null
         val lane = conversations.getOrPut(conversation) { Conversation() }
@@ -378,16 +408,10 @@ class IMSendQueue(
                 try {
                     lane.slots.withPermit {
                         accountSlots.withPermit {
-                            changes.first {
-                                val canSend = ready()
-                                if (!canSend && !waitingNotified) {
-                                    waitingNotified = true
-                                    onWaiting()
-                                }
-                                canSend
-                            }
+                            awaitReady()
                             timing("queue", System.nanoTime() - queued)
-                            val first = attempt(conversation, send, textTicket, ::releaseSubmission) { lastSubmission = it }
+                            val first = attempt(conversation, send, textTicket, ::releaseSubmission,
+                                queuedConnection) { lastSubmission = it }
                             if (first.code in AUTH_FAILURES) {
                                 val revision = changes.value
                                 recover(first.code)
@@ -395,7 +419,8 @@ class IMSendQueue(
                                 if (first.code != KICKED) {
                                     changes.first { it != revision && ready() }
                                     if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
-                                    val retry = attempt(conversation, send) { lastSubmission = it }
+                                    // Keep the cancellation ticket but never reuse or issue a grant on replay.
+                                    val retry = attempt(conversation, send, textTicket?.withoutGrant()) { lastSubmission = it }
                                     if (retry.code in AUTH_FAILURES) recover(retry.code)
                                     return@withTimeoutOrNull retry
                                 }
@@ -435,27 +460,69 @@ class IMSendQueue(
     }
 
     private suspend fun attempt(conversation: String, send: (CompletionHandler) -> Unit, textTicket: TextTicket? = null,
-                                submitted: () -> Unit = {}, observe: (CompletableDeferred<Result>) -> Unit): Result {
-        val start = System.nanoTime()
-        var revision: Long
-        val check = try {
-            val decision = if (conversation.startsWith("c2c_")) checkPeer(conversation, textTicket)
-                else PeerCheck(checkRestriction(conversation))
-            revision = peerRevision
-            decision
-        } finally {
-            timing("preflight", System.nanoTime() - start)
+                                submitted: () -> Unit = {}, queuedConnection: Long = reconnectRevision,
+                                observe: (CompletableDeferred<Result>) -> Unit): Result {
+        // A preflight may be interrupted before the SDK call. Keep the original
+        // admission order and timeout, and never reuse or request a grant on retry.
+        var readRetries = 0
+        var retriedHandover = false
+        var authorization = textTicket
+        while (true) {
+            val connection = reconnectRevision
+            val start = System.nanoTime()
+            var revision: Long
+            val check = try {
+                val decision = if (conversation.startsWith("c2c_")) checkPeer(conversation, authorization, sending = true)
+                    else PeerCheck(checkRestriction(conversation, sending = true))
+                revision = peerRevision
+                decision
+            } finally {
+                timing("preflight", System.nanoTime() - start)
+            }
+            if (check.reason != null && check.transientNotice == null) return Result(-1, check.reason, check.reasonShown)
+            if (!lifetime.isActive || cancelled(conversation, textTicket)) return Result(-1, "Session unavailable")
+            if (check.transientNotice != null) {
+                currentCoroutineContext().ensureActive()
+                // One interrupted read may wait for the new transport. For delayed
+                // connectivity after a handover, allow one extra backed-off read.
+                // Only read-only checks are repeated, within the original send timeout.
+                val interrupted = !ready() || connection != reconnectRevision
+                val recovering = retriedHandover || queuedConnection != reconnectRevision
+                when {
+                    interrupted && !retriedHandover -> retriedHandover = true
+                    readRetries == 0 -> {
+                        readRetries++
+                        delay(500)
+                    }
+                    recovering && readRetries == 1 -> {
+                        readRetries++
+                        delay(2_000)
+                    }
+                    else -> {
+                        check.transientNotice.invoke()
+                        return Result(-1, check.reason.orEmpty(), reasonShown = true)
+                    }
+                }
+                authorization = textTicket?.withoutGrant()
+                awaitReady()
+                continue
+            }
+            if (ready()) {
+                if (conversation.startsWith("c2c_") && revision != peerRevision) return Result(-1, "Session unavailable")
+                break
+            }
+            invalidatePeers()
+            ordinaryGrant = null
+            awaitReady()
         }
-        if (check.reason != null) return Result(-1, check.reason, check.reasonShown)
-        if (!lifetime.isActive || !ready()) return Result(-1, "Session unavailable")
         val grant = window?.takeIf { it.conversation == conversation }
         if (conversation.startsWith("c2c_")) {
-            if (revision != peerRevision) return Result(-1, "Session unavailable")
             if (grant != null && (!eligiblePeer(conversation) || !grant.valid(elapsedMillis()) || grant.revoked) ||
                 cancelled(conversation, textTicket)) {
                 return Result(-1, "Authorization expired")
             }
         }
+        currentCoroutineContext().ensureActive()
         val sdkStarted = System.nanoTime()
         val reply = CompletableDeferred<Result>()
         observe(reply)

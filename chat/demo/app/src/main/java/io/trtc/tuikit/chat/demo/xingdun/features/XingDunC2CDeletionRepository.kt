@@ -3,8 +3,11 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonArray
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunChatRoutes
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantBoundary
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,31 +31,54 @@ internal object XingDunC2CDeletionRepository {
     }
 
     suspend fun sendRestriction(context: Context, conversations: List<String>, requestWindow: Boolean = false): IMSendQueue.PeerCheck {
-        val owner = XingDunSessionManager.currentUiSession()
+        fun unavailable() = IMSendQueue.PeerCheck(context.getString(io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable))
+        val owner = XingDunSessionManager.currentUiSession() ?: return unavailable()
+        fun checkOwner() {
+            val current = checkNotNull(XingDunSessionManager.currentUiSession())
+            check(owner.sameIMLogin(current))
+            if (owner.apiBaseUrl != current.apiBaseUrl) throw IOException("Tenant route changed")
+        }
         val result = try {
-            checkNotNull(owner)
             withContext(Dispatchers.IO) {
                 val ids = conversations.map { requireNotNull(XingDunC2CDeletionPolicy.peer(it, owner.timUserId)) }
                 val session = XingDunSessionManager.currentSession() ?: error("Missing session")
-                check(owner == XingDunSessionManager.currentUiSession() && session.timUserId == owner.timUserId &&
-                    session.sdkAppId == owner.sdkAppId && session.companyCode == owner.companyCode)
+                checkOwner()
+                check(session.timUserId == owner.timUserId && session.sdkAppId == owner.sdkAppId &&
+                    session.companyCode == owner.companyCode && session.companyId == owner.companyId &&
+                    session.outboxGeneration == owner.outboxGeneration)
+                if (session.apiBaseUrl != owner.apiBaseUrl) throw IOException("Tenant route changed")
                 val read: suspend (Map<String, Any>) -> JsonObject = { body ->
-                    check(owner == XingDunSessionManager.currentUiSession())
+                    checkOwner()
                     XingDunSessionManager.apiClient().post(session, "message/c2cPeerState", body + ("reason_version" to 1), JsonObject::class.java)
                 }
                 if (requestWindow) XingDunForwardPeerState.single(ids.single(), true, read)
                 else XingDunForwardPeerState.Peer(XingDunForwardPeerState.check(ids, read))
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: java.io.IOException) { XingDunForwardPeerState.Peer("network") }
-        catch (error: io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException) {
-            if (error.httpStatus in listOf(502, 503, 504)) XingDunForwardPeerState.Peer("network") else null
+        catch (error: Exception) {
+            // Never retry a business denial, Retry-After, or a TLS/protocol failure.
+            val transient = XingDunChatRoutes.transient(error) ||
+                (error.javaClass == IOException::class.java && error.cause == null)
+            when {
+                transient -> XingDunForwardPeerState.Peer("temporary")
+                error is IOException || error is XingDunApiException && error.httpStatus in listOf(502, 503, 504) ->
+                    XingDunForwardPeerState.Peer("network")
+                else -> null
+            }
         }
-        catch (_: Exception) { null }
-        if (owner == null || owner != XingDunSessionManager.currentUiSession()) {
-            return IMSendQueue.PeerCheck(context.getString(io.trtc.tuikit.chat.app.R.string.xd_peer_unavailable))
+        val current = XingDunSessionManager.currentUiSession() ?: return unavailable()
+        if (!owner.sameIMLogin(current)) return unavailable()
+        val changedRoute = owner.apiBaseUrl != current.apiBaseUrl
+        if (result?.state == "active" && !changedRoute) {
+            return IMSendQueue.PeerCheck(null, result.windowMillis, proof = result.proof)
         }
-        if (result?.state == "active") return IMSendQueue.PeerCheck(null, result.windowMillis, proof = result.proof)
+        if (result?.state == "temporary" || (result?.state == "active" && changedRoute)) {
+            val reason = context.getString(io.trtc.tuikit.chat.app.R.string.xingdun_network_error)
+            if (conversations.size == 1) return IMSendQueue.PeerCheck(reason, transientNotice = {
+                android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
+            })
+            return IMSendQueue.PeerCheck(reason)
+        }
         val reason = context.getString(when (result?.state) {
             "deactivated" -> io.trtc.tuikit.chat.app.R.string.xd_peer_deactivated
             "recipient_rejected" -> io.trtc.tuikit.chat.uikit.R.string.message_input_peer_rejected

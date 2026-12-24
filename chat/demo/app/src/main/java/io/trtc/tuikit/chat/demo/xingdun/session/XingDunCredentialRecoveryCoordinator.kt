@@ -63,6 +63,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private lateinit var appContext: Context
     private var foreground = false
+    private var installedSigExpiry: Long? = null
     private var scheduledRefreshJob: Job? = null
     private var recoveryJob: Job? = null
 
@@ -74,13 +75,14 @@ internal object XingDunCredentialRecoveryCoordinator {
     private var health = XingDunIMConnectionHealth()
     private var transportRetry: Job? = null
     private var watchdog: Job? = null
+    private var transportProbe: Job? = null
+    private var networkLost = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private fun ownsSession(): Boolean {
         val expected = owner ?: return false
         val current = XingDunSessionManager.currentUiSession() ?: return false
-        return current.scopeKey == expected.scopeKey && current.tenantKey == expected.tenantKey &&
-            current.sdkAppId == expected.sdkAppId
+        return expected.sameIMLogin(current)
     }
 
     private fun nativeReady(): Boolean {
@@ -100,7 +102,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private fun checkConnection(): Boolean {
         if (gate.current() != XingDunCredentialRecoveryState.NORMAL || !ownsSession()) return false
-        if (!nativeReady() && !health.disconnected) disconnected()
+        if ((networkLost || !nativeReady()) && !health.disconnected) disconnected()
         if (!health.disconnected) mutableConnection.value = XingDunIMConnection.ONLINE
         return !health.disconnected
     }
@@ -116,31 +118,52 @@ internal object XingDunCredentialRecoveryCoordinator {
         watchdog = scope.launch {
             while (foreground) {
                 delay(30_000)
-                if (checkConnection()) IMSendQueue.current?.wakeWaitingSends()
+                if (checkConnection()) {
+                    IMSendQueue.current?.wakeWaitingSends()
+                    if (scheduledRefreshJob?.isActive != true) scheduleProactiveRefresh()
+                } else scheduleTransportRetry()
             }
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        networkLost = manager.activeNetwork == null
+        val tracker = DefaultNetworkTracker<Network>()
+        manager.activeNetwork?.let { tracker.available(it) }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) {
                 val sender = this
-                scope.launch { if (networkCallback === sender) IMSendQueue.current?.invalidatePeers() }
+                scope.launch {
+                    if (networkCallback !== sender || !tracker.lost(network)) return@launch
+                    networkLost = true
+                    transportProbe?.cancel()
+                    disconnected()
+                }
             }
 
             override fun onAvailable(network: Network) {
                 val sender = this
                 scope.launch {
                     if (networkCallback !== sender || !foreground) return@launch
-                    if (checkConnection()) IMSendQueue.current?.resume()
-                    else if (health.disconnected && ownsSession()) beginRefresh(TRANSPORT_DISCONNECTED)
+                    networkLost = false
+                    if (tracker.available(network)) {
+                        transportProbe?.cancel()
+                        disconnected(connecting = true)
+                    }
+                    if (!checkConnection()) recoverTransport()
                 }
             }
         }
         networkCallback = callback
-        runCatching { manager.registerDefaultNetworkCallback(callback) }.onFailure { networkCallback = null }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }.onFailure {
+            networkCallback = null
+            networkLost = false
+        }
     }
 
     private fun stopWatchdog() {
+        networkLost = false
+        transportProbe?.cancel()
+        transportProbe = null
         watchdog?.cancel()
         watchdog = null
         networkCallback?.let { callback ->
@@ -187,7 +210,9 @@ internal object XingDunCredentialRecoveryCoordinator {
                 val (stamp, session) = XingDunSessionManager.readMessageSessionSnapshot() ?: return@withContext
                 if (stamp.authenticationGeneration != expected.authenticationGeneration ||
                     session.timUserId != expected.timUserId || session.sdkAppId != expected.sdkAppId ||
-                    session.companyCode != expected.companyCode || session.apiBaseUrl != expected.apiBaseUrl ||
+                    !session.companyCode.equals(expected.companyCode, ignoreCase = true) ||
+                    session.companyId != expected.companyId || session.outboxGeneration != expected.outboxGeneration ||
+                    XingDunTenantBoundary.identity(session)?.key != expected.tenantKey ||
                     XingDunSessionManager.currentMessageReadStamp() != stamp) return@withContext
                 XingDunSessionManager.apiClient().post<com.google.gson.JsonObject>(session, "message/c2cRevokeAck",
                     mapOf("grant_id" to proof.id, "grant_key" to proof.key), com.google.gson.JsonObject::class.java)
@@ -200,18 +225,38 @@ internal object XingDunCredentialRecoveryCoordinator {
     private suspend fun groupSendRestriction(conversation: String, cachedGroup: Boolean): String? {
         val id = conversation.removePrefix("group_")
         val before = XingDunSessionManager.currentUiSession()
-        val reason = try {
-            check(before != null && ownsSession())
+        val revision = health.revision
+        val unavailable = R.string.xingdun_group_sending_permission_unavailable
+        suspend fun read(): Int? {
+            check(before != null && ownsSession() && before.sameIMLogin(checkNotNull(XingDunSessionManager.currentUiSession())))
             val restriction = if (cachedGroup) {
                 val until = XingDunGroupRuntime.currentUserMuteUntil(id)
                 R.string.xingdun_group_personally_muted.takeIf { until > XingDunGroupRuntime.serverSeconds() }
             } else {
                 XingDunGroupRuntime.load(id).sendRestrictionAt(XingDunGroupRuntime.serverSeconds())
             }
-            check(ownsSession() && before.scopeKey == XingDunSessionManager.currentUiSession()?.scopeKey)
-            restriction
-        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (_: Exception) { R.string.xingdun_group_sending_permission_unavailable }
+            check(ownsSession() && before.sameIMLogin(checkNotNull(XingDunSessionManager.currentUiSession())))
+            return restriction
+        }
+        val reason = try {
+            read()
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            // A handover invalidates the SDK member snapshot. Only retry the read,
+            // never retry a mute decision or assume a failed check grants access.
+            val current = XingDunSessionManager.currentUiSession()
+            if (before == null || current == null || !before.sameIMLogin(current) ||
+                !canRetryGroupRead(error, revision != health.revision || before.apiBaseUrl != current.apiBaseUrl)) {
+                unavailable
+            } else {
+                try {
+                    if (!checkConnection()) withTimeoutOrNull(10_000L) { connection.first { it == XingDunIMConnection.ONLINE } }
+                    else delay(500)
+                    if (checkConnection()) read() else unavailable
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { unavailable }
+            }
+        }
         return reason?.let { appContext.getString(it) }
     }
 
@@ -269,11 +314,8 @@ internal object XingDunCredentialRecoveryCoordinator {
             }
 
             private fun update(connected: Boolean, connecting: Boolean = false) = dispatch {
-                if (connected && health.connected(nativeReady())) {
-                    cancelTransportRetry()
-                    mutableConnection.value = XingDunIMConnection.ONLINE
-                    IMSendQueue.current?.resume()
-                    if (scheduledRefreshJob == null) scheduleProactiveRefresh()
+                if (connected && !networkLost && health.connected(nativeReady())) {
+                    if (gate.current() == XingDunCredentialRecoveryState.NORMAL) resumeTransport()
                 } else if (!connected || !health.needsLogin) {
                     disconnected(connecting = connecting)
                 }
@@ -283,22 +325,51 @@ internal object XingDunCredentialRecoveryCoordinator {
         V2TIMManager.getInstance().addIMSDKListener(listener)
     }
 
+    private fun resumeTransport() {
+        cancelTransportRetry()
+        mutableConnection.value = XingDunIMConnection.ONLINE
+        IMSendQueue.current?.resume()
+        if (scheduledRefreshJob?.isActive != true) scheduleProactiveRefresh()
+    }
+
+    private fun recoverTransport() {
+        if (transportProbe?.isActive == true || !health.disconnected || !foreground || networkLost ||
+            !ownsSession() || gate.current() != XingDunCredentialRecoveryState.NORMAL) return
+        val expected = owner ?: return
+        val connectionHealth = health
+        val manager = appContext.getSystemService(ConnectivityManager::class.java)
+        fun current() = foreground && owner === expected && connectionHealth === health && ownsSession() &&
+            !networkLost && manager?.activeNetwork != null && gate.current() == XingDunCredentialRecoveryState.NORMAL
+        transportProbe = scope.launch {
+            val action = connectionHealth.verifyTransport(current = ::current, usable = {
+                val session = XingDunSessionManager.currentSession()
+                val now = System.currentTimeMillis()
+                session != null && nativeReady() && session.accessExpiresAtMillis > now &&
+                    !XingDunCredentialRefreshPolicy.shouldRefresh(
+                        XingDunCredentialRefreshPolicy.effectiveExpiry(installedSigExpiry, session.userSigExpiresAtMillis), now
+                    )
+            }, probe = { querySelfOnline(expected.timUserId) })
+            when (action) {
+                TransportAction.RESUME -> resumeTransport()
+                TransportAction.REFRESH -> beginRefresh(TRANSPORT_DISCONNECTED)
+                TransportAction.IGNORE -> Unit
+            }
+        }
+    }
+
     private fun scheduleTransportRetry() {
-        if (!foreground || !health.disconnected || transportRetry?.isActive == true) return
+        if (!foreground || owner == null || !health.disconnected || transportRetry?.isActive == true) return
         transportRetry = scope.launch {
             retryDisconnectedTransport(
                 disconnected = { foreground && health.disconnected && owner != null },
-                attempt = {
-                    val online = appContext.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
-                    if (online && ownsSession() && gate.current() == XingDunCredentialRecoveryState.NORMAL) {
-                        beginRefresh(TRANSPORT_DISCONNECTED)
-                    }
-                },
+                attempt = ::recoverTransport,
             )
         }
     }
 
     private fun cancelTransportRetry() {
+        transportProbe?.cancel()
+        transportProbe = null
         transportRetry?.cancel()
         transportRetry = null
     }
@@ -309,6 +380,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         cancelTransportRetry()
         stopWatchdog()
         owner = null
+        installedSigExpiry = null
         mutableConnection.value = XingDunIMConnection.OFFLINE
         IMSendQueue.current?.close()
         loginListener?.let { LoginStore.shared.removeLoginListener(it) }
@@ -357,7 +429,9 @@ internal object XingDunCredentialRecoveryCoordinator {
         observeTransport()
         startWatchdog()
         checkConnection()
-        recordAuthenticatedWakeupSession(XingDunSessionManager.currentSession())
+        val authenticated = XingDunSessionManager.currentSession()
+        installedSigExpiry = authenticated?.userSigExpiresAtMillis
+        recordAuthenticatedWakeupSession(authenticated)
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         scheduleProactiveRefresh()
     }
@@ -437,6 +511,11 @@ internal object XingDunCredentialRecoveryCoordinator {
     private fun beginRefresh(reason: String) {
         if (!::appContext.isInitialized || XingDunTenantSessionCoordinator.isLeaving()) return
         if (reason != "push_wakeup" && !ownsSession()) return
+        if (reason == TRANSPORT_DISCONNECTED && !health.disconnected) return
+        if (networkLost && owner != null) {
+            if (!health.disconnected) disconnected()
+            return
+        }
         val ticket = gate.tryBeginRefresh() ?: return
         authenticatedWakeupSessionGate.clear()
         scheduledRefreshJob?.cancel()
@@ -501,11 +580,17 @@ internal object XingDunCredentialRecoveryCoordinator {
             return RecoveryOutcome.Terminal(R.string.xingdun_error_company_mismatch)
         }
         if (owner == null) observeTransport()
-        val revision = health.revision
+        val confirming = health
+        val revision = confirming.revision
         val online = nativeReady() && (!health.disconnected || health.connectedSince(loginRevision) ||
             querySelfOnline(refreshed.timUserId))
-        if (!health.confirmLogin(revision, online, nativeReady())) {
-            disconnected(authentication = true)
+        if (confirming !== health || !ownsSession()) {
+            return RecoveryOutcome.Transient(IOException("IM login changed"))
+        }
+        if (!health.confirmLogin(revision, online, !networkLost && nativeReady(), loginRevision)) {
+            // A newer loss is authoritative. Never overwrite a newer rejection or
+            // convert a failed transport probe into a permanent credential failure.
+            if (!health.disconnected) disconnected()
             return RecoveryOutcome.Transient(IOException("IM login not confirmed"))
         }
         return RecoveryOutcome.Success(refreshed)
@@ -529,7 +614,7 @@ internal object XingDunCredentialRecoveryCoordinator {
 
     private suspend fun refreshCredentialWithFallback(): RefreshResult {
         return try {
-            // Renew the complete session, not just the one-hour UserSig. This also rolls
+            // Renew the complete session, not just UserSig. This also rolls
             // the refresh credential while active, without re-authenticating with a password.
             val session = XingDunSessionManager.restore(
                 preferCachedCredentials = false,
@@ -577,6 +662,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         cancelTransportRetry()
         startWatchdog()
         mutableConnection.value = XingDunIMConnection.ONLINE
+        installedSigExpiry = session.userSigExpiresAtMillis
         recordAuthenticatedWakeupSession(session)
         XingDunCallSessionInitializer.initialize(
             appContext,
@@ -589,7 +675,7 @@ internal object XingDunCredentialRecoveryCoordinator {
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         IMSendQueue.current?.resume()
         XingDunRouter.consumePendingRoute()
-        scheduleProactiveRefresh()
+        scheduleProactiveRefresh(afterRenewal = true)
     }
 
     private fun recordAuthenticatedWakeupSession(session: XingDunStoredSession?) {
@@ -606,10 +692,12 @@ internal object XingDunCredentialRecoveryCoordinator {
         if (!gate.completeRefresh(ticket)) return
         mutableState.value = XingDunCredentialRecoveryState.NORMAL
         if (!foreground) return
-        if (health.disconnected || !nativeReady()) {
+        if (networkLost || health.disconnected || !nativeReady()) {
             disconnected()
             return
         }
+        cancelTransportRetry()
+        mutableConnection.value = XingDunIMConnection.ONLINE
         IMSendQueue.current?.resume()
         scheduledRefreshJob = scope.launch {
             delay(TRANSIENT_RETRY_MILLIS)
@@ -619,20 +707,26 @@ internal object XingDunCredentialRecoveryCoordinator {
         }
     }
 
-    private fun scheduleProactiveRefresh() {
+    private fun scheduleProactiveRefresh(afterRenewal: Boolean = false) {
         scheduledRefreshJob?.cancel()
         scheduledRefreshJob = null
         if (!foreground || owner == null || health.disconnected || gate.current() != XingDunCredentialRecoveryState.NORMAL) return
         val session = XingDunSessionManager.currentSession() ?: return
         if (!isLoggedInto(session)) return
         val now = System.currentTimeMillis()
-        if (XingDunCredentialRefreshPolicy.shouldRefresh(session.userSigExpiresAtMillis, now)) {
+        val expiry = XingDunCredentialRefreshPolicy.effectiveExpiry(installedSigExpiry, session.userSigExpiresAtMillis)
+        val wait = XingDunCredentialRefreshPolicy.delayUntilRefresh(expiry, now)
+        if (wait == 0L && !afterRenewal) {
             beginRefresh("proactive_foreground")
             return
         }
+        val expected = owner
         scheduledRefreshJob = scope.launch {
-            delay(XingDunCredentialRefreshPolicy.delayUntilRefresh(session.userSigExpiresAtMillis, now))
-            if (foreground) beginRefresh("proactive_timer")
+            delay(if (wait > 0L) wait else TRANSIENT_RETRY_MILLIS)
+            if (!foreground || owner !== expected || !ownsSession()) return@launch
+            scheduledRefreshJob = null
+            // A concurrent business refresh can replace the credential while this timer sleeps.
+            scheduleProactiveRefresh()
         }
     }
 
@@ -674,3 +768,8 @@ internal suspend fun retryDisconnectedTransport(
         round = (round + 1).coerceAtMost(3)
     }
 }
+
+
+internal fun canRetryGroupRead(error: Exception, changed: Boolean): Boolean =
+    io.trtc.tuikit.chat.demo.xingdun.network.XingDunChatRoutes.transient(error) ||
+        (changed && error is IllegalStateException)

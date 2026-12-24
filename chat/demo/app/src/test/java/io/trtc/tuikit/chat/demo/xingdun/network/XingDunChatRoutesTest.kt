@@ -13,6 +13,19 @@ import javax.net.ssl.SSLHandshakeException
 class XingDunChatRoutesTest {
     private val scope = XingDunChatRoutes.Scope(API_158.toHttpUrl(), "158158", 1, "qa", 1)
 
+    @Test fun peerCheckReusesOnlyTheCurrentBoundOrigin() {
+        val base = scope.base
+        val other = base.newBuilder().host(GW_158).build()
+        fun usable(url: String, allowed: List<okhttp3.HttpUrl> = listOf(base, other)) =
+            XingDunChatRoutes.useBoundPeerRoute(Request.Builder().url(url).build(), base, allowed)
+        val path = "/message/c2cPeerState"
+        assertTrue(usable(API_158 + path))
+        assertFalse(usable(API_158 + path, listOf(other)))
+        assertFalse(usable(API_158.replace(base.host, GW_158) + path))
+        assertFalse(usable(API_158.replace("https://", "http://") + path))
+        assertFalse(usable(API_158 + "/message/groupDelete"))
+    }
+
     @Test fun fastestVerifiedRouteWinsOncePerSessionAndCancelsLoser() = runBlocking {
         var probes = 0
         var cancelled = 0
@@ -30,6 +43,19 @@ class XingDunChatRoutesTest {
         assertEquals(GW_158, query())
         assertEquals(2, probes)
         assertEquals(1, cancelled)
+    }
+
+    @Test fun slowSingleUsePermissionReadSurvivesTheOriginalThreeSecondDeadline() = runBlocking {
+        var calls = 0
+        val reply = XingDunChatRoutes().read(scope, { true }, { error("no replay") },
+            singleUsePeerCheck = true) { host, budget ->
+            calls++
+            assertEquals(8_000L, budget)
+            delay(3_200)
+            host
+        }
+        assertEquals(1, calls)
+        assertEquals(scope.base.host, reply)
     }
 
     @Test fun transientOnlyAndNoGrantReplay() {

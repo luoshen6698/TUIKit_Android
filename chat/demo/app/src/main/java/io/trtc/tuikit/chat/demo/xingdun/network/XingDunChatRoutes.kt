@@ -19,6 +19,11 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
     private val probes = XingDunRequestCoalescer<Pair<Scope, String>, String>()
 
     companion object {
+        fun useBoundPeerRoute(request: Request, base: HttpUrl, candidates: List<HttpUrl>): Boolean =
+            base.isHttps && base.port == 443 && base in candidates && request.url.isHttps &&
+                request.url.host == base.host && request.url.port == base.port &&
+                request.url.encodedPath == base.encodedPath.trimEnd('/') + "/message/c2cPeerState"
+
         fun safe(request: Request, body: Any): Boolean = XingDunGroupDeleteRequestPolicy.isRead(request) &&
             (!request.url.encodedPath.endsWith("/c2cPeerState") ||
                 (body is Map<*, *> && "send_window" !in body && "revoke_version" !in body))
@@ -41,10 +46,16 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
     suspend fun <T> read(
         scope: Scope, current: () -> Boolean, verify: suspend (String) -> String,
         select: (suspend () -> String)? = null,
+        singleUsePeerCheck: Boolean = false,
         send: suspend (String, Long) -> T
     ): T {
         val base = scope.base.host
-        val outcome = withTimeoutOrNull(8000) {
+        // A single-use permission read issues no grant. On a cold connection TLS and
+        // the response may together exceed three seconds, especially after a handover.
+        // Keep the short deadlines for lease requests and all other chat operations.
+        val firstBudget = if (singleUsePeerCheck) 8_000L else 3_000L
+        val alternateBudget = if (singleUsePeerCheck) 8_000L else 5_000L
+        val outcome = withTimeoutOrNull(if (singleUsePeerCheck) 19_000L else 8_000L) {
             val cached = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }
             val first = cached?.host ?: if (select == null) base else try {
                 probes.run(scope to "") {
@@ -59,7 +70,7 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
             if (!current()) throw java.io.IOException("Session changed")
             try {
                 // A blocking DNS resolver may outlive the OkHttp socket timeout.
-                val result = withTimeoutOrNull(3000) { Result.success(send(first, 3000)) }
+                val result = withTimeoutOrNull(firstBudget) { Result.success(send(first, firstBudget)) }
                     ?: throw SocketTimeoutException("Chat first route deadline")
                 if (!current()) throw java.io.IOException("Session changed")
                 result
@@ -75,7 +86,7 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
                 }
                 currentCoroutineContext().ensureActive()
                 if (first == other || !current()) throw e
-                val result = send(other, 5000)
+                val result = send(other, alternateBudget)
                 if (!current()) throw java.io.IOException("Session changed")
                 preferred = Choice(scope, other, clock())
                 Result.success(result)

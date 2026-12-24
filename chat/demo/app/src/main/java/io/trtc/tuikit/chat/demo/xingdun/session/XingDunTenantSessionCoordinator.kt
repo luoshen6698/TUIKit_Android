@@ -10,6 +10,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.qcloud.tuicore.TUILogin
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.login.LoginStore
+import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallSessionInitializer
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunForegroundNotificationManager
@@ -30,6 +31,12 @@ internal object XingDunTenantSessionCoordinator {
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val logoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val imLogin = XingDunIMLoginCoordinator(::currentIMLogin) { delay, timeout ->
+        val task = Runnable { timeout() }
+        val cancel = { mainHandler.removeCallbacks(task) }
+        mainHandler.postDelayed(task, delay)
+        cancel
+    }
     private val completions = mutableListOf<() -> Unit>()
     private var running = false
     private var clearEnterpriseRequested = false
@@ -64,6 +71,15 @@ internal object XingDunTenantSessionCoordinator {
 
     fun isLeaving(): Boolean = synchronized(lock) { running }
 
+    private fun currentIMLogin(): XingDunIMLoginCoordinator.Login? {
+        val (stamp, session) = readConsistentSessionSnapshot(
+            XingDunSessionManager::currentMessageReadStamp, XingDunSessionManager::currentSession,
+        ) ?: return null
+        val tenant = XingDunTenantBoundary.identity(session) ?: return null
+        return XingDunIMLoginCoordinator.Login(session.sdkAppId, session.timUserId, session.userSig,
+            tenant.key, stamp.authenticationGeneration, session.outboxGeneration)
+    }
+
     fun loginToIM(
         context: Context,
         sdkAppId: Int,
@@ -71,11 +87,30 @@ internal object XingDunTenantSessionCoordinator {
         userSig: String,
         callback: CompletionHandler,
     ) {
-        synchronized(lock) {
-            val previousAppId = LoginStore.shared.sdkAppID
-            // AtomicX logout keeps the native IM SDK initialized for the previous application.
-            if (previousAppId > 0 && previousAppId != sdkAppId) TUILogin.unInit()
-            LoginStore.shared.login(context, sdkAppId, userId, userSig, callback)
+        val generation = XingDunSessionManager.currentMessageReadStamp()?.authenticationGeneration
+        logoutScope.launch {
+            val ticket = imLogin.begin(sdkAppId, userId, userSig, generation) { error ->
+                if (error == null) callback.onSuccess()
+                else callback.onFailure(error.code, error.description.ifBlank {
+                    appContext.getString(R.string.xingdun_im_connection_failed)
+                })
+            } ?: return@launch
+            try {
+                val previousAppId = LoginStore.shared.sdkAppID
+                // AtomicX logout keeps the native IM SDK initialized for the previous application.
+                if (previousAppId > 0 && previousAppId != sdkAppId) TUILogin.unInit()
+                LoginStore.shared.login(context, sdkAppId, userId, userSig, object : CompletionHandler {
+                    override fun onSuccess() {
+                        logoutScope.launch { imLogin.finish(ticket, null) }
+                    }
+
+                    override fun onFailure(code: Int, desc: String) {
+                        logoutScope.launch { imLogin.finish(ticket, XingDunIMLoginCoordinator.Failure(code, desc)) }
+                    }
+                })
+            } catch (_: RuntimeException) {
+                imLogin.finish(ticket, XingDunIMLoginCoordinator.Failure())
+            }
         }
     }
 
@@ -112,6 +147,7 @@ internal object XingDunTenantSessionCoordinator {
             }
         }
         if (!shouldStart) return
+        logoutScope.launch { imLogin.cancel() }
         io.trtc.tuikit.chat.uikit.components.presence.UserPresenceStore.reset()
         io.trtc.tuikit.chat.uikit.pages.ChatPageView.resetTransientState()
 

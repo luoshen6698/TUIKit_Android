@@ -79,6 +79,27 @@ class PlainTextDeliveryTest {
         assertTrue(journal.claimed.isEmpty())
     }
 
+    @Test fun losingLoginBeforeOrDuringSaveReleasesComposerWithoutSending() = scenario {
+        for (afterSave in listOf(false, true)) {
+            val journal = Journal()
+            val queue = IMSendQueue(this, { true }, {})
+            var owner = true
+            val delivery = PlainTextDelivery(this, queue, journal, { owner && journal.saved.isEmpty() }, { fail() })
+            val released = CompletableDeferred<Unit>()
+            val callback = Callback()
+            assertTrue(delivery.enqueue(row("a"), callback, { fail() }, savingFinished = {
+                assertTrue(released.complete(Unit))
+            }) { fail() })
+            if (!afterSave) owner = false
+            released.await()
+            assertFalse(callback.result.isCompleted)
+            assertEquals(afterSave, "a" in journal.saved)
+            assertEquals(if (afterSave) false else null, journal.done["a"])
+            assertTrue(journal.claimed.isEmpty())
+            assertEquals(0, queue.size)
+        }
+    }
+
     @Test fun recoveredTextChecksPermissionEvenWithoutForegroundGrant() = scenario {
         val journal = Journal(listOf(row("a")))
         val queue = IMSendQueue(this, { true }, {}, restriction = { IMSendQueue.PeerCheck("blocked") })

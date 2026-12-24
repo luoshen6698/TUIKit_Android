@@ -579,6 +579,155 @@ class IMSendQueueTest {
         } finally { queue.close() }
     }
 
+    @Test fun connectionLostDuringPermissionCheckRevalidatesBeforeFirstSubmission() = runBlocking {
+        for (chat in listOf("c2c_peer", "group_team")) for (denyAfterReconnect in listOf(false, true)) {
+            var online = true
+            var checks = 0
+            var sent = 0
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val waiting = CompletableDeferred<Unit>()
+            suspend fun checkPermission(): String? {
+                assertTrue(online)
+                if (++checks == 1) {
+                    entered.complete(Unit)
+                    release.await()
+                    return null
+                }
+                return "denied".takeIf { denyAfterReconnect }
+            }
+            val queue = IMSendQueue(this, { online }, {}, onWaiting = { waiting.complete(Unit) },
+                restriction = { IMSendQueue.PeerCheck(checkPermission()) }, groupRestriction = { checkPermission() })
+            val callback = Callback()
+            try {
+                queue.submit(chat, callback, true) { sent++; it.onSuccess() }
+                withTimeout(1500) { entered.await() }
+                online = false
+                queue.invalidatePeers()
+                release.complete(Unit)
+                withTimeout(1500) { waiting.await() }
+                assertEquals(1, checks)
+                assertTrue(callback.results.isEmpty())
+                assertEquals(0, sent)
+                online = true
+                repeat(3) { queue.resume() }
+                withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+                assertEquals(2, checks)
+                assertEquals(if (denyAfterReconnect) 0 else 1, sent)
+                assertEquals(listOf(if (denyAfterReconnect) -1 else 0), callback.results)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun interruptedPeerReadWaitsForLoginAndRetriesWithoutRequestingAnotherGrant() = runBlocking {
+        for (revoked in listOf(false, true)) {
+            var online = true
+            var grants = 0
+            var reads = 0
+            var sent = 0
+            val waiting = CompletableDeferred<Unit>()
+            val callback = Callback()
+            val queue = IMSendQueue(this, { online }, {}, onWaiting = { waiting.complete(Unit) },
+                elapsedMillis = { 1L }, eligiblePeer = { true }, textRestriction = {
+                    grants++
+                    online = false
+                    IMSendQueue.PeerCheck("network", transientNotice = { error("premature notice") })
+                }, restriction = { reads++; IMSendQueue.PeerCheck(null) })
+            try {
+                queue.enterPeer("c2c_qa")
+                queue.submit("c2c_qa", callback, true) { sent++; it.onSuccess() }
+                withTimeout(1500) { waiting.await() }
+                assertTrue(callback.results.isEmpty())
+                assertEquals(0, reads)
+                if (revoked) queue.peerProfileChanged("qa", "1:1:deactivated")
+                online = true
+                repeat(3) { queue.resume() }
+                withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+                assertEquals(1, grants)
+                assertEquals(if (revoked) 0 else 1, reads)
+                assertEquals(reads, sent)
+                assertEquals(listOf(if (revoked) -1 else 0), callback.results)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun handoverWaitsForPermissionServiceAndStopsAfterBoundedReads() = runBlocking {
+        for (availableAt in listOf(3, 4, 5)) {
+            val recover = availableAt <= 4
+            var online = true
+            val interrupted = CompletableDeferred<Unit>()
+            val callback = Callback()
+            var checks = 0
+            var sent = 0
+            var notices = 0
+            val queue = IMSendQueue(this, { online }, {}, restriction = {
+                if (++checks == 1) {
+                    online = false
+                    interrupted.complete(Unit)
+                }
+                if (checks == availableAt) IMSendQueue.PeerCheck(null)
+                else IMSendQueue.PeerCheck("timeout", transientNotice = { notices++ })
+            })
+            try {
+                queue.submit("c2c_qa", callback, true) { sent++; it.onSuccess() }
+                withTimeout(1500) { interrupted.await() }
+                assertEquals(0, sent)
+                online = true
+                queue.resume()
+                withTimeout(6000) { while (callback.results.isEmpty()) delay(5) }
+                assertEquals(minOf(4, availableAt), checks)
+                assertEquals(if (recover) 1 else 0, sent)
+                assertEquals(if (recover) 0 else 1, notices)
+                assertEquals(listOf(if (recover) 0 else -1), callback.results)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun transientPeerReadIsBoundedAndBusinessDenialsAreTerminal() = runBlocking {
+        for (second in listOf("active", "network", "denied", "timeout")) {
+            var reads = 0
+            var notices = 0
+            var sent = 0
+            val callback = Callback()
+            val queue = IMSendQueue(this, { true }, {}, timeoutMillis = if (second == "timeout") 100L else 2000L,
+                restriction = {
+                    if (++reads == 1 || second == "network")
+                        IMSendQueue.PeerCheck("network", transientNotice = { notices++ })
+                    else IMSendQueue.PeerCheck("blocked".takeIf { second == "denied" })
+                })
+            try {
+                queue.submit("c2c_qa", callback, true) { sent++; it.onSuccess() }
+                withTimeout(3000) { while (callback.results.isEmpty()) delay(5) }
+                assertEquals(if (second == "timeout") 1 else 2, reads)
+                assertEquals(if (second == "network") 1 else 0, notices)
+                assertEquals(if (second == "active") 1 else 0, sent)
+                assertEquals(listOf(if (second == "active") 0 else -1), callback.results)
+            } finally { queue.close() }
+        }
+    }
+
+    @Test fun deniedOrTimedOutPreflightIsNeverReplayedOnResume() = runBlocking {
+        for (denied in listOf(true, false)) {
+            var online = true
+            var checks = 0
+            val callback = Callback()
+            val queue = IMSendQueue(this, { online }, {}, timeoutMillis = 100, restriction = {
+                checks++
+                online = false
+                IMSendQueue.PeerCheck("denied".takeIf { denied })
+            })
+            try {
+                queue.submit("c2c_peer", callback, true) { error("no SDK submission") }
+                withTimeout(1500) { while (callback.results.isEmpty()) yield() }
+                online = true
+                queue.resume()
+                yield()
+                assertEquals(1, checks)
+                assertEquals(listOf(-1), callback.results)
+            } finally { queue.close() }
+        }
+    }
+
     @Test fun reconnectBurstIndependentAcknowledgements() = runBlocking {
         var online = false
         val queue = IMSendQueue(this, { online }, { error("unexpected renew") })

@@ -1,5 +1,10 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
+import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -259,5 +264,136 @@ class XingDunCredentialRecoveryStateTest {
         assertFalse(health.connectedSince(health.revision))
         health.lost()
         assertFalse(health.connectedSince(before))
+    }
+
+    @Test fun successfulTransportDuringLoginProbeWinsOverLateProbeTimeout() {
+        val health = XingDunIMConnectionHealth()
+        health.lost(authentication = true)
+        val probe = health.revision
+        assertFalse(health.connected(identityMatches = true))
+        assertTrue(health.confirmLogin(probe, online = false, identityMatches = true))
+        assertFalse(health.disconnected)
+        health.lost()
+        assertFalse(health.confirmLogin(probe, online = true, identityMatches = true))
+    }
+
+    @Test fun staleProbeNeverResolvesLaterCredentialRejectionEvenAfterConnect() {
+        val health = XingDunIMConnectionHealth()
+        health.lost()
+        val login = health.revision
+        health.lost(authentication = true)
+        health.connected(true)
+        assertFalse(health.confirmLogin(health.revision, true, true, login))
+        assertTrue(health.needsLogin)
+    }
+
+    @Test fun networkHandoverIgnoresLossOfOldNetworkAndDuplicates() {
+        val tracker = DefaultNetworkTracker<String>()
+        assertFalse(tracker.available("wifi"))
+        assertFalse(tracker.available("wifi"))
+        assertTrue(tracker.available("cell"))
+        assertFalse(tracker.lost("wifi"))
+        assertTrue(tracker.available("wifi"))
+        assertFalse(tracker.lost("cell"))
+        assertTrue(tracker.lost("wifi"))
+        assertFalse(tracker.lost("wifi"))
+        assertFalse(tracker.available("cell"))
+    }
+
+    @Test fun weakNetworkReconnectNeedsFreshProofAndDoesNotRotateValidCredential() = runBlocking {
+        val health = XingDunIMConnectionHealth()
+        var probes = 0
+        suspend fun check() = health.verifyTransport({ true }, { true }) {
+            probes++
+            kotlinx.coroutines.delay(20)
+            true
+        }
+        repeat(10) {
+            health.lost()
+            assertEquals(TransportAction.RESUME, check())
+            assertEquals(TransportAction.IGNORE, check())
+            assertFalse(health.disconnected)
+        }
+        assertEquals(10, probes)
+        health.lost()
+        assertEquals(TransportAction.REFRESH, health.verifyTransport({ true }, { true }) { false })
+        assertTrue(health.disconnected)
+        assertEquals(TransportAction.REFRESH, health.verifyTransport({ true }, { false }) { error("expired") })
+        health.lost(authentication = true)
+        assertEquals(TransportAction.REFRESH, health.verifyTransport({ true }, { true }) { error("rejected") })
+    }
+
+    @Test fun probeNeverResumesDepartedReplacedOrNewerDisconnectedSession() = runBlocking {
+        val health = XingDunIMConnectionHealth()
+        health.lost()
+        var owner = true
+        assertEquals(TransportAction.IGNORE, health.verifyTransport({ owner }, { true }) { owner = false; true })
+        assertEquals(TransportAction.IGNORE, health.verifyTransport({ true }, { true }) { health.lost(); true })
+        assertTrue(health.disconnected)
+        assertEquals(TransportAction.IGNORE, health.verifyTransport({ true }, { true }) { health.connected(true); false })
+        assertFalse(health.disconnected)
+        health.lost()
+        assertEquals(TransportAction.IGNORE, health.verifyTransport({ true }, { true }) { health.lost(true); true })
+        assertTrue(health.needsLogin)
+        assertTrue(health.disconnected)
+    }
+
+    @Test fun alternatingWifiAndCellularCallbacksResumeBothLanesExactlyOnce() = runBlocking {
+        val tracker = DefaultNetworkTracker<String>()
+        val link = XingDunIMConnectionHealth()
+        val submitted = mutableListOf<String>()
+        var completed = 0
+        val callback = object : CompletionHandler {
+            override fun onSuccess() { completed++ }
+            override fun onFailure(code: Int, desc: String) = error("Unexpected failure: $code")
+        }
+        val queue = IMSendQueue(this, { !link.disconnected }, { error("Unexpected login") },
+            elapsedMillis = { System.nanoTime() / 1_000_000L })
+        val expected = mutableListOf<String>()
+        tracker.available("wifi")
+        try {
+            repeat(12) { round ->
+                val from = if (round % 2 == 0) "wifi" else "cellular"
+                val to = if (from == "wifi") "cellular" else "wifi"
+                val lostFirst = round % 4 < 2
+                if (lostFirst) assertTrue(tracker.lost(from))
+                assertEquals(!lostFirst, tracker.available(to))
+                link.lost()
+                queue.invalidatePeers()
+                for (lane in listOf("c2c_peer", "group_test")) {
+                    val key = "$round-$lane"
+                    expected.add(key)
+                    queue.submit(lane, callback, textOnly = true) { submitted.add(key); it.onSuccess() }
+                }
+                yield()
+                assertEquals(2 * round, submitted.size)
+                assertFalse(tracker.lost(from))
+                assertFalse(tracker.available(to))
+                val action = link.verifyTransport({ true }, { true }) { delay(10); true }
+                assertEquals(TransportAction.RESUME, action)
+                queue.resume()
+                queue.wakeWaitingSends()
+                withTimeout(1500) { while (completed < expected.size) yield() }
+                assertEquals(expected.sorted(), submitted.sorted())
+            }
+        } finally { queue.close() }
+    }
+
+    @Test fun businessRefreshCannotPostponeInstalledSdkCredentialExpiry() {
+        val policy = XingDunCredentialRefreshPolicy
+        val now = 300_000_000L
+        val fresh = now + 86_400_000L
+        val old = now + policy.REFRESH_LEAD_TIME_MILLIS
+        assertEquals(0L, policy.delayUntilRefresh(policy.effectiveExpiry(old, fresh), now))
+        assertEquals(0L, policy.delayUntilRefresh(policy.effectiveExpiry(fresh, old), now))
+        assertEquals(86_100_000L, policy.delayUntilRefresh(policy.effectiveExpiry(fresh, fresh), now))
+    }
+
+    @Test fun groupRecoveryNeverTreatsDenialsOrSecurityFailuresAsNetworkLoss() {
+        assertTrue(canRetryGroupRead(java.net.SocketTimeoutException(), false))
+        assertTrue(canRetryGroupRead(IllegalStateException(), true))
+        assertFalse(canRetryGroupRead(IllegalStateException(), false))
+        assertFalse(canRetryGroupRead(javax.net.ssl.SSLHandshakeException(""), true))
+        assertFalse(canRetryGroupRead(io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException(403, 403, ""), true))
     }
 }

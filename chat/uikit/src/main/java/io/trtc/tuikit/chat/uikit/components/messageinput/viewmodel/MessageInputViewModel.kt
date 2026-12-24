@@ -85,7 +85,7 @@ class MessageInputViewModel(
 ) : ViewModel() {
 
     private val sendQueue = IMSendQueue.current
-    private var savingText: String? = null
+    private var savingText: SavedText? = null
     private var currentConversationTitle: String? = null
     private val attachmentFileResolver = MessageInputAttachmentFileResolver()
     private val audioTranscriber = AudioTranscriber()
@@ -348,15 +348,12 @@ class MessageInputViewModel(
         }
         val delivery = queue.texts
         if (delivery != null && directText && payload is SendMessagePayload.TextSendMessagePayload) {
-            if (savingText == payload.text) return false
-            savingText = payload.text
-            fun release() { if (savingText == payload.text) savingText = null }
-            return delivery.enqueue(SavedText(conversationID, payload.text, option), object : CompletionHandler by completion {
-                override fun onFailure(code: Int, desc: String) {
-                    release()
-                    completion.onFailure(code, desc)
-                }
-            }, { release(); saved?.invoke() }) {
+            if (savingText?.text == payload.text) return false
+            val item = SavedText(conversationID, payload.text, option)
+            savingText = item
+            return delivery.enqueue(item, completion, { saved?.invoke() }, savingFinished = {
+                if (savingText === item) savingText = null
+            }) {
                 messageInputStore.sendMessage(payload, option, timed(it))
             }
         }

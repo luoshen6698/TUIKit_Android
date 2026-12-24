@@ -428,7 +428,8 @@ class XingDunApiClient(
             val enterprise = withContext(Dispatchers.IO) {
                 val bound = sessionStore.loadDisplayBoundSession()
                 if (bound?.accessToken != session.accessToken || bound.timUserId != session.timUserId ||
-                    bound.sdkAppId != session.sdkAppId || bound.companyCode != session.companyCode) null
+                    bound.sdkAppId != session.sdkAppId || bound.companyCode != session.companyCode ||
+                    bound.apiBaseUrl.toHttpUrl() != base) null
                 else sessionStore.loadEnterprise()
             } ?: throw IOException("Session changed")
             val primary = enterprise.apiBaseUrl?.trim()?.takeIf(String::isNotEmpty)
@@ -436,12 +437,20 @@ class XingDunApiClient(
                 ?: BuildConfig.XINGDUN_API_BASE_URL
             val candidates = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
             if (base !in candidates || !current()) throw IOException("Tenant route changed")
-            if (failed == null) return authenticationBaseUrl(primary, enterprise).toHttpUrl().host
+            // The signed-in tenant already validated its current origin. Requiring a second
+            // public bootstrap before every cold peer check can consume the entire read budget.
+            // Switching origins still requires fresh, anonymous tenant verification below.
+            if (failed == null) {
+                if (XingDunChatRoutes.useBoundPeerRoute(request, base, candidates)) return base.host
+                return authenticationBaseUrl(primary, enterprise).toHttpUrl().host
+            }
             val other = candidates.firstOrNull { it.host != failed } ?: throw IOException("No alternate route")
             verifyEnterpriseRoute(primary, other, enterprise, ::readDirectory)
             return other.host
         }
-        return chatRoutes.read(scope, current, verify = { selectHost(it) }, select = { selectHost(null) }) { host, budget ->
+        return chatRoutes.read(scope, current, verify = { selectHost(it) }, select = { selectHost(null) },
+            singleUsePeerCheck = peerCheck == null && request.url.encodedPath.endsWith("/message/c2cPeerState")
+        ) { host, budget ->
             if (!current()) throw IOException("Session changed")
             val routed = request.newBuilder().url(request.url.newBuilder().host(host).build())
             if (!first && peerCheck != null) routed.post(gson.toJson(peerCheck).toRequestBody(JSON_MEDIA_TYPE))

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -37,6 +38,7 @@ internal class PlainTextDelivery(
                 try {
                     journal.pending().flowOn(Dispatchers.IO).collect { item ->
                         if (current()) dispatch(item, null, null)
+                        else withContext(Dispatchers.IO) { journal.finish(item.id, false) }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { if (current()) reportFailure() }
@@ -45,8 +47,10 @@ internal class PlainTextDelivery(
     }
 
     fun enqueue(item: SavedText, callback: CompletionHandler, saved: () -> Unit,
+                savingFinished: () -> Unit = {},
                 send: (CompletionHandler) -> Unit): Boolean {
         if (!current() || saving + queue.size >= 100) {
+            savingFinished()
             callback.onFailure(-1, "Send unavailable")
             return false
         }
@@ -55,14 +59,27 @@ internal class PlainTextDelivery(
             try {
                 writes.withLock {
                     if (!current()) return@withLock
-                    withContext(Dispatchers.IO) { journal.save(item) }
-                    if (!current()) return@withLock
-                    dispatch(item, callback, send)
+                    var persisted = false
+                    try {
+                        withContext(Dispatchers.IO) {
+                            journal.save(item)
+                            persisted = true
+                        }
+                        if (!current()) return@withLock
+                        dispatch(item, callback, send)
+                        persisted = false
+                    } finally {
+                        // Losing the login during the disk write must not leave a
+                        // replayable row while the text is still in the composer.
+                        if (persisted) withContext(NonCancellable + Dispatchers.IO) { journal.finish(item.id, false) }
+                    }
                     saved()
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (current()) callback.onFailure(-1, "Outbox unavailable") }
-            finally { saving-- }
+        }.invokeOnCompletion {
+            saving--
+            savingFinished()
         }
         return true
     }

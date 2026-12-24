@@ -73,6 +73,9 @@ internal class XingDunCredentialRecoveryGate {
 internal object XingDunCredentialRefreshPolicy {
     const val REFRESH_LEAD_TIME_MILLIS = 5 * 60 * 1000L
 
+    // A business HTTP refresh may have stored a newer signature without updating the SDK.
+    fun effectiveExpiry(installed: Long?, stored: Long): Long = minOf(installed ?: stored, stored)
+
     fun shouldRefresh(userSigExpiresAtMillis: Long, nowMillis: Long): Boolean =
         userSigExpiresAtMillis - nowMillis <= REFRESH_LEAD_TIME_MILLIS
 
@@ -129,13 +132,17 @@ internal class XingDunIMConnectionHealth {
     var disconnected = false
         private set
     private var connectedRevision = -1L
+    private var rejectedRevision = -1L
     var needsLogin = false
         private set
 
     fun lost(authentication: Boolean = false) {
         revision++
         disconnected = true
-        needsLogin = needsLogin || authentication
+        if (authentication) {
+            needsLogin = true
+            rejectedRevision = revision
+        }
     }
 
     fun connected(identityMatches: Boolean): Boolean {
@@ -148,10 +155,50 @@ internal class XingDunIMConnectionHealth {
     fun connectedSince(beforeLogin: Long): Boolean =
         connectedRevision > beforeLogin && connectedRevision == revision
 
-    fun confirmLogin(probeRevision: Long, online: Boolean, identityMatches: Boolean): Boolean {
-        if (revision != probeRevision || !online || !identityMatches) return false
+    // A probe may finish after onConnectSuccess. A later authentication rejection,
+    // identity change, or loss always invalidates a prior proof.
+    fun confirmLogin(probeRevision: Long, online: Boolean, identityMatches: Boolean,
+                     loginRevision: Long = probeRevision): Boolean {
+        if (!identityMatches || rejectedRevision > loginRevision) return false
+        if (!(revision == probeRevision && online) && !connectedSince(probeRevision)) return false
         needsLogin = false
         disconnected = false
+        return true
+    }
+
+    // The native login flag can stay true while the socket is down. Require a
+    // positive SDK response before waking the queue without a new login.
+    suspend fun verifyTransport(
+        current: () -> Boolean,
+        usable: () -> Boolean,
+        probe: suspend () -> Boolean,
+    ): TransportAction {
+        if (!current() || !disconnected) return TransportAction.IGNORE
+        if (needsLogin || !usable()) return TransportAction.REFRESH
+        val before = revision
+        val online = probe()
+        if (!current() || revision != before || !disconnected) return TransportAction.IGNORE
+        if (!online || needsLogin || !usable()) return TransportAction.REFRESH
+        disconnected = false
+        return TransportAction.RESUME
+    }
+}
+
+internal enum class TransportAction { IGNORE, RESUME, REFRESH }
+
+/** Ignore duplicate callbacks and a late loss for the old default network. */
+internal class DefaultNetworkTracker<N> {
+    private var active: N? = null
+
+    fun available(network: N): Boolean {
+        val switched = active != null && network != active
+        active = network
+        return switched
+    }
+
+    fun lost(network: N): Boolean {
+        if (active != network) return false
+        active = null
         return true
     }
 }
