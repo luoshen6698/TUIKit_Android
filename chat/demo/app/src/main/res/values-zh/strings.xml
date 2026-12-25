@@ -1211,7 +1211,9 @@
     <string name="xingdun_group_administrators_unsupported">当前群类型不支持管理员角色设置。</string>
     <string name="xingdun_group_administrator_add">添加管理员</string>
     <string name="xingdun_group_administrator_limit">%1$d/%2$d</string>
-    <string name="xingdun_group_administrator_search">搜索群成员</string>
+    <string name="xingdun_group_administrator_search">搜索账号、昵称或备注</string>
+    <string name="xingdun_group_administrator_contacts_loading">正在加载好友备注…</string>
+    <string name="xingdun_group_administrator_contacts_retry">好友备注加载失败，点击重试</string>
     <string name="xingdun_group_administrator_no_candidates">没有匹配的群成员</string>
     <string name="xingdun_group_administrator_recent">最近</string>
     <string name="xingdun_group_administrator_contacts">联系人</string>

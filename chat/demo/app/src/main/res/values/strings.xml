@@ -1220,7 +1220,9 @@
     <string name="xingdun_group_administrators_unsupported">This group type does not support administrator roles.</string>
     <string name="xingdun_group_administrator_add">Add Administrator</string>
     <string name="xingdun_group_administrator_limit">%1$d/%2$d</string>
-    <string name="xingdun_group_administrator_search">Search group members</string>
+    <string name="xingdun_group_administrator_search">Search by ID, nickname or remark</string>
+    <string name="xingdun_group_administrator_contacts_loading">Loading friend remarks…</string>
+    <string name="xingdun_group_administrator_contacts_retry">Couldn’t load friend remarks. Tap to retry.</string>
     <string name="xingdun_group_administrator_no_candidates">No matching group members</string>
     <string name="xingdun_group_administrator_recent">Recent</string>
     <string name="xingdun_group_administrator_contacts">Contacts</string>

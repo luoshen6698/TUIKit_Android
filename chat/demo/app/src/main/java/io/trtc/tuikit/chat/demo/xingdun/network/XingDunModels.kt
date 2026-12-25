@@ -328,6 +328,15 @@ data class XingDunGroupMember(
     val muteEndTime: String? = null,
     val muteUntil: Long = 0,
     val joinTime: String? = null,
+    val profileNickname: String? = null,
+)
+
+/** Only the current user's friend fields needed by the group administrator picker. */
+internal data class XingDunAdministratorContact(
+    val timUserId: String = "",
+    val nickname: String? = null,
+    val remark: String? = null,
+    val customId: String? = null,
 )
 
 data class XingDunLoginRequest(
