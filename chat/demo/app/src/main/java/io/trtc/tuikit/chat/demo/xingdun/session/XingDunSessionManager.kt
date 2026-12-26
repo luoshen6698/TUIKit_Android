@@ -10,6 +10,8 @@ import com.tencent.mmkv.MMKV
 import io.trtc.tuikit.chat.app.BuildConfig
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.xingdun.network.retainedSessionRoute
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunXyf01Routes
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import io.trtc.tuikit.chat.demo.xingdun.network.API_158
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAccountDeletionStatus
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiClient
@@ -241,7 +243,11 @@ object XingDunSessionManager {
             }
         }
         require(bootstrap.sdkAppId > 0) { message(R.string.xingdun_error_sdk_app_id) }
-        validateBaseUrl(resolveApiBaseUrl(bootstrap))
+        val primary = resolveApiBaseUrl(bootstrap)
+        validateBaseUrl(primary)
+        require(XingDunXyf01Routes.validPrimary(primary.toHttpUrl(), bootstrap)) {
+            message(R.string.xingdun_error_company_mismatch)
+        }
     }
 
     private fun storeEnterprise(bootstrap: XingDunBootstrapConfiguration) {
@@ -379,7 +385,13 @@ object XingDunSessionManager {
 
     suspend fun deletionStatus(deletionReceipt: String): XingDunAccountDeletionStatus {
         val bootstrap = currentEnterprise() ?: throw IllegalStateException(message(R.string.xingdun_enterprise_lookup_required))
-        return client.deletionStatus(resolveApiBaseUrl(bootstrap), deletionReceipt)
+        val primary = resolveApiBaseUrl(bootstrap)
+        require(XingDunXyf01Routes.validPrimary(primary.toHttpUrl(), bootstrap)) {
+            message(R.string.xingdun_error_company_mismatch)
+        }
+        val route = if (XingDunXyf01Routes.applies(bootstrap))
+            client.authenticationBaseUrl(primary, bootstrap) else primary
+        return client.deletionStatus(route, deletionReceipt)
     }
 
     suspend fun sendRegistrationCode(companyCode: String, phone: String): XingDunResetCodeResponse {
@@ -613,7 +625,7 @@ object XingDunSessionManager {
             companyName = response.company?.name?.takeIf(String::isNotBlank)
                 ?: bootstrap.company?.name?.takeIf(String::isNotBlank)
                 ?: companyCode,
-            apiBaseUrl = route,
+            apiBaseUrl = if (XingDunXyf01Routes.applies(bootstrap)) XingDunXyf01Routes.PRIMARY else route,
             sdkAppId = bootstrap.sdkAppId,
             timUserId = credential.userId,
             userSig = credential.userSig,

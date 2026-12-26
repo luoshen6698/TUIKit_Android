@@ -14,12 +14,12 @@ internal class XingDunPasswordResetTransport(private val base: OkHttpClient) {
         .readTimeout(40, TimeUnit.SECONDS).build()
 
     fun newCall(request: Request): Call {
-        if (request.method != "POST" || !listOf("/auth/login", "/auth/sendResetCode", "/auth/resetPassword", "/auth/sendPhoneCode",
+        if (!XingDunXyf01Routes.isTransport(request.url) && (request.method != "POST" || !listOf("/auth/login", "/auth/sendResetCode", "/auth/resetPassword", "/auth/sendPhoneCode",
                 "/auth/register", "/auth/registerByPhone", "/auth/sendBindCode", "/auth/bindPhone", "/auth/bindEmail",
                 "/team/create", "/team/create-retry", "/team/invite")
-                .any { request.url.encodedPath.endsWith(it) }) return base.newCall(request)
+                .any { request.url.encodedPath.endsWith(it) })) return base.newCall(request)
         val body = request.body ?: return singleAttempt.newCall(request)
-        val protected = request.newBuilder().post(object : RequestBody() {
+        val protected = request.newBuilder().method(request.method, object : RequestBody() {
             override fun contentType() = body.contentType()
             override fun contentLength() = body.contentLength()
             override fun isOneShot() = true

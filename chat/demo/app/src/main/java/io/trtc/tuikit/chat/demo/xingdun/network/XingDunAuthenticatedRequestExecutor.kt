@@ -1,6 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.network
 
-/** Runs one authenticated request, allowing exactly one credential recovery and replay after 401. */
+/** Runs one authenticated request, allowing one credential recovery and policy-approved replay after 401. */
 internal class XingDunAuthenticatedRequestExecutor {
     private var recoverSession: (suspend (XingDunStoredSession) -> XingDunStoredSession?)? = null
     private var rejectSession: ((XingDunStoredSession) -> Unit)? = null
@@ -16,6 +16,7 @@ internal class XingDunAuthenticatedRequestExecutor {
     suspend fun <T> execute(
         session: XingDunStoredSession?,
         initialRequest: suspend () -> T,
+        noReplayMessage: (() -> String)? = null,
         replayRequest: suspend (XingDunStoredSession) -> T,
     ): T {
         try {
@@ -27,6 +28,10 @@ internal class XingDunAuthenticatedRequestExecutor {
             if (recovered == null) {
                 rejectSession?.invoke(session)
                 throw error
+            }
+            // Do not surface another unauthorized error after a successful renewal.
+            if (noReplayMessage != null) {
+                throw XingDunApiException(null, null, noReplayMessage(), reason = "session_renewed")
             }
             try {
                 return replayRequest(recovered)

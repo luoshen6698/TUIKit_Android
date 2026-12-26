@@ -51,7 +51,7 @@ internal class TenantEdgeDns(private val system: Dns = Dns.SYSTEM) : Dns {
 private fun backupHosts(primary: HttpUrl, origins: List<String?>): List<String> =
     origins.filterNotNull().filter {
         it.length <= 261 && publicOrigin.matches(it) && it.substringAfterLast('.') !in nonPublicTlds
-    }.mapNotNull { it.toHttpUrlOrNull()?.host }.distinct().filterNot { it == primary.host }
+    }.mapNotNull { it.toHttpUrlOrNull()?.host }.distinct().filterNot { it == primary.host || XingDunXyf01Routes.reserved(it) }
 
 internal fun endpointCandidates(primary: HttpUrl, origins: List<String?>?): List<HttpUrl> {
     if (!primary.isHttps || primary.port != 443) return listOf(primary)
@@ -142,9 +142,13 @@ internal suspend fun <T> fetchEnterprise(
 // Probe only public tenant metadata. Never retry an uncertain credential, registration or SMS write.
 internal suspend fun authenticationBase(
     primary: String, enterprise: XingDunBootstrapConfiguration,
-    excludingHost: String? = null,
+    excludingHost: String? = null, unavailable: Set<String> = emptySet(),
     read: suspend (Request) -> XingDunBootstrapConfiguration
 ): String {
+    if (!XingDunXyf01Routes.validPrimary(primary.toHttpUrl(), enterprise)) throw IOException("Enterprise route mismatch")
+    if (XingDunXyf01Routes.applies(enterprise)) {
+        return XingDunXyf01Routes.business(enterprise, excludingHost, unavailable, read)
+    }
     if (primary == API_158 && enterprise.companyCode != "158158") throw IOException("Enterprise route mismatch")
     val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains).filterNot { it.host == excludingHost }
     if (routes.isEmpty()) throw IOException("No alternate route")

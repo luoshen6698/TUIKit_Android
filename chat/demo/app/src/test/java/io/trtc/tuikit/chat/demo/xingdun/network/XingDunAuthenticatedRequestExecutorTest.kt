@@ -41,6 +41,28 @@ class XingDunAuthenticatedRequestExecutorTest {
     }
 
     @Test
+    fun protectedWriteRenewsSessionButCannotReplayOrRejectTheRenewedLogin() = runBlocking {
+        val old = session("old-access")
+        val renewed = session("renewed-access")
+        var recoveries = 0
+        var writes = 0
+        val executor = XingDunAuthenticatedRequestExecutor().apply {
+            configure(recoverSession = { recoveries++; renewed }, rejectSession = { fail("renewed session") })
+        }
+        val error = runCatching {
+            executor.execute<Unit>(
+                session = old,
+                initialRequest = { writes++; throw unauthorized() },
+                noReplayMessage = { "not submitted" },
+                replayRequest = { writes++ },
+            )
+        }.exceptionOrNull() as XingDunApiException
+        assertEquals(false, error.isUnauthorized)
+        assertEquals(1, recoveries)
+        assertEquals(1, writes)
+    }
+
+    @Test
     fun secondUnauthorizedRejectsSessionWithoutThirdAttempt() = runBlocking {
         val old = session("old-access")
         val renewed = session("renewed-access")

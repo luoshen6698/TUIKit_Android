@@ -8,6 +8,7 @@ import android.util.Base64
 import com.google.gson.Gson
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunStoredSession
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunXyf01Routes
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -33,7 +34,8 @@ class XingDunSessionStore(context: Context) {
     }
 
     fun load(): XingDunStoredSession? =
-        loadEncrypted(KEY_SESSION_IV, KEY_SESSION_DATA, XingDunStoredSession::class.java)?.let { session ->
+        loadEncrypted(KEY_SESSION_IV, KEY_SESSION_DATA, XingDunStoredSession::class.java)?.let { stored ->
+            val session = XingDunXyf01Routes.restoreSession(stored)
             session.copy(apiBaseUrl = XingDunServerAddressMigration.api(session.apiBaseUrl),
                 privacy = session.privacy.copy(
                     privacyUrl = XingDunServerAddressMigration.website(session.privacy.privacyUrl),
@@ -69,7 +71,8 @@ class XingDunSessionStore(context: Context) {
     }
 
     fun loadEnterprise(): XingDunBootstrapConfiguration? =
-        loadEncrypted(KEY_ENTERPRISE_IV, KEY_ENTERPRISE_DATA, XingDunBootstrapConfiguration::class.java)?.let { configuration ->
+        loadEncrypted(KEY_ENTERPRISE_IV, KEY_ENTERPRISE_DATA, XingDunBootstrapConfiguration::class.java)?.let { stored ->
+            val configuration = XingDunXyf01Routes.restoreEnterprise(stored)
             configuration.copy(
                 apiBaseUrl = configuration.apiBaseUrl?.let(XingDunServerAddressMigration::api),
                 company = configuration.company?.let { company -> company.copy(

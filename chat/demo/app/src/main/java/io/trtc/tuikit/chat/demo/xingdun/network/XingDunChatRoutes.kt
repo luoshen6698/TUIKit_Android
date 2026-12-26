@@ -53,8 +53,44 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
         fun transient(error: Exception): Boolean = when (error) {
             is XingDunApiException -> error.businessCode == null && error.reason == null &&
                 error.httpStatus in setOf(408, 502, 503, 504)
-            is UnknownHostException, is SocketException, is InterruptedIOException, is EOFException -> true
+            is XingDunXyf01Routes.BlockPage, is UnknownHostException, is SocketException, is InterruptedIOException, is EOFException -> true
             else -> false
+        }
+    }
+
+    fun discard(host: String) {
+        if (preferred?.host == host) preferred = null
+    }
+
+    private suspend fun initial(
+        scope: Scope, current: () -> Boolean, select: (suspend () -> String)?, peer: Boolean
+    ): String {
+        val base = scope.base.host
+        val cached = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }
+        val first = cached?.host ?: if (select == null) base else try {
+            probes.run(Triple(scope, "", peer)) {
+                val selected = select()
+                if (!current()) throw java.io.IOException("Session changed")
+                preferred = Choice(scope, selected, clock())
+                selected
+            }
+        } catch (failure: XingDunApiException) {
+            throw java.io.IOException("Route unavailable", failure)
+        }
+        if (!current()) throw java.io.IOException("Session changed")
+        return first
+    }
+
+    // Writes may share anonymous selection but never a credentialed call or a retry.
+    suspend fun <T> once(
+        scope: Scope, current: () -> Boolean, select: suspend () -> String, send: suspend (String) -> T
+    ): T {
+        val host = initial(scope, current, select, false)
+        return try {
+            send(host)
+        } catch (failure: Exception) {
+            if (transient(failure) && preferred?.scope == scope && preferred?.host == host) preferred = null
+            throw failure
         }
     }
 
@@ -65,7 +101,6 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
         requestingPeerWindow: Boolean = false,
         send: suspend (String, Long) -> T
     ): T {
-        val base = scope.base.host
         // A single-use permission read issues no grant. On a cold connection TLS and
         // the response may together exceed three seconds, especially after a handover.
         // Keep the short deadlines for lease requests and all other chat operations.
@@ -76,18 +111,7 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
         // budget even when both the first read and the anonymous probe are slow.
         val deadline = if (peer) firstBudget + TENANT_PROBE_MS + alternateBudget else 8_000L
         val outcome = withTimeoutOrNull(deadline) {
-            val cached = preferred?.takeIf { it.scope == scope && clock() - it.at in 0L until 30_000_000_000L }
-            val first = cached?.host ?: if (select == null) base else try {
-                probes.run(Triple(scope, "", peer)) {
-                    val selected = select()
-                    if (!current()) throw java.io.IOException("Session changed")
-                    preferred = Choice(scope, selected, clock())
-                    selected
-                }
-            } catch (failure: XingDunApiException) {
-                throw java.io.IOException("Route unavailable", failure)
-            }
-            if (!current()) throw java.io.IOException("Session changed")
+            val first = initial(scope, current, select, peer)
             try {
                 // A blocking DNS resolver may outlive the OkHttp socket timeout.
                 val result = withTimeoutOrNull(firstBudget) { Result.success(send(first, firstBudget)) }
