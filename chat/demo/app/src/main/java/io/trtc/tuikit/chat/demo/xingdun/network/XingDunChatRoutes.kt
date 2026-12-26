@@ -110,9 +110,9 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
         // The alternate peer read never asks for a lease. Reserve its whole
         // budget even when both the first read and the anonymous probe are slow.
         val deadline = if (peer) firstBudget + TENANT_PROBE_MS + alternateBudget else 8_000L
-        val outcome = withTimeoutOrNull(deadline) {
+        suspend fun attempt(): Result<T> {
             val first = initial(scope, current, select, peer)
-            try {
+            return try {
                 // A blocking DNS resolver may outlive the OkHttp socket timeout.
                 val result = withTimeoutOrNull(firstBudget) { Result.success(send(first, firstBudget)) }
                     ?: throw SocketTimeoutException("Chat first route deadline")
@@ -136,7 +136,11 @@ internal class XingDunChatRoutes(private val clock: () -> Long = System::nanoTim
                 preferred = Choice(scope, other, clock())
                 result
             }
-        } ?: throw SocketTimeoutException("Chat read deadline")
+        }
+        // Pilot selection already bounds each anonymous candidate. A shared deadline
+        // would drop untried routes or spend the authenticated read's own allowance.
+        if (XingDunXyf01Routes.applies(scope.company, scope.sdk)) return attempt().getOrThrow()
+        val outcome = withTimeoutOrNull(deadline) { attempt() } ?: throw SocketTimeoutException("Chat read deadline")
         return outcome.getOrThrow()
     }
 }

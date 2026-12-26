@@ -4,9 +4,12 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import io.trtc.tuikit.chat.app.BuildConfig
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,19 +24,28 @@ import okhttp3.Request
 /** Transport aliases only. They must never become a shared directory, tenant identity or persisted login URL. */
 internal object XingDunXyf01Routes {
     const val PRIMARY = "https://api.xuyinfang365.bid/xyf01/prod/im/v1"
+    const val MAX_PROBE_MS = 8_000L
+    private const val PARALLEL = 3
+    private const val TARGET_MS = 16_000L
+    private const val MIN_PROBE_MS = 1_500L
     private const val BRAND = "xuyinfang"
     private const val CODE = "xyf01"
     private const val SDK = 20046728
     private const val COMPANY_ID = 6
     private val central = "https://api.xuyinfang365.bid/prod/im/v1/config/bootstrap".toHttpUrl()
     private val base = PRIMARY.toHttpUrl()
+    private val publicDirectoryFields = setOf("app", "client_platform", "release_channel", "app_version",
+        "app_build", "client_package", "company_code", "domain")
     private val directories = listOf("api", "m-xyf01", "api-1", "api-2", "api-3").map { "$it.jzxkgp.com" }
     private val tenants = listOf("api-xyf01-1", "t-xyf01", "api-xyf01-2", "api-xyf01-3",
         "api-xyf01-4", "api-xyf01-5").map { "$it.jzxkgp.com" }
-    private val dated = Regex("[0-9]{8}-[1-5][.]xyft365[.]bid")
+    // A verified enterprise can publish longer lists. Persisted account identities
+    // still accept only the original five numbered origins and legacy API names.
+    private val historicalDate = Regex("[0-9]{8}-[1-5][.]xyft365[.]bid")
+    private val configuredDate = Regex("[0-9]{8}-[1-9][0-9]{0,53}[.]xyft365[.]bid")
     private val legacy = Regex("api-[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?[.]xyft365[.]bid")
 
-    private fun trustedAlias(host: String): Boolean {
+    private fun trustedAlias(host: String, dated: Regex): Boolean {
         if (legacy.matches(host)) return true
         if (!dated.matches(host)) return false
         return runCatching {
@@ -119,7 +131,7 @@ internal object XingDunXyf01Routes {
     private fun previousAddress(value: String?): Boolean {
         if (value == "https://api.xyft365.bid/prod/im/v1") return true
         if (value == null || !value.startsWith("https://") || !value.endsWith(base.encodedPath)) return false
-        return trustedAlias(value.removePrefix("https://").removeSuffix(base.encodedPath))
+        return trustedAlias(value.removePrefix("https://").removeSuffix(base.encodedPath), historicalDate)
     }
 
     fun restoreEnterprise(cached: XingDunBootstrapConfiguration): XingDunBootstrapConfiguration {
@@ -142,13 +154,14 @@ internal object XingDunXyf01Routes {
         if (reserved(url.host)) return false
         if (!enabled || (url != base && !session.companyCode.equals(CODE, ignoreCase = true))) return true
         return applies(session.companyCode, session.sdkAppId) && session.companyId == COMPANY_ID &&
-            url.newBuilder().host(base.host).build() == base && (url.host == base.host || trustedAlias(url.host))
+            url.newBuilder().host(base.host).build() == base && (url.host == base.host || trustedAlias(url.host, historicalDate))
     }
 
     fun isDirectory(request: Request): Boolean {
         val url = request.url
         if (!enabled || request.method != "GET" || request.header("Authorization") != null ||
             request.header("Cookie") != null || request.header("Origin") != null ||
+            url.queryParameterNames.any { it !in publicDirectoryFields } ||
             url.queryParameterValues("app") != listOf(BRAND) ||
             url.queryParameterValues("client_platform") != listOf("android") ||
             url.newBuilder().query(null).build() != central ||
@@ -162,7 +175,7 @@ internal object XingDunXyf01Routes {
     fun isTransport(url: HttpUrl) = enabled && url.isHttps && url.port == 443 &&
         url.username.isEmpty() && url.password.isEmpty() && url.fragment == null &&
         url.encodedPath.startsWith(base.encodedPath + "/") &&
-        (url.host == base.host || url.host in tenants || trustedAlias(url.host))
+        (url.host == base.host || url.host in tenants || trustedAlias(url.host, configuredDate))
 
     private fun anonymous(url: HttpUrl) = Request.Builder().url(url)
         .header("Cache-Control", "no-cache").header("Accept", "application/json")
@@ -177,7 +190,7 @@ internal object XingDunXyf01Routes {
         // Keep the built-in and daily directory fallbacks, never aliases from another tenant's cache.
         val old = directoryRoutes(request, null).map { it.host }.toList()
         val hosts = listOf(central.host) + directories.take(2) + old.drop(1).take(1) + directories.drop(2) + old.drop(2)
-        return race(hosts) { host ->
+        return race(hosts.distinct()) { host ->
             read(anonymous(request.url.newBuilder().host(host).build())).also { validate(it) }
         }
     }
@@ -190,8 +203,8 @@ internal object XingDunXyf01Routes {
         validate(enterprise)
         val aliases = enterprise.backupDomains.orEmpty().asSequence().mapNotNull { origin ->
             origin?.takeIf { it.startsWith("https://") && it.length <= 261 }?.removePrefix("https://")
-                ?.takeIf(::trustedAlias)
-        }.distinct().take(3).toList()
+                ?.takeIf { trustedAlias(it, configuredDate) }
+        }.distinct().toList()
         val hosts = (listOf(base.host) + tenants.take(2) + aliases.take(1) + tenants.drop(2) + aliases.drop(1))
             .filterNot { it == exclude }
         suspend fun probe(host: String): String {
@@ -204,44 +217,89 @@ internal object XingDunXyf01Routes {
             race(hosts.filterNot { it in unavailable }, ::probe)
         } catch (error: IOException) {
             currentCoroutineContext().ensureActive()
-            readRecovery?.recheck(hosts.filter { it in unavailable }, ::probe) ?: throw error
+            readRecovery?.recheck(hosts.filter { it in unavailable }) { host ->
+                withTimeoutOrNull(MAX_PROBE_MS) { probe(host) }
+                    ?: throw SocketTimeoutException("Enterprise recheck deadline")
+            } ?: throw error
         }
     }
 
-    // Only anonymous GETs can enter this race. Start with the primary, then direct and relay.
-    // No more than three active requests, even with many previously published date aliases.
-    private suspend fun <T : Any> race(hosts: List<String>, read: suspend (String) -> T): T =
-        withTimeoutOrNull(TENANT_PROBE_MS) {
-            coroutineScope {
-                val results = Channel<Result<T>>(3)
-                val pending = hosts.iterator()
-                val jobs = List(minOf(3, hosts.size)) { index ->
-                    launch {
-                        if (index > 0) delay(index * 120L)
-                        while (true) {
-                            val host = synchronized(pending) { if (pending.hasNext()) pending.next() else null } ?: break
-                            val result = try { Result.success(read(host)) } catch (error: Exception) {
-                                currentCoroutineContext().ensureActive()
-                                Result.failure(error)
-                            }
-                            results.send(result)
-                            if (result.isSuccess || result.exceptionOrNull() !is IOException) break
-                        }
-                    }
+    private fun isRelay(host: String) = host == "m-xyf01.jzxkgp.com" || host == "t-xyf01.jzxkgp.com"
+
+    private fun elapsedMs(start: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
+    // Share the target time among remaining batches. A fast failure frees time for
+    // later hosts. A long list may exceed the target, but never drops the tail.
+    private fun probeBudget(host: String, remaining: Int, started: Long): Long {
+        if (isRelay(host) || remaining <= PARALLEL) return MAX_PROBE_MS
+        val waves = 1 + (remaining - 1) / PARALLEL
+        return ((TARGET_MS - elapsedMs(started)) / waves).coerceIn(MIN_PROBE_MS, MAX_PROBE_MS)
+    }
+
+    // Only anonymous GETs can enter. The deadline belongs to each cancellable call,
+    // never the entire queue. A verified winner or business denial stops all workers.
+    private suspend fun <T : Any> race(hosts: List<String>, read: suspend (String) -> T): T {
+        val started = System.nanoTime()
+        val expired = Collections.synchronizedSet(mutableSetOf<String>())
+        try {
+            return round(hosts) { host, remaining ->
+                val budget = probeBudget(host, remaining, started)
+                val sent = System.nanoTime()
+                val value = try {
+                    withTimeoutOrNull(budget) { read(host) }
+                } catch (e: InterruptedIOException) {
+                    // The HTTP call timer may win the race against the coroutine timer.
+                    if (elapsedMs(sent) < budget - 50L) throw e
+                    null
                 }
-                try {
-                    repeat(hosts.size) {
-                        val result = results.receive()
-                        result.getOrNull()?.let { return@coroutineScope it }
-                        val failure = result.exceptionOrNull()!!
-                        if (failure !is IOException || it == hosts.lastIndex) throw failure
+                if (value == null) {
+                    expired.add(host)
+                    throw SocketTimeoutException("Enterprise route deadline")
+                }
+                value
+            }
+        } catch (failure: IOException) {
+            currentCoroutineContext().ensureActive()
+            // One final anonymous batch, only for calls that used up their time.
+            // Never repeat a denial, block page, identity mismatch or a signed call.
+            val left = (TARGET_MS - elapsedMs(started)).coerceAtMost(MAX_PROBE_MS)
+            if (expired.isEmpty() || left < MIN_PROBE_MS) throw failure
+            val retry = hosts.filter { it in expired }.sortedByDescending(::isRelay).take(PARALLEL)
+            return withTimeoutOrNull(left) { round(retry) { host, _ -> read(host) } } ?: throw failure
+        }
+    }
+
+    private suspend fun <T : Any> round(hosts: List<String>, read: suspend (String, Int) -> T): T = coroutineScope {
+        val results = Channel<Result<T>>(PARALLEL)
+        val pending = hosts.withIndex().iterator()
+        val jobs = List(minOf(PARALLEL, hosts.size)) { index ->
+            launch {
+                if (index > 0) delay(index * 120L)
+                while (true) {
+                    val candidate = synchronized(pending) { if (pending.hasNext()) pending.next() else null } ?: break
+                    val result = try {
+                        Result.success(read(candidate.value, hosts.size - candidate.index))
+                    } catch (error: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        Result.failure(error)
                     }
-                    throw IOException("No verified route")
-                } finally {
-                    jobs.forEach { it.cancel() }
+                    results.send(result)
+                    if (result.isSuccess || result.exceptionOrNull() !is IOException) break
                 }
             }
-        } ?: throw SocketTimeoutException("Enterprise route deadline")
+        }
+        try {
+            repeat(hosts.size) {
+                val result = results.receive()
+                result.getOrNull()?.let { return@coroutineScope it }
+                val failure = result.exceptionOrNull()!!
+                if (failure !is IOException || it == hosts.lastIndex) throw failure
+            }
+            throw IOException("No verified route")
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
 
     private val html = Regex("^<(?:!doctype\\s+html|html|head|body|title|meta|h[1-6]|div|script)\\b", RegexOption.IGNORE_CASE)
 

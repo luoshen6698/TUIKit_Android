@@ -28,6 +28,10 @@ class XingDunXyf01FallbackTest {
 
     private fun anonymous(request: Request) {
         assertEquals("GET", request.method)
+        assertTrue(request.url.isHttps)
+        assertEquals(443, request.url.port)
+        assertNull(request.body)
+        assertEquals(setOf("Cache-Control", "Accept", "X-XingDun-Client-Platform", "X-App-Code"), request.headers.names())
         assertEquals("android", request.header("X-XingDun-Client-Platform"))
         assertEquals("xuyinfang", request.header("X-App-Code"))
         for (key in listOf("Cookie", "Authorization", "X-XingDun-Device-ID", "Origin")) assertNull(request.header(key))
@@ -89,7 +93,8 @@ class XingDunXyf01FallbackTest {
             companyCode = "xyf01", companyName = "", companyId = 6, apiBaseUrl = api, sdkAppId = config.sdkAppId,
             timUserId = "fixture", userSig = "fixture", userSigExpiresAtMillis = Long.MAX_VALUE, nickname = "",
         )
-        for (old in listOf("https://api.xyft365.bid/prod/im/v1", "https://20261222-3.xyft365.bid/xyf01/prod/im/v1")) {
+        for (old in listOf("https://api.xyft365.bid/prod/im/v1", "https://20261222-5.xyft365.bid/xyf01/prod/im/v1",
+                "https://api-history.xyft365.bid/xyf01/prod/im/v1")) {
             val historic = config.copy(apiBaseUrl = old, company = company.copy(apiBaseUrl = old))
             val restored = routes.restoreEnterprise(historic)
             assertEquals(config, restored)
@@ -107,8 +112,12 @@ class XingDunXyf01FallbackTest {
             assertEquals(direct, result.toHttpUrl().host)
         }
         for (bad in listOf("http://api.xyft365.bid/prod/im/v1", "https://api.xyft365.bid/prod/im/v1?x",
+                "https://20261222-6.xyft365.bid/xyf01/prod/im/v1", "https://20261222-99.xyft365.bid/xyf01/prod/im/v1",
+                "https://20261222-100.xyft365.bid/xyf01/prod/im/v1", "https://20260229-1.xyft365.bid/xyf01/prod/im/v1",
                 "https://20261222-1.xyft365.bid.invalid/xyf01/prod/im/v1", "https://$direct/xyf01/prod/im/v1")) {
             val previous = session.copy(apiBaseUrl = bad)
+            val historic = config.copy(apiBaseUrl = bad, company = company.copy(apiBaseUrl = bad))
+            assertSame(historic, routes.restoreEnterprise(historic))
             assertSame(previous, routes.restoreSession(previous))
             assertFalse(routes.validSession(previous))
         }
@@ -177,7 +186,8 @@ class XingDunXyf01FallbackTest {
         }.exceptionOrNull()
         assertTrue(failure is IOException)
         assertEquals(listOf(api.toHttpUrl().host, direct, relay, "20261222-1.xyft365.bid"), order.take(4))
-        assertEquals(10, order.size)
+        assertEquals(7 + old.size, order.size)
+        assertEquals(old.map { it.toHttpUrl().host }, order.filter { it.endsWith(".xyft365.bid") })
         var tick = 0L
         val timer = XingDunXyf01Routes.Cooldown { tick }
         timer.mark(api.toHttpUrl().host)
@@ -286,7 +296,7 @@ class XingDunXyf01FallbackTest {
         if (System.getenv("TEIM_ANDROID_XYF01_LIVE") != "1") return@runBlocking
         val json = GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .callTimeout(3, TimeUnit.SECONDS).build()
+            .callTimeout(XingDunXyf01Routes.MAX_PROBE_MS, TimeUnit.MILLISECONDS).build()
         val builder = BuildConfig.XINGDUN_API_BASE_URL.toHttpUrl().newBuilder().addPathSegments("config/bootstrap")
         XingDunClientReleaseIdentity.current().forEach { (k, v) -> builder.addQueryParameter(k, v) }
         val request = Request.Builder().url(builder.addQueryParameter("company_code", "xyf01").build())
@@ -330,5 +340,155 @@ class XingDunXyf01FallbackTest {
             assertTrue(request.body!!.isOneShot())
             assertEquals(method, request.method)
         }
+    }
+
+    @Test fun configuredPositiveDateSuffixesMustBeVerifiedAndRespectCooldown() = runBlocking {
+        val allowed = listOf("6", "99", "100", "1".repeat(54)).map { "20261222-$it.xyft365.bid" }
+        val rejected = listOf("20261222-0", "20261222-01", "20261222--1", "20260229-6",
+            "20261222-${"1".repeat(55)}").map { "$it.xyft365.bid" }
+        val available = config.copy(backupDomains = (rejected + allowed).map { "https://$it" })
+        val held = XingDunXyf01Routes.Cooldown { 1L }
+        for (target in allowed) {
+            val selected = routes.business(available, null, held.unavailable()) { probe ->
+                anonymous(probe)
+                assertTrue(routes.isTransport(probe.url))
+                assertFalse(probe.url.host in rejected || probe.url.host in held.unavailable())
+                if (probe.url.host != target) throw IOException()
+                available
+            }
+            assertEquals(target, selected.toHttpUrl().host)
+            held.mark(target)
+        }
+    }
+
+    @Test fun everyTrustedAliasIsTriedOnceBeforeFailureAndTheLastCanWin() = runBlocking {
+        val extras = (1..92).map { "20261226-$it.xyft365.bid" }
+        val available = config.copy(backupDomains = extras.map { "https://$it" } + listOf(
+            null, "https://${extras.first()}", "https://20261331-5.xyft365.bid",
+            "https://api-test.xyft365.bid.evil.test", "https://user@api-test.xyft365.bid",
+            "http://api-other.xyft365.bid", "https://api-bad.xyft365.bid/path",
+        ))
+        val expected = setOf(api.toHttpUrl().host, "t-xyf01.jzxkgp.com") +
+            (1..5).map { "api-xyf01-$it.jzxkgp.com" } + extras
+        for (lastWorks in listOf(false, true)) {
+            val seen = mutableListOf<String>()
+            val result = runCatching {
+                routes.business(available, null) { request ->
+                    anonymous(request)
+                    assertEquals("/xyf01/prod/im/v1/config/bootstrap", request.url.encodedPath)
+                    assertEquals(setOf("company_code", "scope", "app_code"), request.url.queryParameterNames)
+                    seen += request.url.host
+                    if (request.url.host == extras.last() && lastWorks) available
+                    else if (request.url.host == extras.first()) available.copy(companyCode = "xyf02")
+                    else throw XingDunXyf01Routes.BlockPage()
+                }
+            }
+            assertEquals(expected.size, seen.size)
+            assertEquals(expected, seen.toSet())
+            if (lastWorks) assertEquals(extras.last(), result.getOrThrow().toHttpUrl().host)
+            else assertTrue(result.exceptionOrNull() is IOException)
+        }
+    }
+
+    @Test fun directoryCancelsLosersAndRejectsABusinessDenialImmediately() = runBlocking {
+        val request = Request.Builder().url("https://api.xuyinfang365.bid/prod/im/v1/config/bootstrap" +
+            "?app=xuyinfang&client_platform=android&company_code=xyf01")
+            .header("X-App-Code", "xuyinfang").header("X-XingDun-Client-Platform", "android")
+            .header("X-Device-Id", "local").build()
+        val cancelled = mutableListOf<String>()
+        val result = withTimeout(2_000) {
+            routes.directory(request) { probe ->
+                anonymous(probe)
+                if (probe.url.host != "m-xyf01.jzxkgp.com") {
+                    try { awaitCancellation() } finally { cancelled += probe.url.host }
+                }
+                config
+            }
+        }
+        assertEquals(config, result)
+        assertEquals(setOf(request.url.host, "api.jzxkgp.com"), cancelled.toSet())
+        var calls = 0
+        val denial = XingDunApiException(403, 403, "denied")
+        val failure = runCatching { routes.directory(request) { calls++; throw denial } }.exceptionOrNull()
+        assertSame(denial, failure)
+        assertEquals(1, calls)
+    }
+
+    @Test fun slowRelayAndLongerSelectionDoNotExhaustTheAuthenticatedReadBudget() = runBlocking {
+        val seen = mutableListOf<String>()
+        var active = 0
+        var peak = 0
+        val result = withTimeout(11_000) {
+            XingDunChatRoutes().read(scope, { true }, { error("Unexpected retry") }, select = {
+                authenticationBase(api, config) { request ->
+                    anonymous(request)
+                    peak = maxOf(peak, ++active)
+                    try {
+                        if (request.url.host != relay) {
+                            delay(320)
+                            throw IOException("unavailable")
+                        }
+                        delay(7_100)
+                        config
+                    } finally { active-- }
+                }.toHttpUrl().host
+            }) { host, _ ->
+                seen += host
+                delay(1_000)
+                host
+            }
+        }
+        assertEquals(relay, result)
+        assertEquals(listOf(relay), seen)
+        assertEquals(3, peak)
+        assertEquals(0, active)
+    }
+
+    @Test fun queuedSlowLastDirectCanWinAfterTenSecondsWithoutReplayingAWrite() = runBlocking {
+        val extra = (1..13).map { "https://api-queue-$it.xyft365.bid" }
+        val last = extra.last().toHttpUrl().host
+        val available = config.copy(backupDomains = extra)
+        val probes = mutableSetOf<String>()
+        val writes = mutableListOf<String>()
+        val failure = runCatching {
+            withTimeout(16_000) {
+                XingDunChatRoutes().once(scope, { true }, select = {
+                    authenticationBase(api, available) { request ->
+                        anonymous(request)
+                        assertTrue(probes.add(request.url.host))
+                        if (request.url.host != last) {
+                            delay(1_200)
+                            throw IOException("unavailable")
+                        }
+                        delay(4_000)
+                        available
+                    }.toHttpUrl().host
+                }) { host ->
+                    writes += host
+                    throw XingDunXyf01Routes.BlockPage()
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is XingDunXyf01Routes.BlockPage)
+        assertEquals(20, probes.size)
+        assertEquals(listOf(last), writes)
+    }
+
+    @Test fun onlyExhaustedAnonymousCallsCanUseOneLastBatchAfterEveryOtherHostFailed() = runBlocking {
+        val attempts = mutableListOf<String>()
+        val selected = withTimeout(12_000) {
+            routes.business(config, null) { request ->
+                anonymous(request)
+                val host = request.url.host
+                attempts += host
+                if (host == relay && attempts.count { it == relay } == 1) awaitCancellation()
+                if (host == direct) throw java.net.SocketTimeoutException("Early transport failure")
+                if (host != relay) throw XingDunXyf01Routes.BlockPage()
+                config
+            }
+        }
+        assertEquals(relay, selected.toHttpUrl().host)
+        assertEquals(7, attempts.take(7).toSet().size)
+        assertEquals(listOf(relay), attempts.drop(7))
     }
 }

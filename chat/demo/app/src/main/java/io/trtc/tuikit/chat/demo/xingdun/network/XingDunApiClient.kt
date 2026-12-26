@@ -156,7 +156,9 @@ class XingDunApiClient(
     }
 
     private suspend fun readPilotBootstrap(request: Request): XingDunBootstrapConfiguration =
-        directoryClient.newCall(request).executeCancellable { response ->
+        directoryClient.newCall(request).apply {
+            timeout().timeout(XingDunXyf01Routes.MAX_PROBE_MS, TimeUnit.MILLISECONDS)
+        }.executeCancellable { response ->
             val payload = response.body?.string().orEmpty()
             checkPilotResponse(response, payload)
             try {
@@ -194,11 +196,12 @@ class XingDunApiClient(
     internal suspend fun authenticationBaseUrl(
         primary: String, enterprise: XingDunBootstrapConfiguration, excludingHost: String? = null
     ): String {
+        if (XingDunXyf01Routes.applies(enterprise)) {
+            return authenticationBase(primary, enterprise, excludingHost, pilotCooldown.unavailable(), ::readPilotBootstrap)
+        }
         return withTimeoutOrNull(TENANT_PROBE_MS) {
-            val blocked = if (XingDunXyf01Routes.applies(enterprise)) pilotCooldown.unavailable() else emptySet()
-            authenticationBase(primary, enterprise, excludingHost, blocked) { request ->
-                if (XingDunXyf01Routes.applies(enterprise)) readPilotBootstrap(request)
-                else executeOnce(request, XingDunBootstrapConfiguration::class.java, tenantProbe.newCall(request))
+            authenticationBase(primary, enterprise, excludingHost) { request ->
+                executeOnce(request, XingDunBootstrapConfiguration::class.java, tenantProbe.newCall(request))
             }
         } ?: throw SocketTimeoutException("Tenant probe deadline")
     }

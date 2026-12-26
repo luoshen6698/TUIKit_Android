@@ -21,7 +21,8 @@ class XingDunXyf01RoutesTest {
         assertEquals(enabled, routes.isDirectory(request("domain=api.xyft365.bid")))
         assertEquals(enabled, routes.isTransport("https://t-xyf01.jzxkgp.com/xyf01/prod/im/v1/auth/login".toHttpUrl()))
         for (bad in listOf("company_code=xyf888", "company_code=", "domain=api.xyft365.bid.evil.org",
-            "company_code=xyf01&domain=other", "company_code=xyf01&company_code=other", "company_code=xyf01&app=baiyu")) {
+            "company_code=xyf01&domain=other", "company_code=xyf01&company_code=other", "company_code=xyf01&app=baiyu",
+            "company_code=xyf01&token=test")) {
             assertFalse(routes.isDirectory(request(bad)))
         }
         for (header in listOf("Authorization", "Cookie", "Origin", "X-App-Code", "X-XingDun-Client-Platform")) {
