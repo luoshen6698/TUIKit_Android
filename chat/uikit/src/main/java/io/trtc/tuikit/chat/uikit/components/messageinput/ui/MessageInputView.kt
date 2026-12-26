@@ -65,6 +65,7 @@ class MessageInputView @JvmOverloads constructor(
     private lateinit var panelContentController: MessageInputPanelContentController
     private lateinit var textController: MessageInputTextController
     private lateinit var mentionController: MessageInputMentionController
+    private val pendingTexts = QueuedTextView(context)
     private val draftPolicy = MessageInputDraftPolicy()
 
     private var config: MessageInputConfigProtocol = ChatMessageInputConfig()
@@ -109,6 +110,7 @@ class MessageInputView @JvmOverloads constructor(
 
     init {
         orientation = VERTICAL
+        addView(pendingTexts, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(createDefaultView(context))
         bindViews()
         setupListeners()
@@ -136,6 +138,7 @@ class MessageInputView @JvmOverloads constructor(
 
         val newViewModel = createBusinessViewModel(conversationID)
         viewModel = newViewModel
+        pendingTexts.bind(viewScope, newViewModel)
         handleIncomingDraft(newViewModel.conversationInfo.value?.draft)
 
         val scope = viewScope
@@ -176,6 +179,7 @@ class MessageInputView @JvmOverloads constructor(
     }
 
     private fun startRuntime() {
+        pendingTexts.bind(viewScope, viewModel)
         val bridge = KeyboardBridge.create(context)
         keyboardBridge = bridge
 
@@ -266,6 +270,7 @@ class MessageInputView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        pendingTexts.bind(null, null)
         stopRuntime(saveDraft = true)
         softInputModeGuard.restore()
     }
@@ -831,6 +836,7 @@ class MessageInputView @JvmOverloads constructor(
     }
 
     private fun updateColors(colors: ColorTokens) {
+        pendingTexts.updateColors(colors)
         setBackgroundColor(colors.bgColorOperate)
         topDivider.setBackgroundColor(colors.strokeColorPrimary)
         quoteContainer.setBackgroundColor(colors.bgColorDefault)

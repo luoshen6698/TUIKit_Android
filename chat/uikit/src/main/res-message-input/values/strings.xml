@@ -40,4 +40,5 @@
     <string name="message_input_message_type_video">[Video]</string>
     <string name="message_input_message_type_file">[File]</string>
     <string name="message_input_message_type_animate_emoji">[Animated Sticker]</string>
+    <string name="message_input_waiting_to_send">Waiting to send</string>
 </resources>

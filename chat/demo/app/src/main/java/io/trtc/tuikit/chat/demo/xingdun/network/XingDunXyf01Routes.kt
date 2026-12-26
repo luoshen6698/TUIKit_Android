@@ -44,16 +44,51 @@ internal object XingDunXyf01Routes {
     // A working public probe does not guarantee that a credentialed endpoint is reachable.
     // Keep a short per-client cooldown for confirmed gateway pages, including login failures.
     class Cooldown(private val clock: () -> Long = System::nanoTime) {
-        private val blocked = mutableMapOf<String, Long>()
+        private class Block(val at: Long, var lastProbe: Long? = null, var verified: Boolean = false)
+        private val blocked = mutableMapOf<String, Block>()
 
         @Synchronized fun mark(host: String) {
-            blocked[host] = clock()
+            blocked[host] = Block(clock(), blocked[host]?.lastProbe)
         }
 
         @Synchronized fun unavailable(): Set<String> {
             val now = clock()
-            blocked.entries.removeAll { now - it.value !in 0L until 30_000_000_000L }
+            blocked.entries.removeAll { now - it.value.at !in 0L until 30_000_000_000L }
             return blocked.keys.toSet()
+        }
+
+        // All ordinary probes failed. Try one previously blocked origin, at most once
+        // per five seconds for that host. A public success alone must not unblock writes.
+        suspend fun recheck(hosts: List<String>, probe: suspend (String) -> String): String? {
+            val (host, block) = synchronized(this) {
+                val now = clock()
+                val candidate = hosts.mapNotNull { h -> blocked[h]?.let { h to it } }
+                    .filter { (_, b) -> b.lastProbe?.let { now - it in 0L until 5_000_000_000L } != true }
+                    .minByOrNull { it.second.at } ?: return null
+                candidate.second.lastProbe = now
+                candidate.second.verified = false
+                candidate
+            }
+            val result = probe(host)
+            synchronized(this) {
+                if (blocked[host] !== block) return null
+                block.verified = true
+            }
+            return result
+        }
+
+        suspend fun <T> read(host: String, send: suspend () -> T): T {
+            val block = synchronized(this) {
+                blocked[host]?.also {
+                    if (!it.verified) throw BlockPage()
+                    it.verified = false
+                }
+            }
+            val result = send()
+            if (block != null) synchronized(this) {
+                if (blocked[host] === block) blocked.remove(host)
+            }
+            return result
         }
     }
 
@@ -149,6 +184,7 @@ internal object XingDunXyf01Routes {
 
     suspend fun business(
         enterprise: XingDunBootstrapConfiguration, exclude: String?, unavailable: Set<String> = emptySet(),
+        readRecovery: Cooldown? = null,
         read: suspend (Request) -> XingDunBootstrapConfiguration
     ): String {
         validate(enterprise)
@@ -157,12 +193,18 @@ internal object XingDunXyf01Routes {
                 ?.takeIf(::trustedAlias)
         }.distinct().take(3).toList()
         val hosts = (listOf(base.host) + tenants.take(2) + aliases.take(1) + tenants.drop(2) + aliases.drop(1))
-            .filterNot { it == exclude || it in unavailable }
-        return race(hosts) { host ->
+            .filterNot { it == exclude }
+        suspend fun probe(host: String): String {
             val url = base.newBuilder().host(host).addPathSegments("config/bootstrap")
                 .query("company_code=xyf01&scope=redpacket&app_code=xuyinfang").build()
             validate(read(anonymous(url)))
-            base.newBuilder().host(host).build().toString()
+            return base.newBuilder().host(host).build().toString()
+        }
+        return try {
+            race(hosts.filterNot { it in unavailable }, ::probe)
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            readRecovery?.recheck(hosts.filter { it in unavailable }, ::probe) ?: throw error
         }
     }
 

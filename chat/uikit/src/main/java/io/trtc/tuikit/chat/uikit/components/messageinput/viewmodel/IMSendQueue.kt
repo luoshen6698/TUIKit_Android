@@ -94,14 +94,18 @@ class IMSendQueue(
     private val accountSlots = Semaphore(3)
     private val conversations = mutableMapOf<String, Conversation>()
     internal val size get() = pending
+    internal var uploads: InterruptedFileUploads? = null
+        private set
+    internal fun connected() = lifetime.isActive && current === this && ready()
     internal var texts: PlainTextDelivery? = null
         private set
 
     fun enableTextRecovery(context: android.content.Context, namespace: String, currentLogin: () -> Boolean,
                            failure: () -> Unit) {
         check(texts == null)
-        texts = PlainTextDelivery(scope, this, TextOutbox(context, namespace),
-            { lifetime.isActive && current === this && currentLogin() }, failure)
+        val ownsLogin = { lifetime.isActive && current === this && currentLogin() }
+        texts = PlainTextDelivery(scope, this, TextOutbox(context, namespace), ownsLogin, failure)
+        uploads = InterruptedFileUploads(context, namespace, scope, ownsLogin)
     }
 
     fun reviewUnconfirmed(conversation: String, show: (String, () -> Unit) -> Unit) {
@@ -347,6 +351,7 @@ class IMSendQueue(
         ordinaryGrant = null
         waitingNotified = false
         changes.value++
+        uploads?.wake()
     }
     fun resume() {
         reconnectRevision++
@@ -363,6 +368,7 @@ class IMSendQueue(
         changes.first { ready() }
     }
     fun close() {
+        texts?.clearPreviews()
         lifetime.cancel()
         foregroundPeer = null
         invalidatePeers()
@@ -379,6 +385,7 @@ class IMSendQueue(
         failureOnlyShowsNotice: Boolean = false,
         onNoticeHandled: (() -> Unit)? = null,
         onLateSuccess: (() -> Unit)? = null,
+        savedAtMillis: Long? = null,
         send: (CompletionHandler) -> Unit,
     ): Boolean {
         if (!lifetime.isActive || pending >= 100) {
@@ -394,7 +401,13 @@ class IMSendQueue(
         pending++
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var lastSubmission: CompletableDeferred<Result>? = null
-            val completed = withTimeoutOrNull(timeoutMillis) {
+            // Durable drafts may wait offline for the remaining journal lifetime,
+            // without occupying upload slots or extending the SDK ACK timeout.
+            val waitBudget = savedAtMillis?.let {
+                val age = System.currentTimeMillis() - it
+                if (age in 0..86_400_000L) 86_400_000L - age else 0L
+            } ?: timeoutMillis
+            val completed = withTimeoutOrNull(waitBudget) {
                 // Serialize permission checks up to actual SDK submission. Keep
                 // the two capacity permits until the callback or the timeout.
                 lane.submission.lock()
@@ -406,26 +419,29 @@ class IMSendQueue(
                     }
                 }
                 try {
-                    lane.slots.withPermit {
-                        accountSlots.withPermit {
-                            awaitReady()
-                            timing("queue", System.nanoTime() - queued)
-                            val first = attempt(conversation, send, textTicket, ::releaseSubmission,
-                                queuedConnection) { lastSubmission = it }
-                            if (first.code in AUTH_FAILURES) {
-                                val revision = changes.value
-                                recover(first.code)
-                                // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
-                                if (first.code != KICKED) {
-                                    changes.first { it != revision && ready() }
-                                    if (cancelled(conversation, textTicket)) return@withTimeoutOrNull first
-                                    // Keep the cancellation ticket but never reuse or issue a grant on replay.
-                                    val retry = attempt(conversation, send, textTicket?.withoutGrant()) { lastSubmission = it }
-                                    if (retry.code in AUTH_FAILURES) recover(retry.code)
-                                    return@withTimeoutOrNull retry
+                    if (savedAtMillis != null) awaitReady()
+                    withTimeoutOrNull(timeoutMillis) sendAttempt@{
+                        lane.slots.withPermit {
+                            accountSlots.withPermit {
+                                awaitReady()
+                                timing("queue", System.nanoTime() - queued)
+                                val first = attempt(conversation, send, textTicket, ::releaseSubmission,
+                                    queuedConnection) { lastSubmission = it }
+                                if (first.code in AUTH_FAILURES) {
+                                    val revision = changes.value
+                                    recover(first.code)
+                                    // Only an explicit rejection can be replayed. Never replay a lost acknowledgement.
+                                    if (first.code != KICKED) {
+                                        changes.first { it != revision && ready() }
+                                        if (cancelled(conversation, textTicket)) return@sendAttempt first
+                                        // Keep the cancellation ticket but never reuse or issue a grant on replay.
+                                        val retry = attempt(conversation, send, textTicket?.withoutGrant()) { lastSubmission = it }
+                                        if (retry.code in AUTH_FAILURES) recover(retry.code)
+                                        return@sendAttempt retry
+                                    }
                                 }
+                                first
                             }
-                            first
                         }
                     }
                 } finally { releaseSubmission() }

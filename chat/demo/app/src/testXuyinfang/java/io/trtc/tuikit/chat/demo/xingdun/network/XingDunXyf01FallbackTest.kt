@@ -187,6 +187,71 @@ class XingDunXyf01FallbackTest {
         assertEquals(api, routes.business(config, null, timer.unavailable()) { config })
     }
 
+    @Test fun overlappingBlocksRevalidateOneReadWithoutOpeningWrites() = runBlocking {
+        val timer = XingDunXyf01Routes.Cooldown { 1L }
+        timer.mark(relay)
+        val chooser = XingDunChatRoutes()
+        val seen = mutableListOf<String>()
+        val probes = mutableListOf<String>()
+        val result = chooser.read(scope, { true }, { failed ->
+            routes.business(config, failed, timer.unavailable(), timer) {
+                anonymous(it)
+                probes += it.url.host
+                if (it.url.host != relay) throw XingDunXyf01Routes.BlockPage()
+                config
+            }.toHttpUrl().host
+        }, { direct }) { host, _ ->
+            timer.read(host) {
+                seen += host
+                if (host == direct) {
+                    timer.mark(host)
+                    throw XingDunXyf01Routes.BlockPage()
+                }
+                assertTrue(host in timer.unavailable())
+                "ok"
+            }
+        }
+        assertEquals("ok", result)
+        assertEquals(listOf(direct, relay), seen)
+        assertFalse(direct in probes)
+        assertEquals(1, probes.count { it == relay })
+        assertEquals(relay, probes.last())
+        assertEquals(setOf(direct), timer.unavailable())
+    }
+
+    @Test fun heldOriginsNeverBypassIdentityCooldownOrBusinessDenials() = runBlocking {
+        var now = 10L
+        val timer = XingDunXyf01Routes.Cooldown { now }
+        timer.mark(relay)
+        val probes = mutableListOf<String>()
+        suspend fun check(allowRead: Boolean, response: XingDunBootstrapConfiguration = config) =
+            routes.business(config, direct, timer.unavailable(), if (allowRead) timer else null) {
+                anonymous(it)
+                probes += it.url.host
+                if (it.url.host != relay) throw IOException()
+                response
+            }
+        assertTrue(runCatching { check(false) }.exceptionOrNull() is IOException)
+        assertFalse(relay in probes)
+        val denial = XingDunApiException(40312, 403, "denied")
+        assertSame(denial, runCatching {
+            routes.business(config, direct, timer.unavailable(), timer) { throw denial }
+        }.exceptionOrNull())
+        assertTrue(runCatching { check(true, config.copy(sdkAppId = 999)) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { timer.read(relay) { error("unverified") } }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { check(true) }.exceptionOrNull() is IOException)
+        assertEquals(1, probes.count { it == relay })
+        now += 5_000_000_000L
+        assertEquals(relay, check(true).toHttpUrl().host)
+        assertTrue(relay in timer.unavailable())
+        timer.mark(relay)
+        assertTrue(runCatching { timer.read(relay) { error("stale permission") } }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { check(true) }.exceptionOrNull() is IOException)
+        assertEquals(2, probes.count { it == relay })
+        now += 30_000_000_000L
+        assertEquals(relay, check(false).toHttpUrl().host)
+    }
+
     @Test fun htmlBlockAllowsOneSafeRetryButNotAWriteOrBusinessError() = runBlocking {
         for (status in listOf(403,451)) {
             assertTrue(routes.blockPage(status, " <!DOCTYPE html>", null, null))

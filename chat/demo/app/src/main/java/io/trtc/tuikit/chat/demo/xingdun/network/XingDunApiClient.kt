@@ -515,6 +515,8 @@ class XingDunApiClient(
                 sessionStore.loadDisplayBoundSession()?.accessToken != session.accessToken || !current())) {
             throw IOException("Enterprise session changed")
         }
+        val safeRead = chatRead || (request.method == "GET" && request.url.encodedPath in listOf(
+            base.encodedPath + "/user/profile", base.encodedPath + "/auth/sessionStatus"))
         suspend fun selectHost(failed: String?): String {
             val enterprise = withContext(Dispatchers.IO) {
                 val bound = sessionStore.loadDisplayBoundSession()
@@ -531,6 +533,10 @@ class XingDunApiClient(
             if (base !in candidates || !current()) throw IOException("Tenant route changed")
             if (pilot) {
                 if (!XingDunXyf01Routes.applies(enterprise)) throw IOException("Enterprise route mismatch")
+                if (safeRead) {
+                    return XingDunXyf01Routes.business(enterprise, failed, pilotCooldown.unavailable(),
+                        pilotCooldown, ::readPilotBootstrap).toHttpUrl().host
+                }
                 return authenticationBaseUrl(primary, enterprise, failed).toHttpUrl().host
             }
             // The signed-in tenant already validated its current origin. Requiring a second
@@ -545,11 +551,10 @@ class XingDunApiClient(
             return authenticationBaseUrl(primary, enterprise, failed).toHttpUrl().host
         }
         fun via(host: String): Request {
-            if (pilot && host in pilotCooldown.unavailable()) throw XingDunXyf01Routes.BlockPage()
+            if (pilot && !safeRead && host in pilotCooldown.unavailable()) throw XingDunXyf01Routes.BlockPage()
             return request.newBuilder().url(request.url.newBuilder().host(host).build()).build()
         }
-        if (!chatRead && !(request.method == "GET" && request.url.encodedPath in listOf(
-                base.encodedPath + "/user/profile", base.encodedPath + "/auth/sessionStatus"))) {
+        if (!safeRead) {
             return chatRoutes.once(scope, current, { selectHost(null) }) { host -> send(via(host), null) }
         }
         return chatRoutes.read(scope, current, verify = { selectHost(it) }, select = { selectHost(null) },
@@ -557,7 +562,7 @@ class XingDunApiClient(
             requestingPeerWindow = peerCheck != null
         ) { host, budget ->
             if (!current()) throw IOException("Session changed")
-            send(via(host), budget)
+            if (pilot) pilotCooldown.read(host) { send(via(host), budget) } else send(via(host), budget)
         }
     }
 

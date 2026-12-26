@@ -40,4 +40,5 @@
     <string name="message_input_message_type_video">[视频]</string>
     <string name="message_input_message_type_file">[文件]</string>
     <string name="message_input_message_type_animate_emoji">[动画表情]</string>
+    <string name="message_input_waiting_to_send">等待发送</string>
 </resources>

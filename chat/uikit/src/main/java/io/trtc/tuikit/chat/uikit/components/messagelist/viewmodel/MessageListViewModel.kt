@@ -67,6 +67,9 @@ import io.trtc.tuikit.atomicxcore.api.message.SendMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.TextMessagePayload
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import io.trtc.tuikit.atomicxcore.api.message.FileMessagePayload
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -253,6 +256,8 @@ class MessageListViewModel(
     var forwardType = MessageForwardType.SEPARATE
 
     init {
+        observeInterruptedFiles()
+        observeDirectTextOrder()
         viewModelScope.launch {
             messageEvent.collect { event ->
                 when (event) {
@@ -561,7 +566,81 @@ class MessageListViewModel(
         messageListStore.deleteMessages(selectedMessages.value.toList())
     }
 
-    fun retrySendMessage(message: MessageInfo) {
+    // Collapse adjacent successful sends into a single local lookup. Never query
+    // the cloud or modify the stored message for a display order correction.
+    private fun observeDirectTextOrder() {
+        val peer = ConversationIDUtil.userIdOrNull(conversationID) ?: return
+        val queue = IMSendQueue.current ?: return
+        val sent = queue.texts?.sentConversations ?: return
+        viewModelScope.launch {
+            var last = 0L
+            var lastQuery = 0L
+            sent.filter { it == conversationID }.collectLatest {
+                val now = System.nanoTime()
+                val burst = last != 0L && now - last in 0L..3_000_000_000L
+                last = now
+                if (!burst) return@collectLatest
+                delay(maxOf(240L, 1_000L - (now - lastQuery) / 1_000_000L))
+                if (queue !== IMSendQueue.current || !history.currentSession()) return@collectLatest
+                val user = V2TIMManager.getInstance().loginUser ?: return@collectLatest
+                lastQuery = System.nanoTime()
+                val ids = localSentTextIds(peer, user)
+                if (queue === IMSendQueue.current && V2TIMManager.getInstance().loginUser == user) {
+                    history.confirmTextOrder(ids)
+                }
+            }
+        }
+    }
+
+    private suspend fun localSentTextIds(peer: String, user: String): List<String> {
+        val options = V2TIMMessageListGetOption().apply {
+            setGetType(V2TIMMessageListGetOption.V2TIM_GET_LOCAL_OLDER_MSG)
+            setUserID(peer)
+            setCount(30)
+        }
+        val result = kotlinx.coroutines.CompletableDeferred<List<String>>()
+        try {
+            V2TIMManager.getMessageManager().getHistoryMessageList(options, object : V2TIMValueCallback<List<V2TIMMessage>> {
+                override fun onSuccess(value: List<V2TIMMessage>?) {
+                    result.complete(value.orEmpty().asSequence().filter {
+                        it.isSelf && it.sender == user && it.userID == peer && it.groupID.isNullOrEmpty() &&
+                            it.elemType == V2TIMMessage.V2TIM_ELEM_TYPE_TEXT &&
+                            it.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_SUCC
+                    }.mapNotNull { it.msgID }.toList().asReversed())
+                }
+                override fun onError(code: Int, desc: String?) { result.complete(emptyList()) }
+            })
+        } catch (_: RuntimeException) { return emptyList() }
+        return kotlinx.coroutines.withTimeoutOrNull(1_500) { result.await() }.orEmpty()
+    }
+
+    // Only examine failed files belonging to this login. Reuse the manual retry
+    // coordinator, including its SDK ID lock, permission checks and cloud lookup.
+    private fun observeInterruptedFiles() {
+        val queue = IMSendQueue.current ?: return
+        val files = queue.uploads ?: return
+        viewModelScope.launch {
+            combine(messageList, files.revision) { rows, revision ->
+                if (revision == 0L || !files.hasTickets()) emptyList()
+                else rows.filter { it.isSentBySelf && it.status == MessageStatus.SEND_FAIL &&
+                    it.messageType == MessageType.FILE && it.msgID.isNotBlank() }
+            }.collectLatest { failed ->
+                if (failed.isEmpty()) return@collectLatest
+                delay(750)
+                if (!history.currentSession() || !queue.connected()) return@collectLatest
+                for (row in failed) {
+                    val path = (row.messagePayload as? FileMessagePayload)?.filePath ?: continue
+                    if (files.matches(conversationID, path, row.timestamp ?: 0L) && queue.connected()) {
+                        retrySendMessage(row, path)
+                    }
+                }
+            }
+        }
+    }
+
+    fun retrySendMessage(message: MessageInfo) = retrySendMessage(message, null)
+
+    private fun retrySendMessage(message: MessageInfo, automaticPath: String?) {
         val queue = IMSendQueue.current
         if (queue == null && conversationID.startsWith("c2c_")) return
         if (!message.isSentBySelf || message.status != MessageStatus.SEND_FAIL) return
@@ -594,6 +673,10 @@ class MessageListViewModel(
             },
             stillFailed = { original ->
                 queue === IMSendQueue.current && V2TIMManager.getInstance().loginUser == account &&
+                    history.currentSession() &&
+                    (automaticPath == null || (queue?.connected() == true && original.timestamp > 0 &&
+                        original.elemType == V2TIMMessage.V2TIM_ELEM_TYPE_FILE &&
+                        original.fileElem?.path?.removePrefix(FILE_URI_PREFIX) == automaticPath.removePrefix(FILE_URI_PREFIX))) &&
                     original.isSelf && original.sender == account &&
                     original.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL &&
                     (if (group != null) original.groupID == group
@@ -619,7 +702,7 @@ class MessageListViewModel(
                         // Never match on text: intentionally repeated messages are valid.
                         if (value?.any { it.msgID == key.id && it.isSelf && it.sender == account &&
                                 it.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_SUCC } == true) confirmSent()
-                        complete(value != null && value.none {
+                        complete(value != null && (automaticPath == null || value.size < 20) && value.none {
                             it.msgID == key.id && it.status != V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL
                         })
                     }
@@ -631,8 +714,14 @@ class MessageListViewModel(
                 viewModelScope.launch {
                     var allowed = false
                     try {
-                        allowed = queue === IMSendQueue.current && queue?.checkRestriction(conversationID) == null &&
-                            queue === IMSendQueue.current
+                        if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
+                        if (automaticPath != null) queue?.invalidatePeers()
+                        if (queue?.checkRestriction(conversationID) != null || queue !== IMSendQueue.current ||
+                            !history.currentSession()) return@launch
+                        val path = (message.messagePayload as? FileMessagePayload)?.filePath
+                        if (automaticPath != null && (path != automaticPath || queue?.connected() != true)) return@launch
+                        val claimed = if (path != null) queue?.uploads?.claim(conversationID, path) else null
+                        allowed = (automaticPath == null || claimed == true) && queue === IMSendQueue.current
                     } finally {
                         complete(allowed)
                     }

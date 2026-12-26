@@ -7,6 +7,7 @@ import io.trtc.tuikit.atomicxcore.api.message.MessageListStore
 import io.trtc.tuikit.atomicxcore.api.message.MessageLoadDirection
 import io.trtc.tuikit.atomicxcore.api.message.MessageLoadOption
 import io.trtc.tuikit.atomicxcore.api.message.MessageStatus
+import io.trtc.tuikit.atomicxcore.api.message.MessageType
 import io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -56,6 +57,13 @@ internal class MessageHistoryStore(
     private var located = false
     private var boundary = emptyList<String>()
     private val recovery = Mutex()
+    private val textOrder = DirectTextOrder()
+
+    fun confirmTextOrder(ids: List<String>) {
+        if (group || located || newer.value || !currentSession() || ids.size < 2) return
+        textOrder.confirm(ids, rows.value)
+        publish()
+    }
 
     fun currentSession() = owner == session() && (owner != null || !SearchMessageVisibility.hasDisplayProvider)
 
@@ -100,7 +108,8 @@ internal class MessageHistoryStore(
         }
         previousPage = observeIDs(previousPage, history)
         previousLive = observeIDs(previousLive, arrivals)
-        val combined = if (located || newer.value) history else mergeChatHistory(history, arrivals, group)
+        val combined = if (located || newer.value) history
+            else textOrder.applyTo(mergeChatHistory(history, arrivals, group))
         rows.value = if (removed.isEmpty() && revoked.isEmpty()) combined else combined.filter {
             it.msgID !in removed && (it.msgID !in revoked || it.status == MessageStatus.REVOKED)
         }
@@ -284,4 +293,45 @@ internal fun mergeChatHistory(history: List<MessageInfo>, live: List<MessageInfo
     if (sequenced) return combined.values.sortedBy { it.sequence }
     return combined.values.sortedWith(compareBy<MessageInfo> { it.timestamp ?: Long.MAX_VALUE }
         .thenBy { if (group) it.sequence ?: Long.MAX_VALUE else 0L })
+}
+
+// Atomic can give the last local send an earlier timestamp than its predecessors.
+// C2C sequence numbers are local, so use only confirmed SDK IDs, never text or
+// timestamps. Preserve every other slot, including references and failed sends.
+internal class DirectTextOrder {
+    private val order = linkedMapOf<String, Int>()
+
+    fun confirm(oldestFirst: List<String>, current: List<MessageInfo>) {
+        // A partial SDK reply may overlap an earlier batch. Never move an
+        // existing ID past a later one. Retain only IDs still in this view
+        // plus the latest lookup, which can precede the final UI callback.
+        val retained = current.mapTo(hashSetOf()) { it.msgID }
+        retained.addAll(oldestFirst)
+        val ids = order.keys.filterTo(mutableListOf()) { it in retained }
+        // Insert a newly resolved gap before its known successor, e.g.
+        // [17, 19] followed by [17, 18, 19]. Keep older, absent IDs in place.
+        var before = ids.size
+        for (id in oldestFirst.asReversed()) {
+            if (id.isBlank()) continue
+            val known = ids.indexOf(id)
+            if (known >= 0) before = known else ids.add(before, id)
+        }
+        order.clear()
+        ids.forEachIndexed { index, id -> order[id] = index }
+    }
+
+    fun applyTo(rows: List<MessageInfo>): List<MessageInfo> {
+        if (order.size < 2) return rows
+        val slots = rows.indices.filter { i ->
+            val m = rows[i]
+            m.msgID in order && m.isSentBySelf && m.messageType == MessageType.TEXT &&
+                m.quoteInfo == null && m.status == MessageStatus.SEND_SUCCESS
+        }
+        if (slots.size < 2 || (1 until slots.size).all {
+                order.getValue(rows[slots[it - 1]].msgID) < order.getValue(rows[slots[it]].msgID) }) return rows
+        val sorted = slots.sortedBy { order[rows[it].msgID] }
+        val result = rows.toMutableList()
+        slots.forEachIndexed { i, index -> result[index] = rows[sorted[i]] }
+        return result
+    }
 }

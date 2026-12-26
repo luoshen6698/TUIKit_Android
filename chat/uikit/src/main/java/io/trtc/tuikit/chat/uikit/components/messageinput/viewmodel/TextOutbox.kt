@@ -27,7 +27,8 @@ import org.json.JSONObject
 // objects, login tokens, grants, paths, or text in database metadata.
 internal class SavedText(
     val conversation: String, val text: String, val option: SendMessageOption,
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val created: Long = System.currentTimeMillis()
 )
 
 internal interface TextJournal {
@@ -64,7 +65,7 @@ internal class TextOutbox(context: Context, namespace: String) :
         val body = cipher.iv + cipher.doFinal(value.toString().toByteArray())
         writableDatabase.insertOrThrow("drafts", null, ContentValues().apply {
             put("owner", owner); put("id", item.id); put("body", body)
-            put("created", System.currentTimeMillis()); put("state", READY)
+            put("created", item.created); put("state", READY)
         })
     }
 
@@ -94,18 +95,18 @@ internal class TextOutbox(context: Context, namespace: String) :
     private fun read(state: Int): Flow<SavedText> = flow {
         var after = 0L
         while (true) {
-            val page = readableDatabase.query("drafts", arrayOf("seq", "id", "body"),
+            val page = readableDatabase.query("drafts", arrayOf("seq", "id", "body", "created"),
                 "owner=? AND state=? AND seq>?", arrayOf(owner, state.toString(), after.toString()),
                 null, null, "seq ASC", "16").use { rows ->
                 buildList {
                     while (rows.moveToNext()) {
                         after = rows.getLong(0)
-                        add(rows.getString(1) to rows.getBlob(2))
+                        add(Triple(rows.getString(1), rows.getBlob(2), rows.getLong(3)))
                     }
                 }
             }
             if (page.isEmpty()) break
-            for ((id, body) in page) {
+            for ((id, body, created) in page) {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, body, 0, 12))
                 cipher.updateAAD((owner + id).toByteArray())
@@ -115,7 +116,7 @@ internal class TextOutbox(context: Context, namespace: String) :
                         info.keys().asSequence().associateWith { info.get(it) })
                 }
                 emit(SavedText(value.getString("chat"), value.getString("text"),
-                    SendMessageOption(needReadReceipt = value.getBoolean("receipt"), offlinePushInfo = push), id))
+                    SendMessageOption(needReadReceipt = value.getBoolean("receipt"), offlinePushInfo = push), id, created))
             }
         }
     }

@@ -175,4 +175,39 @@ class PlainTextDeliveryTest {
         assertTrue(journal.review("c2c_peer").isEmpty())
         assertEquals(1, callbacks.size)
     }
+
+    @Test fun persistedPreviewsSurviveOfflineLongerThanAckBudgetAndLeaveBeforeSubmission() = scenario {
+        val rows = listOf(row("first"), row("second"))
+        val journal = Journal(rows)
+        var online = false
+        val queue = IMSendQueue(this, { online }, {}, timeoutMillis = 65)
+        val seen = mutableListOf<String>()
+        lateinit var delivery: PlainTextDelivery
+        delivery = PlainTextDelivery(this, queue, journal, { true }, {}) { item, callback ->
+            assertFalse(delivery.queued.value.any { it.id == item.id })
+            seen.add(item.id)
+            callback.onSuccess()
+        }
+        while (delivery.queued.value.size < 2) delay(1)
+        delay(170)
+        assertEquals(rows, delivery.queued.value)
+        assertTrue(journal.claimed.isEmpty())
+        online = true
+        repeat(2) { queue.resume() }
+        while (journal.done.size != 2) delay(1)
+        assertEquals(listOf("first", "second"), seen)
+        assertTrue(delivery.queued.value.isEmpty())
+    }
+
+    @Test fun expiredAndFutureJournalItemsAreNeverSentOrDisplayedIndefinitely() = scenario {
+        val now = System.currentTimeMillis()
+        val journal = Journal(listOf(now + 60000, now - 86401000L).mapIndexed { index, timestamp ->
+            SavedText("c2c_peer", "draft", SendMessageOption(), "id$index", timestamp)
+        })
+        val queue = IMSendQueue(this, { true }, {})
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, {}) { _, _ -> fail() }
+        while (journal.done.size != 2) delay(1)
+        assertTrue(journal.claimed.isEmpty())
+        assertTrue(delivery.queued.value.isEmpty())
+    }
 }

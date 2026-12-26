@@ -82,6 +82,52 @@ class MessageHistoryStoreTest {
         assertEquals(2, mergeChatHistory(rows.take(1), rows.drop(1), false).size)
     }
 
+    @Test fun nativeLocalIdsRepairOutgoingTimestampSkewAcrossSecondsAndPartialPage() {
+        val first = MessageInfo(msgID = "17", timestamp = 410L, isSentBySelf = true, sequence = 33,
+            status = MessageStatus.SEND_SUCCESS, messageType = MessageType.TEXT)
+        val second = first.copy(msgID = "18", sequence = 12)
+        val third = first.copy(msgID = "19", timestamp = 409L)
+        val live = listOf(first, second, third)
+        val order = DirectTextOrder()
+        val merged = mergeChatHistory(listOf(second), live, false)
+        assertEquals(listOf(third, second, first), merged)
+        assertSame(merged, order.applyTo(merged))
+        order.confirm(listOf("17", "18", "19"), listOf(second))
+        assertEquals(live, order.applyTo(merged))
+        assertEquals(listOf(second), order.applyTo(listOf(second)))
+        assertEquals(live, order.applyTo(listOf(second, third, first)))
+        order.confirm(listOf("17", "18"), live)
+        assertEquals(live, order.applyTo(merged))
+        order.confirm(listOf("20", "21"), emptyList())
+        assertSame(merged, order.applyTo(merged))
+    }
+
+    @Test fun fullerLocalWindowCanFillTheMiddleWithoutMovingUnrelatedRows() {
+        val rows = (16..20).map { MessageInfo(msgID = it.toString(), isSentBySelf = true,
+            messageType = MessageType.TEXT, status = MessageStatus.SEND_SUCCESS) }
+        val order = DirectTextOrder()
+        order.confirm(listOf("16", "17", "19"), rows)
+        order.confirm(listOf("17", "18", "19", "20"), rows)
+        assertEquals(rows, order.applyTo(rows.reversed()))
+        order.confirm(listOf("17", "19"), rows)
+        assertEquals(rows, order.applyTo(rows.reversed()))
+    }
+
+    @Test fun localIdRepairDoesNotAffectOtherSlotsOrOtherChat() {
+        val first = MessageInfo(msgID = "07", timestamp = 9L, isSentBySelf = true,
+            status = MessageStatus.SEND_SUCCESS, messageType = MessageType.TEXT)
+        val second = first.copy(msgID = "08")
+        val stable = listOf(first.copy(msgID = "remote", isSentBySelf = false),
+            first.copy(msgID = "quote", quoteInfo = MessageQuoteInfo(msgID = "other")),
+            first.copy(msgID = "file", messageType = MessageType.FILE), first.copy(msgID = "failed", status = MessageStatus.SEND_FAIL))
+        val page = listOf(second) + stable + first
+        val order = DirectTextOrder()
+        order.confirm(listOf("07", "08") + stable.map { it.msgID }, page)
+        assertEquals(listOf(first) + stable + second, order.applyTo(page))
+        assertSame(page, DirectTextOrder().applyTo(page))
+        assertEquals(stable, order.applyTo(stable))
+    }
+
     @Test fun overlappingCloudPagesDeduplicateEvenBeforeLiveRowsAndRespectGroupSequence() {
         fun row(id: Long, time: Long, status: MessageStatus = MessageStatus.SEND_SUCCESS) =
             MessageInfo(msgID = "m$id", sequence = id, timestamp = time, status = status, messageType = MessageType.TEXT)

@@ -85,6 +85,7 @@ class MessageInputViewModel(
 ) : ViewModel() {
 
     private val sendQueue = IMSendQueue.current
+    internal val queuedTexts get() = sendQueue?.texts?.queued
     private var savingText: SavedText? = null
     private var currentConversationTitle: String? = null
     private val attachmentFileResolver = MessageInputAttachmentFileResolver()
@@ -704,6 +705,8 @@ class MessageInputViewModel(
                     return@launch
                 }
             }
+            val uploads = sendQueue?.uploads
+            val fingerprint = uploads?.fingerprint(conversationID, file.filePath)
             val payload = SendMessagePayload.FileSendMessagePayload(
                 filePath = file.filePath,
                 fileName = file.fileName,
@@ -711,13 +714,14 @@ class MessageInputViewModel(
             )
             val option = createSendMessageOption(context, payload)
             withContext(Dispatchers.Main.immediate) {
-                submitMessage(payload, option, object : CompletionHandler {
+                val handler = object : CompletionHandler {
                     override fun onSuccess() {}
 
                     override fun onFailure(code: Int, desc: String) {
                         showSendFailed(context)
                     }
-                })
+                }
+                submitMessage(payload, option, if (fingerprint == null) handler else uploads.monitor(fingerprint, handler))
             }
         }
     }

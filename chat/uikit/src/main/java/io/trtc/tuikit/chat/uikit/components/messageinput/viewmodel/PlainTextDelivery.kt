@@ -8,6 +8,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -29,7 +33,15 @@ internal class PlainTextDelivery(
 ) {
     private val writes = Mutex()
     private val active = mutableSetOf<String>()
+    // Local-only previews. The SDK owns the bubble from the first submission onwards.
+    private val waiting = MutableStateFlow<List<SavedText>>(emptyList())
+    val queued = waiting.asStateFlow()
+    private val acknowledged = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val sentConversations = acknowledged.asSharedFlow()
     private var saving = 0
+
+    fun clearPreviews() { waiting.value = emptyList() }
+
 
     init {
         scope.coroutineContext[Job]!!.invokeOnCompletion { journal.close() }
@@ -86,10 +98,16 @@ internal class PlainTextDelivery(
 
     private fun dispatch(item: SavedText, callback: CompletionHandler?, send: ((CompletionHandler) -> Unit)?) {
         if (!active.add(item.id)) return
+        waiting.value = waiting.value + item
+        fun removePreview() {
+            waiting.value = waiting.value.filterNot { it.id == item.id }
+        }
         var claimed = false
         val completion = object : CompletionHandler {
             fun finish(success: Boolean) {
+                if (success && current()) acknowledged.tryEmit(item.conversation)
                 scope.launch {
+                    if (!claimed) removePreview()
                     try { withContext(Dispatchers.IO) { journal.finish(item.id, success) } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { if (current()) reportFailure() }
@@ -107,12 +125,13 @@ internal class PlainTextDelivery(
         }
         // On recovery check current permissions again, without a foreground grant.
         queue.submit(item.conversation, completion, textOnly = callback != null,
-            onNoticeHandled = { completion.finish(false) },
+            savedAtMillis = item.created, onNoticeHandled = { completion.finish(false) },
             onLateSuccess = { if (current()) completion.finish(true) }) { handler ->
             if (!current()) return@submit handler.onFailure(-1, "Session changed")
             if (!claimed) {
                 claimed = try { journal.claim(item.id) } catch (_: Exception) { false }
                 if (!claimed) return@submit handler.onFailure(-1, "Outbox unavailable")
+                removePreview()
             }
             if (send != null) send(handler) else deliver(item, handler)
         }

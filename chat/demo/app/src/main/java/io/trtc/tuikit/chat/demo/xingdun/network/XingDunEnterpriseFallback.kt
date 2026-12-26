@@ -147,7 +147,7 @@ internal suspend fun authenticationBase(
 ): String {
     if (!XingDunXyf01Routes.validPrimary(primary.toHttpUrl(), enterprise)) throw IOException("Enterprise route mismatch")
     if (XingDunXyf01Routes.applies(enterprise)) {
-        return XingDunXyf01Routes.business(enterprise, excludingHost, unavailable, read)
+        return XingDunXyf01Routes.business(enterprise, excludingHost, unavailable, read = read)
     }
     if (primary == API_158 && enterprise.companyCode != "158158") throw IOException("Enterprise route mismatch")
     val routes = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains).filterNot { it.host == excludingHost }
