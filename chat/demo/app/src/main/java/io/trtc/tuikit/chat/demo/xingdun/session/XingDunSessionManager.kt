@@ -196,8 +196,11 @@ object XingDunSessionManager {
         return bootstrap
     }
 
-    suspend fun refreshSelectedEnterprise(): XingDunBootstrapConfiguration? {
+    suspend fun refreshSelectedEnterprise(fromForeground: Boolean = false): XingDunBootstrapConfiguration? {
         val selected = store.loadEnterprise() ?: return null
+        val owner = if (fromForeground && XingDunXyf01Routes.applies(selected)) {
+            currentMessageReadStamp()?.authenticationGeneration ?: throw CancellationException("Session changing")
+        } else null
         val refreshed = discoverEnterprise(selected.companyCode, null)
         currentCoroutineContext().ensureActive()
         if (store.loadEnterprise()?.companyCode != selected.companyCode) {
@@ -208,7 +211,19 @@ object XingDunSessionManager {
         require(selectedIdentity != null && refreshedIdentity != null && selectedIdentity.matches(refreshedIdentity)) {
             message(R.string.xingdun_error_company_mismatch)
         }
-        selectEnterprise(refreshed)
+        if (owner == null) {
+            selectEnterprise(refreshed)
+        } else {
+            // Serialize with login/logout, but leave the session readable on
+            // picker return. Only selectEnterprise needs the writer barrier.
+            authenticationCommitGate.commitLocalState(owner) {
+                val stamp = currentMessageReadStamp() ?: throw CancellationException("Session changing")
+                if (store.loadEnterprise() != selected) throw CancellationException("Enterprise selection changed")
+                val unchanged = unchangedPilotRefresh(selected, refreshed, store::load)
+                if (currentMessageReadStamp() != stamp) throw CancellationException("Session changed")
+                if (!unchanged) selectEnterprise(refreshed)
+            }
+        }
         return refreshed
     }
 
@@ -254,17 +269,28 @@ object XingDunSessionManager {
         store.saveEnterprise(bootstrap)
         XingDunReadReceiptFeatureSynchronizer.apply(bootstrap)
         val session = XingDunSessionBindingPolicy.resolve(store.load(), bootstrap, store::clearSession) ?: return
-        store.save(
-            session.copy(
-                companyName = bootstrap.company?.name?.takeIf(String::isNotBlank) ?: session.companyName,
-                apiBaseUrl = retainedSessionRoute(resolveApiBaseUrl(bootstrap), session.apiBaseUrl, bootstrap.backupDomains),
-                companyId = bootstrap.company?.id,
-                push = bootstrap.push,
-                features = bootstrap.features,
-                privacy = bootstrap.privacy
-            )
-        )
+        store.save(sessionWithEnterprise(session, bootstrap))
     }
+
+    internal fun unchangedPilotRefresh(
+        current: XingDunBootstrapConfiguration,
+        refreshed: XingDunBootstrapConfiguration,
+        loadSession: () -> XingDunStoredSession?
+    ): Boolean {
+        if (!XingDunXyf01Routes.applies(refreshed) || current != refreshed) return false
+        val session = loadSession() ?: return false
+        return XingDunTenantBoundary.matches(session, refreshed) && session == sessionWithEnterprise(session, refreshed)
+    }
+
+    private fun sessionWithEnterprise(session: XingDunStoredSession, bootstrap: XingDunBootstrapConfiguration) =
+        session.copy(
+            companyName = bootstrap.company?.name?.takeIf(String::isNotBlank) ?: session.companyName,
+            apiBaseUrl = retainedSessionRoute(resolveApiBaseUrl(bootstrap), session.apiBaseUrl, bootstrap.backupDomains),
+            companyId = bootstrap.company?.id,
+            push = bootstrap.push,
+            features = bootstrap.features,
+            privacy = bootstrap.privacy
+        )
 
     suspend fun login(companyCode: String, username: String, password: String): XingDunStoredSession {
         val ticket = authenticationCommitGate.begin()

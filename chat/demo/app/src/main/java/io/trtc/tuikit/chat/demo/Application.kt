@@ -169,7 +169,7 @@ class Application : Application() {
         if (lastForegroundRefresh?.let { it.first == company && now - it.second in 0L until 60_000L } == true) return
         refreshingCompany = company
         enterpriseRefreshJob = applicationScope.launch {
-            runCatching { XingDunSessionManager.refreshSelectedEnterprise() }
+            runCatching { XingDunSessionManager.refreshSelectedEnterprise(fromForeground = true) }
                 .onSuccess { if (it?.companyCode == company) lastForegroundRefresh = company to now }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
