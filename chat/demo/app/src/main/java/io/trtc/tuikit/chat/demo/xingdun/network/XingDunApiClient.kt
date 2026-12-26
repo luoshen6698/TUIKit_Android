@@ -490,7 +490,10 @@ class XingDunApiClient(
         }
         var first = true
         return route(request, session, revision, chatRead = true, peerCheck = peerCheck) { routed, budget ->
-            val actual = if (first) routed else XingDunChatRoutes.retryRead(routed, base.newBuilder().host(routed.url.host).build(), peerCheck, gson)
+            val actual = if (first) routed else {
+                val routedBase = routed.url.newBuilder().encodedPath(routed.url.encodedPath.substringBefore("/message/")).query(null).build()
+                XingDunChatRoutes.retryRead(routed, routedBase, peerCheck, gson)
+            }
             first = false
             executeGroupDeletionOnce(actual, type, budget)
         }
@@ -535,7 +538,8 @@ class XingDunApiClient(
             val candidates = endpointCandidates(primary.toHttpUrl(), enterprise.backupDomains)
             if (base !in candidates || !current()) throw IOException("Tenant route changed")
             if (pilot) {
-                if (!XingDunXyf01Routes.applies(enterprise)) throw IOException("Enterprise route mismatch")
+                if (!XingDunXyf01Routes.applies(enterprise) || !enterprise.companyCode.equals(session.companyCode, true) ||
+                    enterprise.company?.id != session.companyId || primary != session.apiBaseUrl) throw IOException("Enterprise route mismatch")
                 if (safeRead) {
                     return XingDunXyf01Routes.business(enterprise, failed, pilotCooldown.unavailable(),
                         pilotCooldown, ::readPilotBootstrap).toHttpUrl().host
@@ -555,7 +559,9 @@ class XingDunApiClient(
         }
         fun via(host: String): Request {
             if (pilot && !safeRead && host in pilotCooldown.unavailable()) throw XingDunXyf01Routes.BlockPage()
-            return request.newBuilder().url(request.url.newBuilder().host(host).build()).build()
+            val destination = if (pilot) XingDunXyf01Routes.route(request.url, session.companyCode, host)
+                else request.url.newBuilder().host(host).build()
+            return request.newBuilder().url(destination).build()
         }
         if (!safeRead) {
             return chatRoutes.once(scope, current, { selectHost(null) }) { host -> send(via(host), null) }

@@ -473,9 +473,11 @@ object XingDunSessionManager {
     ): XingDunStoredSession? = refreshMutex.withLock {
         val bound = store.loadBoundSession() ?: return null
         val plan = XingDunSessionRestorePolicy.plan(bound, System.currentTimeMillis(), preferCachedCredentials)
-        // Probe before rotating credentials. Never race or replay a refresh on two routes.
+        // Managed refreshes select the verified transport in onBoundRoute.
+        // A temporary gateway must never replace the session's canonical address.
         val enterprise = currentEnterprise()
         val existing = if (bound.companyCode == "158158" && enterprise != null &&
+            !XingDunXyf01Routes.applies(bound.companyCode, bound.sdkAppId) &&
             XingDunTenantBoundary.matches(bound, enterprise) && resolveApiBaseUrl(enterprise) == API_158 &&
             (plan == XingDunSessionRestorePlan.REFRESH_SESSION || plan == XingDunSessionRestorePlan.REFRESH_IM_CREDENTIAL)
         ) {
@@ -651,7 +653,7 @@ object XingDunSessionManager {
             companyName = response.company?.name?.takeIf(String::isNotBlank)
                 ?: bootstrap.company?.name?.takeIf(String::isNotBlank)
                 ?: companyCode,
-            apiBaseUrl = if (XingDunXyf01Routes.applies(bootstrap)) XingDunXyf01Routes.PRIMARY else route,
+            apiBaseUrl = if (XingDunXyf01Routes.applies(bootstrap)) resolveApiBaseUrl(bootstrap) else route,
             sdkAppId = bootstrap.sdkAppId,
             timUserId = credential.userId,
             userSig = credential.userSig,

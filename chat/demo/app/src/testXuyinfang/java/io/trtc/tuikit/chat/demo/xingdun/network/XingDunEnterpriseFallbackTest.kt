@@ -37,7 +37,7 @@ class XingDunEnterpriseFallbackTest {
     }
 
     @Test fun tenant158OnlySelectsVerifiedRouteBeforePosting() = runBlocking {
-        val config = XingDunBootstrapConfiguration(companyCode = "158158", configured = true)
+        val config = tenantFixture("158158")
         val seen = mutableListOf<String>()
         val gateway = authenticationBase(API_158, config) {
             assertEquals("GET", it.method)
@@ -203,7 +203,7 @@ class XingDunEnterpriseFallbackTest {
     }
     private val lines = listOf("https://a.example.org", "https://b.example.org")
     private val tenant = XingDunBootstrapConfiguration(
-        configured = true, companyCode = "666888", backupDomains = lines)
+        configured = true, companyCode = "generic", backupDomains = lines)
     private val tenantBase = "https://tenant.example.org/prod/im/v1"
 
     @Test fun startupHonorsExtraRoutesAfterFixedBackupsAndRespectsTheirRemoval() = runBlocking {
@@ -228,7 +228,7 @@ class XingDunEnterpriseFallbackTest {
             assertEquals("GET", it.method)
             assertEquals(null, it.body)
             assertEquals(setOf("Cache-Control"), it.headers.names())
-            assertEquals("666888", it.url.queryParameter("company_code"))
+            assertEquals("generic", it.url.queryParameter("company_code"))
             assertEquals("registration_ip_limit", it.url.queryParameter("scope"))
             when (seen.size) {
                 1 -> throw IOException()

@@ -16,11 +16,12 @@ class XingDunXyf01RoutesTest {
         val routes = XingDunXyf01Routes
         assertEquals(enabled, routes.applies("xyf01", 20046728))
         assertFalse(routes.applies("xyf01", 123))
-        assertFalse(routes.applies("xyf888", 20046728))
+        assertEquals(enabled, routes.applies("xyf888", 20046728))
+        assertFalse(routes.applies("xyf999", 20046728))
         assertEquals(enabled, routes.isDirectory(company))
         assertEquals(enabled, routes.isDirectory(request("domain=api.xyft365.bid")))
         assertEquals(enabled, routes.isTransport("https://t-xyf01.jzxkgp.com/xyf01/prod/im/v1/auth/login".toHttpUrl()))
-        for (bad in listOf("company_code=xyf888", "company_code=", "domain=api.xyft365.bid.evil.org",
+        for (bad in listOf("company_code=xyf999", "company_code=", "domain=api.xyft365.bid.evil.org",
             "company_code=xyf01&domain=other", "company_code=xyf01&company_code=other", "company_code=xyf01&app=baiyu",
             "company_code=xyf01&token=test")) {
             assertFalse(routes.isDirectory(request(bad)))

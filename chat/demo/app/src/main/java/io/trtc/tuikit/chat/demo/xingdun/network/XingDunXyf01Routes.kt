@@ -29,29 +29,68 @@ internal object XingDunXyf01Routes {
     private const val TARGET_MS = 16_000L
     private const val MIN_PROBE_MS = 1_500L
     private const val BRAND = "xuyinfang"
-    private const val CODE = "xyf01"
     private const val SDK = 20046728
-    private const val COMPANY_ID = 6
     private val central = "https://api.xuyinfang365.bid/prod/im/v1/config/bootstrap".toHttpUrl()
-    private val base = PRIMARY.toHttpUrl()
     private val publicDirectoryFields = setOf("app", "client_platform", "release_channel", "app_version",
         "app_build", "client_package", "company_code", "domain")
-    private val directories = listOf("api", "m-xyf01", "api-1", "api-2", "api-3").map { "$it.jzxkgp.com" }
-    private val tenants = listOf("api-xyf01-1", "t-xyf01", "api-xyf01-2", "api-xyf01-3",
-        "api-xyf01-4", "api-xyf01-5").map { "$it.jzxkgp.com" }
-    // A verified enterprise can publish longer lists. Persisted account identities
-    // still accept only the original five numbered origins and legacy API names.
-    private val historicalDate = Regex("[0-9]{8}-[1-5][.]xyft365[.]bid")
-    private val configuredDate = Regex("[0-9]{8}-[1-9][0-9]{0,53}[.]xyft365[.]bid")
-    private val legacy = Regex("api-[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?[.]xyft365[.]bid")
 
-    private fun trustedAlias(host: String, dated: Regex): Boolean {
-        if (legacy.matches(host)) return true
-        if (!dated.matches(host)) return false
-        return runCatching {
-            SimpleDateFormat("yyyyMMdd", Locale.US).apply { isLenient = false }.parse(host.take(8)) != null
-        }.getOrDefault(false)
+    // Deployment inventory, never generated from arbitrary user input or untrusted bootstrap aliases.
+    private class Tenant(val code: String, val id: Int, val domain: String) {
+        val lookupHost = "api.$domain"
+        val base = (if (code == "xyf01") PRIMARY else "https://$lookupHost/prod/im/v1").toHttpUrl()
+        val key = code.lowercase(Locale.ROOT)
+        val directories = listOf("api", "m-$key", "api-1", "api-2", "api-3").map { "$it.jzxkgp.com" }
+        val gateways = listOf("api-$key-1", "t-$key", "api-$key-2", "api-$key-3",
+            "api-$key-4", "api-$key-5").map { "$it.jzxkgp.com" }
+        val legacyGateway = GW_158.takeIf { code == "158158" }
+
+        fun matches(config: XingDunBootstrapConfiguration) =
+            config.configured && config.sdkAppId == SDK && config.companyCode == code &&
+                config.company?.id == id && config.company.code == code &&
+                config.apiBaseUrl == base.toString() && config.company.apiBaseUrl == base.toString() &&
+                config.appCode == BRAND && config.imProvider == "tencent"
+
+        fun trustedAlias(host: String, historic: Boolean = false): Boolean {
+            if (host == legacyGateway) return true
+            if (!host.endsWith(".$domain")) return false
+            val label = host.removeSuffix(".$domain")
+            if (legacy.matches(label)) return true
+            if (!(if (historic) historicalDate else configuredDate).matches(label)) return false
+            return runCatching {
+                SimpleDateFormat("yyyyMMdd", Locale.US).apply { isLenient = false }.parse(label.take(8)) != null
+            }.getOrDefault(false)
+        }
+
+        // Existing primary and fallback hosts keep their original paths. Only the
+        // new, explicitly approved ingress hosts use the case-sensitive tenant prefix.
+        fun transportBase(host: String): HttpUrl? = when {
+            host == base.host -> base
+            host in gateways -> base.newBuilder().host(host).encodedPath("/$code/prod/im/v1").build()
+            trustedAlias(host) -> base.newBuilder().host(host).build()
+            else -> null
+        }
+
+        fun previousAddress(value: String?): Boolean {
+            if (code == "xyf01" && value == "https://$lookupHost/prod/im/v1") return true
+            if (value == null || !value.startsWith("https://") || !value.endsWith(base.encodedPath)) return false
+            return trustedAlias(value.removePrefix("https://").removeSuffix(base.encodedPath), historic = true)
+        }
     }
+
+    private val tenants = listOf(
+        Tenant("xyf01", 6, "xyft365.bid"),
+        Tenant("xyf888", 7, "xyf888.bid"),
+        Tenant("XT8899", 8, "xt8899.bid"),
+        Tenant("666888", 9, "xyf666888.bid"),
+        Tenant("158158", 10, "xyf158158.bid"),
+    )
+    private fun tenant(code: String?) = tenants.firstOrNull { code == it.code || code == it.key }
+
+    // A verified enterprise may add more numbered hosts; historical sessions
+    // can reference only the original five numbered origins and legacy API names.
+    private val historicalDate = Regex("[0-9]{8}-[1-5]")
+    private val configuredDate = Regex("[0-9]{8}-[1-9][0-9]{0,53}")
+    private val legacy = Regex("api-[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?")
 
     // A working public probe does not guarantee that a credentialed endpoint is reachable.
     // Keep a short per-client cooldown for confirmed gateway pages, including login failures.
@@ -104,60 +143,61 @@ internal object XingDunXyf01Routes {
         }
     }
 
-    private val enabled = BuildConfig.XINGDUN_APP_CODE == BRAND && CENTRAL_HOST == base.host
+    private val enabled = BuildConfig.XINGDUN_APP_CODE == BRAND && CENTRAL_HOST == central.host
 
-    fun applies(company: String, sdk: Int): Boolean = enabled && company == CODE && sdk == SDK
+    fun applies(company: String, sdk: Int): Boolean = enabled && tenant(company) != null && sdk == SDK
 
-    fun applies(config: XingDunBootstrapConfiguration): Boolean =
-        config.configured && applies(config.companyCode, config.sdkAppId) && config.company?.id == COMPANY_ID &&
-            config.apiBaseUrl == PRIMARY && config.company.apiBaseUrl == PRIMARY &&
-            config.appCode == BRAND && config.imProvider == "tencent" && config.company.code == CODE
+    fun applies(config: XingDunBootstrapConfiguration) =
+        enabled && tenant(config.companyCode)?.matches(config) == true
 
     fun reserved(host: String): Boolean {
         val name = host.trimEnd('.').lowercase(Locale.ROOT)
         return name == "jzxkgp.com" || name.endsWith(".jzxkgp.com")
     }
 
-    // Invalid pilot identities may not use the generic, single-primary shortcut.
+    // An invalid managed tenant cannot fall back to the generic single-primary shortcut.
     fun validPrimary(primary: HttpUrl, config: XingDunBootstrapConfiguration): Boolean {
         if (reserved(primary.host)) return false
-        val pilot = primary == base || config.apiBaseUrl == PRIMARY || config.company?.apiBaseUrl == PRIMARY ||
-            (config.companyCode.equals(CODE, ignoreCase = true) && config.sdkAppId > 0)
-        return !enabled || !pilot || (primary == base && applies(config))
+        if (!enabled) return true
+        val managed = tenants.any { it.base == primary || it.base.toString() == config.apiBaseUrl ||
+            it.base.toString() == config.company?.apiBaseUrl || config.companyCode.equals(it.code, ignoreCase = true) }
+        return !managed || (primary.toString() == config.apiBaseUrl && applies(config))
     }
 
-    // Only historic encrypted records may have these addresses. They become the canonical
-    // tenant identity in memory, never the selected destination of a credentialed request.
-    private fun previousAddress(value: String?): Boolean {
-        if (value == "https://api.xyft365.bid/prod/im/v1") return true
-        if (value == null || !value.startsWith("https://") || !value.endsWith(base.encodedPath)) return false
-        return trustedAlias(value.removePrefix("https://").removeSuffix(base.encodedPath), historicalDate)
-    }
-
+    // Canonicalize only recognized historical encrypted records, never a new gateway.
     fun restoreEnterprise(cached: XingDunBootstrapConfiguration): XingDunBootstrapConfiguration {
         val company = cached.company ?: return cached
-        if (!applies(cached.companyCode, cached.sdkAppId) ||
-            (!previousAddress(cached.apiBaseUrl) && !previousAddress(company.apiBaseUrl))) return cached
+        val profile = tenant(cached.companyCode) ?: return cached
+        if (!enabled || (!profile.previousAddress(cached.apiBaseUrl) &&
+                !profile.previousAddress(company.apiBaseUrl))) return cached
+        val primary = profile.base.toString()
         val canonical = cached.copy(
-            apiBaseUrl = if (previousAddress(cached.apiBaseUrl)) PRIMARY else cached.apiBaseUrl,
-            company = if (previousAddress(company.apiBaseUrl)) company.copy(apiBaseUrl = PRIMARY) else company,
+            apiBaseUrl = if (profile.previousAddress(cached.apiBaseUrl)) primary else cached.apiBaseUrl,
+            company = if (profile.previousAddress(company.apiBaseUrl)) company.copy(apiBaseUrl = primary) else company,
         )
-        return canonical.takeIf { applies(it) } ?: cached
+        return canonical.takeIf { profile.matches(it) } ?: cached
     }
 
-    fun restoreSession(cached: XingDunStoredSession): XingDunStoredSession =
-        if (applies(cached.companyCode, cached.sdkAppId) && cached.companyId == COMPANY_ID &&
-            previousAddress(cached.apiBaseUrl)) cached.copy(apiBaseUrl = PRIMARY) else cached
+    fun restoreSession(cached: XingDunStoredSession): XingDunStoredSession {
+        val profile = tenant(cached.companyCode) ?: return cached
+        return if (enabled && cached.sdkAppId == SDK && cached.companyId == profile.id &&
+            profile.previousAddress(cached.apiBaseUrl)) cached.copy(apiBaseUrl = profile.base.toString()) else cached
+    }
 
     fun validSession(session: XingDunStoredSession): Boolean {
         val url = session.apiBaseUrl.toHttpUrl()
         if (reserved(url.host)) return false
-        if (!enabled || (url != base && !session.companyCode.equals(CODE, ignoreCase = true))) return true
-        return applies(session.companyCode, session.sdkAppId) && session.companyId == COMPANY_ID &&
-            url.newBuilder().host(base.host).build() == base && (url.host == base.host || trustedAlias(url.host, historicalDate))
+        if (!enabled) return true
+        val profile = tenant(session.companyCode) ?: return tenants.none {
+            it.base == url || session.companyCode.equals(it.code, ignoreCase = true)
+        }
+        return session.sdkAppId == SDK && session.companyId == profile.id &&
+            (url == profile.base || profile.previousAddress(session.apiBaseUrl))
     }
 
-    fun isDirectory(request: Request): Boolean {
+    fun isDirectory(request: Request) = directoryTenant(request) != null
+
+    private fun directoryTenant(request: Request): Tenant? {
         val url = request.url
         if (!enabled || request.method != "GET" || request.header("Authorization") != null ||
             request.header("Cookie") != null || request.header("Origin") != null ||
@@ -165,33 +205,51 @@ internal object XingDunXyf01Routes {
             url.queryParameterValues("app") != listOf(BRAND) ||
             url.queryParameterValues("client_platform") != listOf("android") ||
             url.newBuilder().query(null).build() != central ||
-            request.header("X-App-Code") != BRAND || request.header("X-XingDun-Client-Platform") != "android") return false
+            request.header("X-App-Code") != BRAND || request.header("X-XingDun-Client-Platform") != "android") return null
         val codes = url.queryParameterValues("company_code")
         val domains = url.queryParameterValues("domain")
-        return (codes == listOf(CODE) && domains.isEmpty()) ||
-            (codes.isEmpty() && domains == listOf("api.xyft365.bid"))
+        return when {
+            codes.size == 1 && domains.isEmpty() -> tenant(codes.single())
+            domains.size == 1 && codes.isEmpty() -> tenants.firstOrNull { domains.single() == it.lookupHost }
+            else -> null
+        }
     }
 
     fun isTransport(url: HttpUrl) = enabled && url.isHttps && url.port == 443 &&
         url.username.isEmpty() && url.password.isEmpty() && url.fragment == null &&
-        url.encodedPath.startsWith(base.encodedPath + "/") &&
-        (url.host == base.host || url.host in tenants || trustedAlias(url.host, configuredDate))
+        tenants.any { it.transportBase(url.host)?.let { base -> url.encodedPath.startsWith(base.encodedPath + "/") } == true }
+
+    fun route(url: HttpUrl, company: String, host: String): HttpUrl {
+        val profile = tenant(company) ?: throw IOException("Unknown tenant")
+        val target = profile.transportBase(host) ?: throw IOException("Unknown route")
+        if (!enabled || url.host != profile.base.host || !isTransport(url)) throw IOException("Unexpected route")
+        val suffix = url.encodedPath.removePrefix(profile.base.encodedPath)
+        return url.newBuilder().host(host).encodedPath(target.encodedPath + suffix).build()
+    }
 
     private fun anonymous(url: HttpUrl) = Request.Builder().url(url)
         .header("Cache-Control", "no-cache").header("Accept", "application/json")
         .header("X-XingDun-Client-Platform", "android").header("X-App-Code", BRAND).build()
 
-    private fun validate(data: XingDunBootstrapConfiguration) {
-        if (!applies(data)) throw IOException("Unexpected enterprise route identity")
+    private fun validate(profile: Tenant, data: XingDunBootstrapConfiguration) {
+        if (!enabled || !profile.matches(data)) throw IOException("Unexpected enterprise route identity")
     }
 
     suspend fun directory(request: Request, read: suspend (Request) -> XingDunBootstrapConfiguration): XingDunBootstrapConfiguration {
-        require(isDirectory(request))
+        val profile = requireNotNull(directoryTenant(request))
+        val directories = profile.directories
+        val canonical = when {
+            request.url.queryParameter("domain") != null -> request.url.newBuilder()
+                .removeAllQueryParameters("domain").addQueryParameter("company_code", profile.code).build()
+            request.url.queryParameter("company_code") == profile.key && profile.key != profile.code ->
+                request.url.newBuilder().setQueryParameter("company_code", profile.code).build()
+            else -> request.url
+        }
         // Keep the built-in and daily directory fallbacks, never aliases from another tenant's cache.
         val old = directoryRoutes(request, null).map { it.host }.toList()
         val hosts = listOf(central.host) + directories.take(2) + old.drop(1).take(1) + directories.drop(2) + old.drop(2)
         return race(hosts.distinct()) { host ->
-            read(anonymous(request.url.newBuilder().host(host).build())).also { validate(it) }
+            read(anonymous(canonical.newBuilder().host(host).build())).also { validate(profile, it) }
         }
     }
 
@@ -200,18 +258,21 @@ internal object XingDunXyf01Routes {
         readRecovery: Cooldown? = null,
         read: suspend (Request) -> XingDunBootstrapConfiguration
     ): String {
-        validate(enterprise)
+        val profile = tenant(enterprise.companyCode) ?: throw IOException("Unknown tenant")
+        validate(profile, enterprise)
+        val gateways = profile.gateways
         val aliases = enterprise.backupDomains.orEmpty().asSequence().mapNotNull { origin ->
             origin?.takeIf { it.startsWith("https://") && it.length <= 261 }?.removePrefix("https://")
-                ?.takeIf { trustedAlias(it, configuredDate) }
+                ?.takeIf { profile.trustedAlias(it) }
         }.distinct().toList()
-        val hosts = (listOf(base.host) + tenants.take(2) + aliases.take(1) + tenants.drop(2) + aliases.drop(1))
-            .filterNot { it == exclude }
+        val hosts = (listOfNotNull(profile.base.host, profile.legacyGateway) + gateways.take(2) +
+            aliases.take(1) + gateways.drop(2) + aliases.drop(1)).distinct().filterNot { it == exclude }
         suspend fun probe(host: String): String {
-            val url = base.newBuilder().host(host).addPathSegments("config/bootstrap")
-                .query("company_code=xyf01&scope=redpacket&app_code=xuyinfang").build()
-            validate(read(anonymous(url)))
-            return base.newBuilder().host(host).build().toString()
+            val target = profile.transportBase(host) ?: throw IOException("Unknown route")
+            val url = target.newBuilder().addPathSegments("config/bootstrap")
+                .query("company_code=${profile.code}&scope=redpacket&app_code=xuyinfang").build()
+            validate(profile, read(anonymous(url)))
+            return target.toString()
         }
         return try {
             race(hosts.filterNot { it in unavailable }, ::probe)
@@ -224,7 +285,7 @@ internal object XingDunXyf01Routes {
         }
     }
 
-    private fun isRelay(host: String) = host == "m-xyf01.jzxkgp.com" || host == "t-xyf01.jzxkgp.com"
+    private fun isRelay(host: String) = tenants.any { host == "m-${it.key}.jzxkgp.com" || host == "t-${it.key}.jzxkgp.com" }
 
     private fun elapsedMs(start: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 

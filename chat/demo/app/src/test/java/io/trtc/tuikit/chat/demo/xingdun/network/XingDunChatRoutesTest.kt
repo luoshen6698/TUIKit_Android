@@ -17,21 +17,29 @@ class XingDunChatRoutesTest {
 
     @Test fun recoveryExcludesTheFailedHostAndVerifiesEachTenantBeforeOneRetry() = runBlocking {
         for (code in listOf("xc2026", "xyf01", "xyf888", "XT8899", "666888", "158158")) {
-            val path = if (code == "xyf01") "/xyf01/prod/im/v1" else "/prod/im/v1"
-            val primary = if (code == "158158") API_158 else "https://api.example.com$path"
-            val config = XingDunBootstrapConfiguration(configured = true, companyCode = code,
-                backupDomains = listOf("https://slow.example.com", "https://ok.example.com"))
+            val config = if (code == "xc2026") {
+                XingDunBootstrapConfiguration(configured = true, companyCode = code, apiBaseUrl = "https://api.example.com/prod/im/v1")
+            } else tenantFixture(code)
+            val primary = requireNotNull(config.apiBaseUrl)
+            val path = primary.toHttpUrl().encodedPath
+            val managed = XingDunXyf01Routes.applies(config)
+            val enterprise = config.copy(backupDomains = listOf("https://slow.example.com", "https://ok.example.com"))
             val current = scope.copy(base = primary.toHttpUrl(), company = code)
             val probes = mutableListOf<String>()
             val reads = mutableListOf<String>()
-            val expected = if (code == "158158") GW_158 else "ok.example.com"
+            val expected = when {
+                code == "158158" -> GW_158
+                managed -> "api-${code.lowercase()}-1.jzxkgp.com"
+                else -> "ok.example.com"
+            }
             val host = withTimeout(2000) {
                 XingDunChatRoutes().read(current, { true }, { failed ->
-                    authenticationBase(primary, config, failed) { probe ->
+                    authenticationBase(primary, enterprise, failed) { probe ->
                         assertNull(probe.header("Authorization"))
                         assertNotEquals(failed, probe.url.host)
                         assertEquals(code, probe.url.queryParameter("company_code"))
-                        assertEquals("$path/config/bootstrap", probe.url.encodedPath)
+                        val prefix = if (probe.url.host.endsWith(".jzxkgp.com")) "/$code/prod/im/v1" else path
+                        assertEquals("$prefix/config/bootstrap", probe.url.encodedPath)
                         probes.add(probe.url.host)
                         if (probe.url.host != expected) awaitCancellation()
                         config
@@ -49,7 +57,7 @@ class XingDunChatRoutesTest {
     }
 
     @Test fun neverTrustTheLastRemainingHostWithoutCheckingItsCompany() = runBlocking {
-        val company = XingDunBootstrapConfiguration(configured = true, companyCode = "158158")
+        val company = tenantFixture("158158")
         val error = runCatching {
             authenticationBase(API_158, company, scope.base.host) { company.copy(companyCode = "other") }
         }.exceptionOrNull()
@@ -74,12 +82,12 @@ class XingDunChatRoutesTest {
         var cancelled = 0
         val routes = XingDunChatRoutes()
         suspend fun query() = routes.read(scope, { true }, { error("no replay") }, select = {
-            authenticationBase(API_158, XingDunBootstrapConfiguration(companyCode = "158158")) { request ->
+            authenticationBase(API_158, tenantFixture("158158")) { request ->
                 probes++
                 assertNull(request.header("Authorization"))
                 if (request.url.host != GW_158) try { awaitCancellation() } finally { cancelled++ }
                 delay(10)
-                XingDunBootstrapConfiguration(configured = true, companyCode = "158158")
+                tenantFixture("158158")
             }.toHttpUrl().host
         }) { host, _ -> host }
         assertTrue(withTimeout(1500) { List(10) { async { query() } }.awaitAll() }.all { it == GW_158 })
