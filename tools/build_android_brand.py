@@ -12,6 +12,7 @@ import build_xuyinfang_release as release
 
 
 def export_release(commit, channel, brand):
+    release.check_channel(brand, channel)
     source = release.release_dir(brand)
     proof = source / f'{brand}-release-source.json'
     info = json.loads(proof.read_bytes())
@@ -48,10 +49,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--brand', required=True, choices=['xuyinfang', 'baiyu', 'xuyinfangim'])
     parser.add_argument('--channel', default='universal',
-                        choices=['universal', 'huawei', 'honor', 'xiaomi', 'oppo', 'vivo'])
+                        choices=['universal', *release.STORES])
     parser.add_argument('--mode', choices=['debug', 'release'], required=True)
     parser.add_argument('--commit')
     args = parser.parse_args()
+    release.check_channel(args.brand, args.channel)
     env = dict(os.environ, XINGDUN_RELEASE_CHANNEL=args.channel)
     if args.mode == 'debug':
         release.verify_checkout()

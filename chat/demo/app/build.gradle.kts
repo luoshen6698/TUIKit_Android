@@ -56,12 +56,32 @@ val offlinePushEnabled = (findProperty("XINGDUN_OFFLINE_PUSH_ENABLED") as String
 }
 
 val clientReleaseChannel = (findProperty("XINGDUN_RELEASE_CHANNEL") as String? ?: System.getenv("XINGDUN_RELEASE_CHANNEL")) ?: "universal"
+// Match the script policy even for direct Gradle, aggregate tasks and Android Studio builds.
+val storeChannels = setOf("huawei", "honor", "xiaomi", "oppo", "vivo")
+fun acceptsChannel(id: String) = when (id) {
+    "xuyinfang" -> clientReleaseChannel in storeChannels
+    "xuyinfangim" -> clientReleaseChannel == "universal"
+    else -> true
+}
+// Gradle may abbreviate assembleXuyinfangDebug to assembleXuyinfangimDebug
+// when the original variant is disabled. Never silently build a different app.
+val requestedBrands = gradle.startParameter.taskNames.mapNotNull { task ->
+    val name = task.substringAfterLast(':')
+    when {
+        name.contains("xuyinfangim", ignoreCase = true) -> "xuyinfangim"
+        name.contains("xuyinfang", ignoreCase = true) -> "xuyinfang"
+        else -> null
+    }
+}
+require((selectedBrand == null || acceptsChannel(selectedBrand)) && requestedBrands.all(::acceptsChannel)) {
+    "叙音坊 com.xuyinfang.app 仅限厂商渠道 $storeChannels。通用版请使用 -Pbrand=xuyinfangim -PXINGDUN_RELEASE_CHANNEL=universal。"
+}
 // Each store channel includes its vendor bridge and the existing Huawei fallback.
 val dedicatedXiaomiPushEnabled = offlinePushEnabled && clientReleaseChannel == "xiaomi"
 val dedicatedOPPOPushEnabled = offlinePushEnabled && clientReleaseChannel == "oppo"
 val dedicatedVivoPushEnabled = offlinePushEnabled && clientReleaseChannel == "vivo"
 val dedicatedHonorPushEnabled = offlinePushEnabled && clientReleaseChannel == "honor"
-val otherVendorPushEnabled = offlinePushEnabled && clientReleaseChannel !in setOf("huawei", "xiaomi", "vivo", "oppo", "honor")
+val otherVendorPushEnabled = offlinePushEnabled && clientReleaseChannel !in storeChannels
 
 // TIMPush 9.0.7652 bundles vendor JARs missing stack map frames. Rebuild only
 // their frames, leaving method instructions and the original AARs intact.
@@ -517,7 +537,8 @@ val verifyReleaseConfiguration by tasks.registering {
 }
 
 androidComponents.beforeVariants { variant ->
-    if (selectedBrand != null && variant.productFlavors.none { it.second == selectedBrand }) variant.enable = false
+    val brand = variant.productFlavors.single { it.first == "brand" }.second
+    if ((selectedBrand != null && brand != selectedBrand) || !acceptsChannel(brand)) variant.enable = false
 }
 val releasePreBuilds = brands.keys.map { "pre${it.replaceFirstChar { c -> c.uppercase() }}ReleaseBuild" }
 tasks.matching { it.name in releasePreBuilds }.configureEach {

@@ -10,8 +10,8 @@
 
 ## 日常开发与客户反馈
 
-- 叙音坊用 `brands/xuyinfang`，白羽用 `brands/baiyu`。分别核对品牌资源、包名、签名、推送和隐私协议。共用代码或构建工具变更验证两个品牌。私钥和厂商配置不得提交。
-- 开发验证可用本次未提交修改。运行 `python3 tools/build_android_brand.py --brand <品牌> --mode debug` 会执行所选品牌的 App 单测和开发构建。按影响补测相关模块及实际流程，正式出包的提交一致性要求只用于正式交付。
+- 叙音坊厂商渠道用 `brands/xuyinfang`，叙音坊IM 通用版用 `brands/xuyinfangim`，白羽用 `brands/baiyu`。分别核对品牌资源、包名、签名、推送和隐私协议。共用代码或构建工具变更验证两个品牌。私钥和厂商配置不得提交。
+- 开发验证可用本次未提交修改。运行 `python3 tools/build_android_brand.py --brand <品牌> --channel <渠道> --mode debug` 会执行所选品牌的 App 单测和开发构建。按影响补测相关模块及实际流程，正式出包的提交一致性要求只用于正式交付。
 - 排查客户反馈时，按需核实品牌、机型、系统、应用版本和渠道。区分应用内收发、后台推送与系统通知显示，按反馈的前台、后台或锁屏状态复测。厂商推送和后台能力用对应渠道的包及适用真机验证，注明未覆盖范围。
 - 升级问题优先验证从客户原版本覆盖安装后的登录状态、聊天记录和未发内容。回复仅在确有影响时提及品牌、可见版本号和渠道，测试包不能当作客户可下载的正式更新。
 
@@ -24,7 +24,7 @@
 
 ## 双品牌正式出包
 
-- 显式设置核准的 `VERSION_NAME`、`VERSION_CODE` 和 `XINGDUN_OFFLINE_PUSH_ENABLED`。叙音坊支持 `universal`、`huawei`、`honor`、`xiaomi`、`oppo`、`vivo`。白羽仅支持 `universal` 且须关闭厂商推送。
+- 显式设置核准的 `VERSION_NAME`、`VERSION_CODE` 和 `XINGDUN_OFFLINE_PUSH_ENABLED`。叙音坊 `com.xuyinfang.app` 仅支持 `huawei`、`honor`、`xiaomi`、`oppo`、`vivo`，调试及正式构建均须显式指定厂商。叙音坊IM `com.sparuscorp.xuyinfangim` 仅支持 `universal`。白羽仅支持 `universal` 且须关闭厂商推送。
 - 在 Android 根目录运行 `python3 tools/build_android_brand.py --brand <品牌> --channel <渠道> --mode release --commit <40位提交>`。默认执行所选品牌的正式版单测与构建。构建前后实时核对核准提交、本地 `main` 和 GitHub `origin/main`。源码未提交、版本不一致、网络异常或校验失败时停止，保留现场，不用缓存代替远端核对，不自动拉取或覆盖文件。
 - 确认本轮实际执行 R8 代码压缩。出现 R8 警告、跳过压缩、全局屏蔽警告或推送配置与渠道不符时停止交付。升级 TIMPush 时核对华为、荣耀桥接库保留规则及 vivo 栈映射。
 - **双品牌入口。** 在 `chat/demo/app/build/outputs/apk/brands/<品牌>/<渠道>/` 核对本次导出的同名 `.apk` 和 `.json`，文件名包含品牌、版本、构建号和渠道。

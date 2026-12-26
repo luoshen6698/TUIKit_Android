@@ -226,6 +226,42 @@ class ReleaseSourceTests(unittest.TestCase):
         record.assert_called_once_with(self.current, 'universal', self.current, None, None, False, 'xuyinfangim')
         self.assertEqual(self.marker.read_text(), 'original')
 
+    def test_removed_universal_and_im_store_rejected_before_signing_or_export(self):
+        self.marker.write_text('historical')
+        with patch.object(subprocess, 'run') as run:
+            for channel in ('', 'universal', 'UNIVERSAL', 'unknown', None):
+                with patch.dict(os.environ, clear=True):
+                    if channel is not None:
+                        os.environ['XINGDUN_RELEASE_CHANNEL'] = channel
+                    with self.assertRaisesRegex(SystemExit, 'xuyinfangim'):
+                        self.invoke(self.current)
+            for brand, channel in [('xuyinfang', 'universal'), ('xuyinfangim', 'xiaomi')]:
+                for mode in ('debug', 'release'):
+                    args = ['build_android_brand.py', '--brand', brand, '--mode', mode, '--commit', self.current]
+                    if channel != 'universal':
+                        args.extend(['--channel', channel])
+                    with patch.object(sys, 'argv', args), self.assertRaisesRegex(SystemExit, 'universal'):
+                        brands.main()
+                with self.assertRaisesRegex(SystemExit, 'universal'):
+                    brands.export_release(self.current, channel, brand)
+                with self.assertRaisesRegex(SystemExit, 'universal'):
+                    release.record_artifact(self.current, channel, self.current, None, None, False, brand)
+            run.assert_not_called()
+        self.assertEqual(self.marker.read_text(), 'historical')
+
+    def test_store_builds_keep_original_package_and_channel(self):
+        self.mock_build(lambda *args, **kwargs: 0)
+        with patch.object(release, 'record_artifact') as record:
+            for channel in ('huawei', 'honor', 'xiaomi', 'oppo', 'vivo'):
+                with self.subTest(channel=channel):
+                    self.assertEqual(release.build_signed(self.current, 'xuyinfang', channel), 0)
+                    self.assertIn('-PXINGDUN_RELEASE_CHANNEL=' + channel, self.gradle.call_args.args[0])
+                    self.assertIn(':app:assembleXuyinfangRelease', self.gradle.call_args.args[0])
+                    self.assertEqual(record.call_args.args[1], channel)
+                    self.assertEqual(record.call_args.args[-1], 'xuyinfang')
+                    with self.assertRaisesRegex(SystemExit, 'universal'):
+                        release.build_signed(self.current, 'xuyinfangim', channel)
+
     def test_baiyu_rejects_vendor_configuration(self):
         for channel, push in [('honor', 'false'), ('universal', 'true')]:
             with patch.dict(os.environ, XINGDUN_OFFLINE_PUSH_ENABLED=push), self.assertRaisesRegex(SystemExit, 'universal'):

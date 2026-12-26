@@ -26,6 +26,15 @@ SDK = Path.home() / 'Library/Android/sdk'
 KEYSTORE = Path.home() / '.config/xuyinfang/android-signing/xuyinfang-release.p12'
 SERVICE = 'com.xuyinfang.app.android.release-keystore'
 ALIAS = 'xuyinfang_release'
+STORES = ('huawei', 'honor', 'xiaomi', 'oppo', 'vivo')
+
+
+def check_channel(brand, channel):
+    if brand == 'xuyinfang' and channel not in STORES:
+        raise SystemExit('叙音坊 com.xuyinfang.app 仅限厂商渠道。通用版请使用 --brand xuyinfangim --channel universal。')
+    if brand == 'xuyinfangim' and channel != 'universal':
+        raise SystemExit('叙音坊IM com.sparuscorp.xuyinfangim 仅限 universal。厂商包请使用 --brand xuyinfang。')
+
 
 def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT).decode('utf-8')
@@ -119,6 +128,7 @@ def run_gradle(command, cwd, env, brand='xuyinfang'):
 
 
 def record_artifact(commit, channel, remote, previous_stamp, previous_record, push_enabled, brand='xuyinfang'):
+    check_channel(brand, channel)
     output = release_dir(brand)
     brand_file = ROOT / 'brands' / brand / 'brand.json'
     package, certificate = PACKAGE, CERTIFICATE
@@ -200,6 +210,7 @@ def main():
 
 
 def build_signed(commit, brand, channel, tasks=()):
+    check_channel(brand, channel)
     verify_source(commit)
     if '--dry-run' in tasks or '-m' in tasks:
         raise SystemExit('Gradle dry runs cannot certify an APK. Use --source-only to check the source.')
@@ -250,7 +261,8 @@ def build_signed(commit, brand, channel, tasks=()):
     command = ['./gradlew', '--no-daemon', '--max-workers=2', '--console=plain',
                '-Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8',
                '-Pkotlin.compiler.execution.strategy=in-process',
-               '-Pbrand=' + brand, '-PXINGDUN_HOME_ENABLED=true', '-PXINGDUN_OFFLINE_PUSH_ENABLED=' + push_enabled, *tasks]
+               '-Pbrand=' + brand, '-PXINGDUN_RELEASE_CHANNEL=' + channel,
+               '-PXINGDUN_HOME_ENABLED=true', '-PXINGDUN_OFFLINE_PUSH_ENABLED=' + push_enabled, *tasks]
     result = run_gradle(command, cwd=ROOT / 'chat/demo', env=env, brand=brand)
     if result != 0:
         return result
