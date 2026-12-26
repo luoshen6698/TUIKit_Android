@@ -13,6 +13,7 @@ internal class MessageRetryCoordinator {
         submit: (T, () -> Unit) -> Unit,
         refresh: () -> Unit,
         authorize: ((Boolean) -> Unit) -> Unit = { it(true) },
+        trackTransfer: (() -> (() -> Unit))? = null,
     ) {
         if (key.account.isBlank() || key.conversation.isBlank() || key.id.isBlank()) return
         val reading = Any()
@@ -23,11 +24,13 @@ internal class MessageRetryCoordinator {
             if (pending.containsKey(key)) return
             pending[key] = reading
         }
+        val stopTracking = trackTransfer?.invoke()
         fun finish(phase: Any) {
             synchronized(pending) {
                 if (pending[key] !== phase) return
                 pending.remove(key)
             }
+            stopTracking?.invoke()
             refresh()
         }
         fun guarded(phase: Any, action: () -> Unit) {

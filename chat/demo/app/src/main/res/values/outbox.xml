@@ -3,4 +3,9 @@
     <string name="xingdun_outbox_review">Messages awaiting verification</string>
     <string name="xingdun_outbox_explain">Check the chat before resending. These messages were not resent automatically. Long press to copy.\n\n%1$s</string>
     <string name="xingdun_outbox_dismiss">Dismiss reminder</string>
+    <string name="xingdun_update_send_reminder">Before updating, check that your messages and files have been sent. If unsure, check the chat before resending.</string>
+    <string name="xingdun_update_wait">Messages or files are still being processed. Stay online until sending finishes, then try updating again.</string>
+    <string name="xingdun_update_required_wait">Updating now may interrupt outgoing messages and files. Stay online and wait if possible. Check the chat before resending.</string>
+    <string name="xingdun_update_download_anyway">Download anyway</string>
+    <string name="xingdun_update_unknown">Sending status is unavailable. Updating may interrupt outgoing messages or files. Stay online and try again. Check the chat before resending.</string>
 </resources>

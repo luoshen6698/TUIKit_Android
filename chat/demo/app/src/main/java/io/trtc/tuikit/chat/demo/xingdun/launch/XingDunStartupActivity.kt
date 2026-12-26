@@ -307,7 +307,8 @@ class XingDunStartupActivity : AppCompatActivity() {
             return@coroutineScope
         }
 
-        if (XingDunSessionManager.currentSession() == null) {
+        val startupSession = XingDunSessionManager.currentSession()
+        if (startupSession == null) {
             if (XingDunSessionManager.hasStoredSession()) throw StartupRetryException()
             routeToAuthentication()
             return@coroutineScope
@@ -332,6 +333,21 @@ class XingDunStartupActivity : AppCompatActivity() {
         val versionCheck = async {
             if (validationIsFresh) null
             else startupResult("version") { XingDunSessionManager.checkVersion() }
+        }
+        if (!validationIsFresh && XingDunStartupRecoveryPolicy.awaitPilotDirectory(
+                enterprise,
+                incomingCall = { incomingCallLaunch || hasIncomingCall(startupSession) },
+                authenticatedWakeup = wakeupSession != null,
+                refresh = enterpriseRefresh,
+            )
+        ) {
+            if (!isStartupActive() || authenticationTicket?.let {
+                    XingDunCredentialRecoveryCoordinator.ownsAuthentication(it)
+                } != true
+            ) return@coroutineScope
+            if (!XingDunSessionManager.matchesCurrentIMIdentity(startupSession.sdkAppId, startupSession.timUserId)) {
+                throw StartupRetryException()
+            }
         }
         val restoredSession = (if (wakeupSession != null) Result.success(wakeupSession)
             else startupResult("restore") { XingDunSessionManager.restore(preferCachedCredentials = true) })
@@ -483,18 +499,17 @@ class XingDunStartupActivity : AppCompatActivity() {
             }
             val dialog = AlertDialog.Builder(this)
                 .setTitle(if (result.isForce) R.string.xingdun_force_update else R.string.xingdun_update_available)
-                .setMessage(listOfNotNull(version.versionName ?: version.versionCode, version.updateLog)
-                    .joinToString("\n\n"))
                 .setCancelable(!result.isForce)
-                .setPositiveButton(R.string.xingdun_update_now) { _, _ ->
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                    complete(!result.isForce)
-                }
                 .apply {
                     if (!result.isForce) setNegativeButton(R.string.xingdun_update_later) { _, _ -> complete(true) }
                 }
                 .setOnCancelListener { complete(!result.isForce) }
-                .create()
+                .createUpdateDialog(result.isForce,
+                    listOfNotNull(version.versionName ?: version.versionCode, version.updateLog).joinToString("\n\n")
+                ) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    complete(!result.isForce)
+                }
             continuation.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }
             dialog.show()
         }

@@ -3,4 +3,9 @@
     <string name="xingdun_outbox_review">メッセージを確認してください</string>
     <string name="xingdun_outbox_explain">自動再送していません。履歴を確認し、未送信の場合のみ再送してください。長押しでコピーできます。\n\n%1$s</string>
     <string name="xingdun_outbox_dismiss">今後表示しない</string>
+    <string name="xingdun_update_send_reminder">更新前にメッセージやファイルの送信が完了していることを確認してください。二重送信を防ぐため、再送前にチャット履歴を確認してください。</string>
+    <string name="xingdun_update_wait">処理中のメッセージやファイルがあります。ネットワークに接続したまま、送信完了後にもう一度更新してください。</string>
+    <string name="xingdun_update_required_wait">今すぐ更新すると、メッセージやファイルの送信が中断される場合があります。接続したまま送信完了を待ち、再送前にチャット履歴を確認してください。</string>
+    <string name="xingdun_update_download_anyway">ダウンロードを続ける</string>
+    <string name="xingdun_update_unknown">送信状況を確認できません。更新すると送信が中断される場合があります。接続したままもう一度お試しください。再送前にチャット履歴を確認してください。</string>
 </resources>

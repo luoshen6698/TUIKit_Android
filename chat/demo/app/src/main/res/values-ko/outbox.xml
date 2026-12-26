@@ -3,4 +3,9 @@
     <string name="xingdun_outbox_review">메시지를 확인하세요</string>
     <string name="xingdun_outbox_explain">자동 재전송하지 않았습니다. 대화 기록을 확인한 후 전송되지 않은 경우에만 다시 보내세요. 길게 눌러 복사할 수 있습니다.\n\n%1$s</string>
     <string name="xingdun_outbox_dismiss">다시 알리지 않기</string>
+    <string name="xingdun_update_send_reminder">업데이트 전에 메시지와 파일 전송이 완료되었는지 확인하세요. 중복 전송을 방지하려면 다시 보내기 전에 대화 기록을 확인하세요.</string>
+    <string name="xingdun_update_wait">처리 중인 메시지 또는 파일이 있습니다. 인터넷 연결을 유지하고 전송이 끝난 후 다시 업데이트하세요.</string>
+    <string name="xingdun_update_required_wait">지금 업데이트하면 메시지나 파일 전송이 중단될 수 있습니다. 연결을 유지하고 전송이 끝날 때까지 기다리세요. 다시 보내기 전에 대화 기록을 확인하세요.</string>
+    <string name="xingdun_update_download_anyway">계속 다운로드</string>
+    <string name="xingdun_update_unknown">전송 상태를 확인할 수 없습니다. 업데이트하면 전송이 중단될 수 있습니다. 연결을 유지하고 다시 시도하세요. 다시 보내기 전에 대화 기록을 확인하세요.</string>
 </resources>

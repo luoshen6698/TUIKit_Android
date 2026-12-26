@@ -3,4 +3,9 @@
     <string name="xingdun_outbox_review">تحقق من الرسائل</string>
     <string name="xingdun_outbox_explain">لم تتم إعادة الإرسال تلقائيًا. راجع المحادثة قبل الإرسال مجددًا. اضغط مطولًا للنسخ.\n\n%1$s</string>
     <string name="xingdun_outbox_dismiss">إخفاء التذكير</string>
+    <string name="xingdun_update_send_reminder">قبل التحديث، تأكد من إرسال الرسائل والملفات. إذا لم تكن متأكدًا، فتحقق من سجل المحادثة لتجنب الإرسال مرتين.</string>
+    <string name="xingdun_update_wait">ما زالت بعض الرسائل أو الملفات قيد المعالجة. ابق متصلًا بالإنترنت وحاول التحديث مجددًا بعد اكتمال الإرسال.</string>
+    <string name="xingdun_update_required_wait">قد يؤدي التحديث الآن إلى مقاطعة إرسال الرسائل والملفات. يُفضل البقاء متصلًا حتى اكتمال الإرسال. تحقق من سجل المحادثة قبل إعادة الإرسال.</string>
+    <string name="xingdun_update_download_anyway">متابعة التنزيل</string>
+    <string name="xingdun_update_unknown">تعذر التحقق من حالة الإرسال. قد يؤدي التحديث إلى مقاطعة الإرسال. ابق متصلًا وأعد المحاولة. تحقق من سجل المحادثة قبل إعادة الإرسال.</string>
 </resources>

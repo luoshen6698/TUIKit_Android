@@ -6,6 +6,7 @@ import io.trtc.tuikit.atomicxcore.api.CompletionHandler
 import io.trtc.tuikit.atomicxcore.api.message.MessageInputStore
 import io.trtc.tuikit.atomicxcore.api.message.SendMessagePayload
 import io.trtc.tuikit.atomicxcore.api.message.SendMessageOption
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -94,6 +95,25 @@ class IMSendQueue(
     private val accountSlots = Semaphore(3)
     private val conversations = mutableMapOf<String, Conversation>()
     internal val size get() = pending
+
+    // Main-thread snapshot for the update dialog. File preparation and retries can
+    // finish on SDK/IO threads. Neither contributes to the queue's admission limit.
+    private val transfers = AtomicInteger()
+    val outgoingStatusUnavailable: Boolean
+        get() = !lifetime.isActive || texts?.recoveryFailed == true
+    val hasOutgoingWork: Boolean
+        get() = pending > 0 || transfers.get() > 0 || texts?.hasWork == true
+
+    internal fun startTransfer(): () -> Unit {
+        transfers.incrementAndGet()
+        return { transfers.decrementAndGet() }
+    }
+
+    internal fun trackPreparation(job: Job) {
+        val finish = startTransfer()
+        job.invokeOnCompletion { finish() }
+    }
+
     internal var uploads: InterruptedFileUploads? = null
         private set
     internal fun connected() = lifetime.isActive && current === this && ready()

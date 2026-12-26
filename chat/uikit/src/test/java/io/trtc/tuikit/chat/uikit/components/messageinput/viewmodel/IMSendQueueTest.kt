@@ -20,6 +20,39 @@ class IMSendQueueTest {
         override fun onFailure(code: Int, desc: String) { results += code }
     }
 
+    @Test fun updateGuardCoversFilePreparationOfflineQueueAndSdkAcknowledgement() = runBlocking {
+        var online = false
+        val queue = IMSendQueue(this, { online }, {}, elapsedMillis = { 1L })
+        val preparation = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val callback = Callback()
+        val sdk = CompletableDeferred<CompletionHandler>()
+        try {
+            assertFalse(queue.hasOutgoingWork)
+            queue.trackPreparation(preparation)
+            queue.trackPreparation(cancelled)
+            cancelled.cancel()
+            assertTrue(queue.hasOutgoingWork)
+            assertEquals(0, queue.size)
+            queue.submit("group_test", callback) { sdk.complete(it) }
+            preparation.complete(Unit)
+            yield()
+            assertTrue(queue.hasOutgoingWork)
+            assertFalse(sdk.isCompleted)
+            online = true
+            queue.resume()
+            withTimeout(1000) {
+                val reply = sdk.await()
+                assertTrue(queue.hasOutgoingWork)
+                reply.onSuccess()
+                while (queue.hasOutgoingWork) yield()
+            }
+            assertEquals(listOf(0), callback.results)
+            queue.trackPreparation(cancelled)
+            assertFalse(queue.hasOutgoingWork)
+        } finally { queue.close() }
+    }
+
     @Test fun peerDenialShowsOneExplanationAndStillCompletesBusinessCallbacks() = runBlocking {
         val notices = mutableListOf<String>()
         fun denied(): IMSendQueue.PeerCheck {

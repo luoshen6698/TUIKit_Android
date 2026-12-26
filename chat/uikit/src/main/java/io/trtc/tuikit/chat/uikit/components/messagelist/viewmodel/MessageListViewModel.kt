@@ -660,6 +660,7 @@ class MessageListViewModel(
         if (key.id in confirmedRetries.value) return
         retries.retry<V2TIMMessage>(
             key,
+            trackTransfer = queue?.let { it::startTransfer },
             lookup = { target, complete ->
                 manager.findMessages(listOf(target.id), object : V2TIMValueCallback<List<V2TIMMessage>> {
                     override fun onSuccess(value: List<V2TIMMessage>?) {

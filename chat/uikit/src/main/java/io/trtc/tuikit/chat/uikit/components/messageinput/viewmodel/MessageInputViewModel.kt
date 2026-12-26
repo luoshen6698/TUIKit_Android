@@ -188,7 +188,7 @@ class MessageInputViewModel(
         mediaTail = viewModelScope.launch(Dispatchers.IO) {
             previous?.join()
             block()
-        }
+        }.also { sendQueue?.trackPreparation(it) }
     }
 
     private suspend fun sendAlbumPickerMedia(context: Context, media: AlbumMedia, path: String) {
@@ -565,7 +565,7 @@ class MessageInputViewModel(
                         sendFileMessage(context, uri)
                         delay(100)
                     }
-                }
+                }.also { sendQueue?.trackPreparation(it) }
             }
 
             override fun onCanceled() {
@@ -723,7 +723,7 @@ class MessageInputViewModel(
                 }
                 submitMessage(payload, option, if (fingerprint == null) handler else uploads.monitor(fingerprint, handler))
             }
-        }
+        }.also { sendQueue?.trackPreparation(it) }
     }
 
     fun sendAudioMessage(filePath: String, duration: Int) {

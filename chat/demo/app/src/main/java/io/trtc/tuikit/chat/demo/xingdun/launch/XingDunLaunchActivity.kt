@@ -303,27 +303,24 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
                     return@withResumed
                 }
                 if (result.isForce) requireVersionRetry(R.string.xingdun_force_update)
+                val details = listOfNotNull(
+                    version.versionName?.takeIf(String::isNotBlank)
+                        ?: version.versionCode.takeIf(String::isNotBlank),
+                    version.updateLog?.takeIf(String::isNotBlank)
+                ).joinToString("\n\n")
                 versionDialog = AlertDialog.Builder(this@XingDunLaunchActivity)
                     .setTitle(if (result.isForce) R.string.xingdun_force_update else R.string.xingdun_update_available)
-                    .setMessage(
-                        listOfNotNull(
-                            version.versionName?.takeIf(String::isNotBlank)
-                                ?: version.versionCode.takeIf(String::isNotBlank),
-                            version.updateLog?.takeIf(String::isNotBlank)
-                        ).joinToString("\n\n")
-                    )
                     .setCancelable(!result.isForce)
-                    .setPositiveButton(R.string.xingdun_update_now) { _, _ ->
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, downloadUri)) }
-                        if (!result.isForce) restoreSession()
-                    }
                     .apply {
                         if (!result.isForce) {
                             setNegativeButton(R.string.xingdun_update_later) { _, _ -> restoreSession() }
                             setOnCancelListener { restoreSession() }
                         }
                     }
-                    .show()
+                    .createUpdateDialog(result.isForce, details) {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, downloadUri)) }
+                        if (!result.isForce) restoreSession()
+                    }.also { it.show() }
             }
         }
     }

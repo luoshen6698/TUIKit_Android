@@ -104,6 +104,7 @@ import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunQRCodeParser
 import io.trtc.tuikit.chat.demo.xingdun.routing.XingDunQRCodeRoute
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunAccountDeletionReceiptStore
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
+import io.trtc.tuikit.chat.demo.xingdun.launch.createUpdateDialog
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunTenantSessionCoordinator
 import io.trtc.tuikit.chat.uikit.components.audioplayer.AudioPlayer
@@ -5066,14 +5067,14 @@ open class XingDunFeatureActivity : BaseActivity() {
                             .setTitle(if (result.isForce) R.string.xingdun_force_update else R.string.xingdun_update_available)
                             .setMessage(message)
                         if (!result.isForce) builder.setNegativeButton(R.string.xingdun_update_later, null)
-                        if (downloadUri != null) {
-                            builder.setPositiveButton(R.string.xingdun_update_now) { _, _ ->
+                        val dialog = if (downloadUri != null) {
+                            builder.createUpdateDialog(result.isForce, message) {
                                 startActivity(Intent(Intent.ACTION_VIEW, downloadUri))
                             }
                         } else {
-                            builder.setPositiveButton(android.R.string.ok, null)
+                            builder.setPositiveButton(android.R.string.ok, null).create()
                         }
-                        builder.create().apply {
+                        dialog.apply {
                             setCancelable(!result.isForce)
                             setCanceledOnTouchOutside(!result.isForce)
                             show()

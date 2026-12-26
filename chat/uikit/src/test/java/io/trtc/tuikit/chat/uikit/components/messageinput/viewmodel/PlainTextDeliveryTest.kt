@@ -24,7 +24,8 @@ class PlainTextDeliveryTest {
         val done = ConcurrentHashMap<String, Boolean>()
         var full = false
         override fun save(item: SavedText) { check(!full); saved.add(item.id) }
-        override fun pending() = rows.asFlow()
+        var unavailable = false
+        override fun pending() = if (unavailable) error("Read failed") else rows.asFlow()
         override fun claim(id: String) = claimed.add(id)
         override fun finish(id: String, success: Boolean) { done[id] = success }
         override suspend fun review(conversation: String) = rows.filter { it.conversation == conversation && it.id in claimed && done[it.id] != true }
@@ -44,24 +45,39 @@ class PlainTextDeliveryTest {
         }
     }
 
+    @Test fun aFailedRecoveryCannotConfirmAnEmptyQueue() = scenario {
+        val queue = IMSendQueue(this, { true }, {})
+        var errors = 0
+        val journal = Journal().apply { unavailable = true }
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, { errors++ })
+        while (delivery.hasWork) delay(1)
+        assertTrue(delivery.recoveryFailed)
+        assertEquals(1, errors)
+        assertEquals(0, queue.size)
+    }
+
     @Test fun replayWaitsForConnectionAndClaimsOnceBeforeSdk() = scenario {
         val journal = Journal((1..32).map { row(it.toString()) })
         var online = false
         val queue = IMSendQueue(this, { online }, { error("auth") })
         val submitted = mutableListOf<String>()
         var errors = 0
-        PlainTextDelivery(this, queue, journal, { true }, { errors++ }) { item, callback ->
+        val delivery = PlainTextDelivery(this, queue, journal, { true }, { errors++ }) { item, callback ->
             assertTrue(item.id in journal.claimed)
             submitted.add(item.id)
             callback.onSuccess()
             callback.onFailure(-1, "duplicate")
         }
+        assertTrue(delivery.hasWork)
         while (queue.size < journal.rows.size) delay(1)
+        assertTrue(delivery.hasWork)
         assertTrue(submitted.isEmpty())
         assertTrue(journal.claimed.isEmpty())
         online = true
         repeat(3) { queue.resume() }
         while (journal.done.size < journal.rows.size) delay(1)
+        while (delivery.hasWork) delay(1)
+        assertFalse(delivery.recoveryFailed)
         assertEquals(journal.rows.map { it.id }, submitted)
         assertTrue(journal.done.values.all { it })
         assertEquals(0, errors)
@@ -74,7 +90,9 @@ class PlainTextDeliveryTest {
         val callback = Callback()
         var cleared = false
         delivery.enqueue(row("a"), callback, { cleared = true }) { fail() }
+        assertTrue(delivery.hasWork)
         assertEquals(-1, callback.result.await())
+        while (delivery.hasWork) delay(1)
         assertFalse(cleared)
         assertTrue(journal.claimed.isEmpty())
     }

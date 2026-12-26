@@ -39,13 +39,17 @@ internal class PlainTextDelivery(
     private val acknowledged = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val sentConversations = acknowledged.asSharedFlow()
     private var saving = 0
+    private val recovery: Job
+    var recoveryFailed = false
+        private set
+    val hasWork get() = !recovery.isCompleted || saving > 0 || active.isNotEmpty()
 
     fun clearPreviews() { waiting.value = emptyList() }
 
 
     init {
         scope.coroutineContext[Job]!!.invokeOnCompletion { journal.close() }
-        scope.launch {
+        recovery = scope.launch {
             writes.withLock {
                 try {
                     journal.pending().flowOn(Dispatchers.IO).collect { item ->
@@ -53,7 +57,10 @@ internal class PlainTextDelivery(
                         else withContext(Dispatchers.IO) { journal.finish(item.id, false) }
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { if (current()) reportFailure() }
+                catch (_: Exception) {
+                    recoveryFailed = true
+                    if (current()) reportFailure()
+                }
             }
         }
     }

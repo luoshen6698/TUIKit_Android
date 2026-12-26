@@ -23,6 +23,29 @@ class MessageRetryCoordinatorTest {
         }, { refreshes++ })
     }
 
+    @Test fun updateGuardTracksOneRetryThroughCompletionAndSynchronousFailure() {
+        var running = 0
+        var rejected = false
+        fun start() = retries.retry<Record>(key, { _, done -> done(original) }, { true },
+            { _, done -> done(true) }, { _, finish ->
+                if (rejected) error("SDK unavailable")
+                callbacks.add(finish)
+            }, {}, trackTransfer = {
+                running++
+                val end: () -> Unit = { running-- }
+                end
+            })
+        start()
+        start()
+        assertEquals(1, running)
+        callbacks.single()()
+        callbacks.single()()
+        assertEquals(0, running)
+        rejected = true
+        start()
+        assertEquals(0, running)
+    }
+
     @Test fun secondFailureKeepsTheOriginalAndAllowsAnExplicitRetry() {
         retry()
         retry()
