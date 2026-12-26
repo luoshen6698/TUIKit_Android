@@ -47,14 +47,15 @@ class XingDunTenantRoutesTest {
             assertEquals(enabled, routes.applies(config))
             if (!enabled) continue
             val seen = mutableListOf<String>()
+            val target = if (code == "158158") "api-1.jzxkgp.com" else "m-$key.jzxkgp.com"
             val winner = routes.directory(lookup) {
                 assertEquals(code, it.url.queryParameter("company_code"))
                 assertNull(it.header("Authorization"))
                 seen += it.url.host
-                if (it.url.host == "m-$key.jzxkgp.com") config else other
+                if (it.url.host == target) config else other
             }
             assertEquals(config, winner)
-            assertEquals(listOf("api.xuyinfang365.bid", "api.jzxkgp.com", "m-$key.jzxkgp.com"), seen)
+            assertEquals(listOf("api.xuyinfang365.bid", "api.jzxkgp.com", target), seen)
             for (bad in listOf(config.copy(company = other.company), config.copy(sdkAppId = 0),
                     config.copy(appCode = "baiyu"), config.copy(apiBaseUrl = other.apiBaseUrl))) {
                 assertFalse(routes.validPrimary(config.apiBaseUrl!!.toHttpUrl(), bad))
@@ -79,7 +80,7 @@ class XingDunTenantRoutesTest {
             val original = config.apiBaseUrl!!.toHttpUrl()
             val expected = mutableSetOf(original.host, alias, extra, relay)
             if (code == "158158") expected.add(GW_158)
-            (1..5).forEach { expected.add("api-$key-$it.jzxkgp.com") }
+            else (1..5).forEach { expected.add("api-$key-$it.jzxkgp.com") }
             val source = "$original/message/c2cPeerState?a=1%2F2".toHttpUrl()
             assertTrue(runCatching { routes.route(source, key, foreign) }.exceptionOrNull() is IOException)
             if (!enabled) {
@@ -112,6 +113,38 @@ class XingDunTenantRoutesTest {
             assertFalse(routes.isTransport("https://$relay/prod/im/v1/auth/login".toHttpUrl()))
             assertFalse(routes.isTransport("https://$foreign/$code/prod/im/v1/auth/login".toHttpUrl()))
         }
+    }
+
+    @Test fun withdrawn158OriginsCannotReturnThroughDiscoveryBackupsOrCachedRoutes() = runBlocking {
+        if (!enabled) return@runBlocking
+        val withdrawn = listOf("m-158158.jzxkgp.com") + (1..5).map { "api-158158-$it.jzxkgp.com" }
+        val shared = setOf("api.jzxkgp.com") + (1..3).map { "api-$it.jzxkgp.com" }
+        for (query in listOf("company_code=158158", "domain=api.xyf158158.bid")) {
+            val tried = mutableListOf<String>()
+            val error = runCatching {
+                routes.directory(request(query)) {
+                    tried += it.url.host
+                    throw IOException("Offline")
+                }
+            }.exceptionOrNull()
+            assertTrue(error is IOException)
+            assertEquals(shared, tried.filter(routes::reserved).toSet())
+        }
+        val enterprise = tenantFixture("158158").copy(backupDomains = withdrawn.map { "https://$it" })
+        val source = "$API_158/auth/login".toHttpUrl()
+        for (host in withdrawn) {
+            assertFalse(routes.isTransport("https://$host/158158/prod/im/v1/auth/login".toHttpUrl()))
+            assertTrue(runCatching { routes.route(source, "158158", host) }.exceptionOrNull() is IOException)
+        }
+        val tried = mutableListOf<String>()
+        val failure = runCatching {
+            routes.business(enterprise, null) {
+                tried += it.url.host
+                throw IOException("Offline")
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(setOf(source.host, GW_158, "t-158158.jzxkgp.com"), tried.toSet())
     }
 
     @Test fun sessionsRetainTheirOwnIdentityAcrossUpgradeFromOldHosts() {
@@ -151,8 +184,13 @@ class XingDunTenantRoutesTest {
             XingDunClientReleaseIdentity.current().forEach { (k, v) -> builder.addQueryParameter(k, v) }
             val lookup = Request.Builder().url(builder.addQueryParameter("company_code", key).build())
                 .header("X-App-Code", "xuyinfang").header("X-XingDun-Client-Platform", "android").build()
-            val entry = if (mode == "original") lookup.url.host else "m-$key.jzxkgp.com"
+            val entry = when {
+                mode == "original" -> lookup.url.host
+                code == "158158" -> "api.jzxkgp.com"
+                else -> "m-$key.jzxkgp.com"
+            }
             val hosts = if (mode == "original") listOf(tenantFixture(code).apiBaseUrl!!.toHttpUrl().host)
+                else if (code == "158158") listOf("t-158158.jzxkgp.com")
                 else listOf("api-$key-1.jzxkgp.com", "t-$key.jzxkgp.com")
             suspend fun fetch(candidate: Request, expected: String): XingDunBootstrapConfiguration {
                 if (candidate.url.host != expected) throw IOException("Simulated unavailable route")

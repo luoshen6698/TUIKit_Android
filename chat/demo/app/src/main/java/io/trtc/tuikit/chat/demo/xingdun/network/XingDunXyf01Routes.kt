@@ -35,13 +35,16 @@ internal object XingDunXyf01Routes {
         "app_build", "client_package", "company_code", "domain")
 
     // Deployment inventory, never generated from arbitrary user input or untrusted bootstrap aliases.
-    private class Tenant(val code: String, val id: Int, val domain: String) {
+    private class Tenant(val code: String, val id: Int, val domain: String, val relayOnly: Boolean = false) {
         val lookupHost = "api.$domain"
         val base = (if (code == "xyf01") PRIMARY else "https://$lookupHost/prod/im/v1").toHttpUrl()
         val key = code.lowercase(Locale.ROOT)
-        val directories = listOf("api", "m-$key", "api-1", "api-2", "api-3").map { "$it.jzxkgp.com" }
-        val gateways = listOf("api-$key-1", "t-$key", "api-$key-2", "api-$key-3",
-            "api-$key-4", "api-$key-5").map { "$it.jzxkgp.com" }
+        // Exclude withdrawn ingress hosts at the trust boundary, including cached route rewrites.
+        val directories = listOfNotNull("api", "m-$key".takeUnless { relayOnly }, "api-1", "api-2", "api-3")
+            .map { "$it.jzxkgp.com" }
+        val gateways = if (relayOnly) listOf("t-$key.jzxkgp.com") else
+            listOf("api-$key-1", "t-$key", "api-$key-2", "api-$key-3", "api-$key-4", "api-$key-5")
+                .map { "$it.jzxkgp.com" }
         val legacyGateway = GW_158.takeIf { code == "158158" }
 
         fun matches(config: XingDunBootstrapConfiguration) =
@@ -82,7 +85,7 @@ internal object XingDunXyf01Routes {
         Tenant("xyf888", 7, "xyf888.bid"),
         Tenant("XT8899", 8, "xt8899.bid"),
         Tenant("666888", 9, "xyf666888.bid"),
-        Tenant("158158", 10, "xyf158158.bid"),
+        Tenant("158158", 10, "xyf158158.bid", relayOnly = true),
     )
     private fun tenant(code: String?) = tenants.firstOrNull { code == it.code || code == it.key }
 
@@ -285,7 +288,9 @@ internal object XingDunXyf01Routes {
         }
     }
 
-    private fun isRelay(host: String) = tenants.any { host == "m-${it.key}.jzxkgp.com" || host == "t-${it.key}.jzxkgp.com" }
+    private fun isRelay(host: String) = tenants.any {
+        host == "t-${it.key}.jzxkgp.com" || (!it.relayOnly && host == "m-${it.key}.jzxkgp.com")
+    }
 
     private fun elapsedMs(start: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
 
