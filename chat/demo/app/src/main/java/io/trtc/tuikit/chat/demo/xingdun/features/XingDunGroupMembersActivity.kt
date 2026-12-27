@@ -35,6 +35,7 @@ import io.trtc.tuikit.atomicxcore.api.contact.ContactStore
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.BaseActivity
 import io.trtc.tuikit.chat.demo.xingdun.network.GroupImport
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAdministratorContact
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
 import io.trtc.tuikit.chat.demo.xingdun.network.readGroupImport
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
@@ -47,12 +48,15 @@ import io.trtc.tuikit.chat.uikit.components.config.BusinessActionRegistry
 import io.trtc.tuikit.chat.uikit.components.config.BusinessActionResult
 import io.trtc.tuikit.chat.uikit.components.chatsetting.ui.ContactPickerDialog
 import io.trtc.tuikit.chat.uikit.components.widgets.Avatar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Tenant-authoritative group-member list aligned with the active iOS page. */
 open class XingDunGroupMembersActivity : BaseActivity() {
@@ -80,12 +84,18 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private var members: List<XingDunGroupMember> = emptyList()
     private var listContainer: LinearLayout? = null
     private val moderation by lazy { intent.getIntExtra(EXTRA_MODERATION, 0) }
-    private var shown = 50
+    private var shown = DISPLAY_PAGE_SIZE
+    private var listActive = false
+    private var refreshOnReturn = false
+    private var searchJob: Job? = null
+    private var contactsJob: Job? = null
+    private var contacts: Map<String, XingDunAdministratorContact>? = null
+    private var contactsFailed = false
     private var loadVersion = 0
-    private val account by lazy { XingDunSessionManager.currentUiSession()?.scopeKey }
+    private val account by lazy { XingDunSessionManager.currentUiSession() }
     private var memberImport: GroupImport? = null
     private var importing = false
-    private fun sameOwner() = account != null && account == XingDunSessionManager.currentUiSession()?.scopeKey
+    private fun sameOwner() = account?.let { XingDunSessionManager.currentUiSession()?.sameIMLogin(it) } == true
     private fun XingDunGroupMember.mutedNow() =
         isMuted && (muteUntil <= 0 || muteUntil > System.currentTimeMillis() / 1000)
 
@@ -126,12 +136,38 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        detail?.let(::renderMemberList)
+        if (!isDebugPreview && !sameOwner()) { finish(); return }
+        listActive = true
+        if (refreshOnReturn && !importing && operatingUserID == null) {
+            refreshOnReturn = false
+            detail = null
+            showLoading()
+            load()
+        } else {
+            detail?.let(::renderMemberList)
+        }
     }
 
     override fun onPause() {
-        root.removeCallbacks(refreshExpiry)
+        listActive = false
+        searchJob?.cancel()
+        if (::root.isInitialized) root.removeCallbacks(refreshExpiry)
         super.onPause()
+    }
+
+    override fun onStop() {
+        // Recheck the viewer's role and private fields after leaving this screen.
+        refreshOnReturn = !isDebugPreview && detail?.canEditManagement == true
+        resetSearchData()
+        super.onStop()
+    }
+
+    private fun resetSearchData() {
+        searchJob?.cancel()
+        contactsJob?.cancel()
+        contactsJob = null
+        contacts = null
+        contactsFailed = false
     }
 
     override fun onDestroy() {
@@ -180,6 +216,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             val result = runCatching {
                 val session = XingDunSessionManager.currentSession()
                     ?: error(getString(R.string.xingdun_session_expired))
+                check(sameOwner())
                 val loadedDetail = XingDunSessionManager.apiClient().get<XingDunGroupDetail>(
                     session,
                     "team/detail",
@@ -192,9 +229,12 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                     groupID,
                     getString(R.string.xingdun_group_members_pagination_failed),
                 )
-                loadedDetail to loadedMembers.sortedWith(memberComparator)
+                loadedDetail to withContext(Dispatchers.Default) { loadedMembers.sortedWith(memberComparator) }
             }
-            if (version != loadVersion || !sameOwner()) return@launch
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (isDestroyed || version != loadVersion) return@launch
+            if (!sameOwner()) { finish(); return@launch }
+            resetSearchData()
             refresh.isRefreshing = false
             result.onSuccess { (loadedDetail, loadedMembers) ->
                 detail = loadedDetail
@@ -278,6 +318,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     }
 
     private fun showLoadError(error: Throwable) {
+        detail = null
+        members = emptyList()
+        listContainer = null
         val current = colors()
         content.removeAllViews()
         content.gravity = Gravity.CENTER_HORIZONTAL
@@ -322,7 +365,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         if (moderation == 0 && XingDunGroupMemberPolicy.canInvite(value)) {
             content.addView(inviteMembersRow(current), matchWrap())
         }
-        content.addView(searchField(current), matchWrap())
+        content.addView(searchField(current, value.canEditManagement), matchWrap())
 
         warningMessage?.takeIf(String::isNotBlank)?.let { message ->
             content.addView(infoView(message), matchWrap().apply { topMargin = 10.dp() })
@@ -333,11 +376,11 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         renderMemberList(value)
     }
 
-    private fun searchField(colors: ColorTokens) = EditText(this).apply {
+    private fun searchField(colors: ColorTokens, canSearchProfiles: Boolean) = EditText(this).apply {
         setSingleLine(true)
         setText(searchQuery)
         setSelection(text.length)
-        setHint(R.string.xingdun_group_members_search)
+        setHint(if (canSearchProfiles) R.string.xingdun_group_members_search_all else R.string.xingdun_group_members_search)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setTextColor(colors.textColorPrimary)
         setHintTextColor(colors.textColorTertiary)
@@ -347,6 +390,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 searchQuery = s?.toString().orEmpty()
+                shown = DISPLAY_PAGE_SIZE
+                scroll.scrollTo(0, 0)
+                listContainer?.removeAllViews()
                 detail?.let(::renderMemberList)
             }
             override fun afterTextChanged(s: Editable?) = Unit
@@ -369,27 +415,88 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         setOnClickListener { showInviteMembersPicker() }
     }
 
+    private fun loadSearchContacts(value: XingDunGroupDetail) {
+        if (contactsJob != null || contacts != null || contactsFailed || !value.canEditManagement) return
+        val version = loadVersion
+        val roster = members
+        contactsJob = activityScope?.launch {
+            try {
+                val directory = if (isDebugPreview) previewContacts() else loadGroupSearchContacts(::sameOwner)
+                val byId = withContext(Dispatchers.Default) {
+                    val ids = roster.mapTo(hashSetOf()) { it.userId }
+                    directory.asSequence().filter { it.timUserId in ids }.associateBy { it.timUserId }
+                }
+                if (version != loadVersion || detail !== value || (!isDebugPreview && !sameOwner())) return@launch
+                contacts = byId
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (version != loadVersion || detail !== value) return@launch
+                contactsFailed = true
+            }
+            contactsJob = null
+            renderMemberList(value)
+        }
+    }
+
     private fun renderMemberList(value: XingDunGroupDetail) {
+        if (!listActive) return
         val container = listContainer ?: return
+        if (!isDebugPreview && !sameOwner()) { finish(); return }
         root.removeCallbacks(refreshExpiry)
         val now = System.currentTimeMillis()
         members.asSequence().filter { it.isMuted && it.muteUntil > now / 1000 }
             .minOfOrNull { it.muteUntil }?.let { end ->
                 root.postDelayed(refreshExpiry, minOf(60_000L, end * 1000 - now + 100))
             }
-        val current = colors()
         val query = searchQuery.trim()
-        val candidates = members.filter {
-            if (moderation != 0 && (!XingDunGroupMemberPolicy.canMute(value, it, currentUserID()) ||
-                (moderation == 2 && !it.mutedNow()))) return@filter false
-            query.isBlank() || it.displayName().contains(query, ignoreCase = true) ||
-                it.userId.contains(query, ignoreCase = true)
+        val needsContacts = query.isNotEmpty() && value.canEditManagement && contacts == null
+        if (needsContacts) loadSearchContacts(value)
+        val viewer = currentUserID()
+        val mode = moderation
+        val eligible = members.asSequence().filter {
+            mode == 0 || (XingDunGroupMemberPolicy.canMute(value, it, viewer) && (mode != 2 || it.mutedNow()))
         }
-        val visible = candidates.take(shown)
+        val directory = contacts.orEmpty()
+        searchJob?.cancel()
+        searchJob = activityScope?.launch {
+            val results = withContext(Dispatchers.Default) {
+                value.searchMembers(eligible, query, directory)
+            }
+            if (container !== listContainer || detail !== value || (!isDebugPreview && !sameOwner())) return@launch
+            showMatches(container, value, results, needsContacts)
+        }
+    }
+
+    private fun showMatches(
+        container: LinearLayout,
+        value: XingDunGroupDetail,
+        results: List<GroupMemberMatch>,
+        needsContacts: Boolean,
+    ) {
+        val current = colors()
         container.removeAllViews()
-        if (visible.isEmpty()) {
+        if (needsContacts) {
             container.addView(TextView(this).apply {
-                setText(if (query.isBlank()) R.string.xingdun_group_members_empty else R.string.xingdun_group_members_no_match)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(12.dp(), 12.dp(), 12.dp(), 12.dp())
+                if (contactsFailed) {
+                    setText(R.string.xingdun_group_administrator_contacts_retry)
+                    setTextColor(BRAND)
+                    setOnClickListener {
+                        contactsFailed = false
+                        renderMemberList(value)
+                    }
+                } else {
+                    setText(R.string.xingdun_group_administrator_contacts_loading)
+                    setTextColor(current.textColorSecondary)
+                }
+            }, matchWrap())
+        }
+        if (results.isEmpty()) {
+            if (needsContacts) return
+            container.addView(TextView(this).apply {
+                setText(if (searchQuery.isBlank()) R.string.xingdun_group_members_empty else R.string.xingdun_group_members_no_match)
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 setTextColor(current.textColorTertiary)
@@ -398,20 +505,35 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             return
         }
         val card = card(current)
-        visible.forEachIndexed { index, member ->
-            if (index > 0) card.addView(rowDivider(current))
-            card.addView(memberRow(member, value, current))
+        var rendered = 0
+        fun appendRows() {
+            while (rendered < minOf(shown, results.size)) {
+                if (rendered > 0) card.addView(rowDivider(current))
+                val match = results[rendered++]
+                card.addView(memberRow(match.member, match.subtitle, value, current))
+            }
         }
+        appendRows()
         container.addView(card, matchWrap())
-        if (shown < candidates.size) {
-            container.addView(android.widget.Button(this).apply {
+        if (rendered < results.size) {
+            container.addView(Button(this).apply {
                 setText(R.string.personal_more)
-                setOnClickListener { shown += 50; renderMemberList(value) }
+                setOnClickListener {
+                    if (!isDebugPreview && !sameOwner()) { finish(); return@setOnClickListener }
+                    shown += DISPLAY_PAGE_SIZE
+                    appendRows()
+                    if (rendered == results.size) container.removeView(this)
+                }
             }, matchWrap())
         }
     }
 
-    private fun memberRow(member: XingDunGroupMember, value: XingDunGroupDetail, colors: ColorTokens): View =
+    private fun memberRow(
+        member: XingDunGroupMember,
+        subtitle: String?,
+        value: XingDunGroupDetail,
+        colors: ColorTokens,
+    ): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -431,12 +553,22 @@ open class XingDunGroupMembersActivity : BaseActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(12.dp(), 0, 8.dp(), 0)
-                addView(TextView(this@XingDunGroupMembersActivity).apply {
-                    text = member.displayName()
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    setTextColor(colors.textColorPrimary)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(context).apply {
+                        text = member.displayName()
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                        setTextColor(colors.textColorPrimary)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    if (subtitle != null) addView(TextView(context).apply {
+                        text = subtitle
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(colors.textColorSecondary)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (member.role != XingDunGroupMemberPolicy.ROLE_MEMBER) {
                     addView(roleBadge(member.role, colors), LinearLayout.LayoutParams(
@@ -733,7 +865,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
     private fun currentUserID(): String = if (isDebugPreview) {
         PREVIEW_CURRENT_USER_ID
     } else {
-        XingDunSessionManager.currentSession()?.timUserId.orEmpty()
+        account?.timUserId.orEmpty()
     }
 
     private fun XingDunGroupMember.displayName(): String = nickname.ifBlank { userId }
@@ -746,7 +878,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         setPadding(14.dp(), 12.dp(), 14.dp(), 12.dp())
     }
 
-    private fun previewDetail() = XingDunGroupDetail(
+    internal open fun previewDetail() = XingDunGroupDetail(
         groupId = groupID,
         name = getString(R.string.xingdun_group_info_preview_name),
         ownerUserId = PREVIEW_CURRENT_USER_ID,
@@ -755,7 +887,9 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         viewMemberCardMode = 2,
     )
 
-    private fun previewMembers() = listOf(
+    internal open suspend fun previewContacts(): List<XingDunAdministratorContact> = emptyList()
+
+    internal open fun previewMembers() = listOf(
         XingDunGroupMember(PREVIEW_CURRENT_USER_ID, getString(R.string.xingdun_group_preview_owner), role = XingDunGroupMemberPolicy.ROLE_OWNER),
         XingDunGroupMember("xd_admin_01", getString(R.string.xingdun_group_preview_administrator_one), role = XingDunGroupMemberPolicy.ROLE_ADMINISTRATOR),
         XingDunGroupMember("xd_member_01", getString(R.string.xingdun_group_preview_member_one), role = XingDunGroupMemberPolicy.ROLE_MEMBER, isMuted = true),
@@ -798,6 +932,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
         const val EXTRA_MODERATION = "member_moderation"
         private const val EXTRA_GROUP_ID = "group_id"
         const val EXTRA_DEBUG_PREVIEW = "xingdun_debug_group_members_preview"
+        private const val DISPLAY_PAGE_SIZE = 50
         private const val PREVIEW_CURRENT_USER_ID = "xd_owner"
         private const val BRAND = 0xFF23B39C.toInt()
         private const val WARNING = 0xFFB36A00.toInt()

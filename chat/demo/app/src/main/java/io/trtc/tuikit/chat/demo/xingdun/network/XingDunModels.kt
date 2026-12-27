@@ -331,7 +331,7 @@ data class XingDunGroupMember(
     val profileNickname: String? = null,
 )
 
-/** Only the current user's friend fields needed by the group administrator picker. */
+/** Only the current user's friend fields needed for group member searches. */
 internal data class XingDunAdministratorContact(
     val timUserId: String = "",
     val nickname: String? = null,

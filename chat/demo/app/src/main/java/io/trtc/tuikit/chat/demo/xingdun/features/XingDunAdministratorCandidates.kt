@@ -18,13 +18,7 @@ internal class XingDunAdministratorCandidates(
         val term = query.trim()
         if (term.isEmpty()) return recent?.distinct()?.mapNotNull(membersById::get) ?: membersById.values.toList()
         return membersById.values.filter { member ->
-            val friend = friends[member.userId]
-            member.userId.contains(term, ignoreCase = true) ||
-                member.nickname.contains(term, ignoreCase = true) ||
-                member.profileNickname?.contains(term, ignoreCase = true) == true ||
-                friend?.nickname?.contains(term, ignoreCase = true) == true ||
-                friend?.remark?.contains(term, ignoreCase = true) == true ||
-                friend?.customId?.contains(term, ignoreCase = true) == true
+            member.matchingGroupField(term, canSearchProfiles = true, friend = friends[member.userId]) != null
         }
     }
 

@@ -3,39 +3,46 @@ package io.trtc.tuikit.chat.demo.xingdun.network
 /** Loads the complete tenant-authoritative member list from the paged team endpoint. */
 internal object XingDunGroupMemberPager {
     private const val PAGE_SIZE = 200
-    private const val MAX_PAGE_COUNT = 100
 
     suspend fun loadAll(
         client: XingDunApiClient,
         session: XingDunStoredSession,
         groupID: String,
         invalidPaginationMessage: String,
+    ): List<XingDunGroupMember> = loadAll(invalidPaginationMessage) { pageNumber ->
+        client.get(
+            session,
+            "team/members",
+            mapOf(
+                "team_id" to groupID,
+                "page" to pageNumber.toString(),
+                "pageSize" to PAGE_SIZE.toString(),
+            ),
+            XingDunGroupMemberPage::class.java,
+        )
+    }
+
+    internal suspend fun loadAll(
+        invalidPaginationMessage: String,
+        fetchPage: suspend (Int) -> XingDunGroupMemberPage,
     ): List<XingDunGroupMember> {
         val membersByID = linkedMapOf<String, XingDunGroupMember>()
         var pageNumber = 1
-        while (pageNumber <= MAX_PAGE_COUNT) {
-            val page = client.get<XingDunGroupMemberPage>(
-                session,
-                "team/members",
-                mapOf(
-                    "team_id" to groupID,
-                    "page" to pageNumber.toString(),
-                    "pageSize" to PAGE_SIZE.toString(),
-                ),
-                XingDunGroupMemberPage::class.java,
-            )
-            val previousSize = membersByID.size
+        var page = fetchPage(pageNumber)
+        val total = page.total
+        // A short page can be a server-side limit. Require progress toward one stable total.
+        while (true) {
+            check(page.page == pageNumber && page.total == total && total >= 0) { invalidPaginationMessage }
+            check(page.list.size <= total - membersByID.size) { invalidPaginationMessage }
             page.list.forEach { member ->
-                member.userId.takeIf(String::isNotBlank)?.let { membersByID[it] = member }
+                val id = member.userId
+                check(!id.isNullOrBlank() && id !in membersByID) { invalidPaginationMessage }
+                membersByID[id] = member
             }
-            val reachedReportedTotal = page.total > 0 && membersByID.size >= page.total
-            val reachedLastPage = page.list.size < PAGE_SIZE
-            if (page.list.isEmpty() || reachedReportedTotal || reachedLastPage) {
-                return membersByID.values.toList()
-            }
-            if (membersByID.size == previousSize) error(invalidPaginationMessage)
+            if (membersByID.size == total) return membersByID.values.toList()
+            check(page.list.isNotEmpty()) { invalidPaginationMessage }
             pageNumber += 1
+            page = fetchPage(pageNumber)
         }
-        error(invalidPaginationMessage)
     }
 }

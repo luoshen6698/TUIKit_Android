@@ -55,7 +55,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Administrator list and role editor backed by the tenant business API. */
 open class XingDunGroupAdministratorsActivity : BaseActivity() {
@@ -493,13 +492,7 @@ open class XingDunGroupAdministratorsActivity : BaseActivity() {
                     val contacts = if (isDebugPreview) {
                         listOf(XingDunAdministratorContact("xd_member_01", "Riley", "Hiking2026", "Team849"))
                     } else {
-                        withContext(Dispatchers.IO) {
-                            val session = checkNotNull(XingDunSessionManager.currentSession())
-                            check(currentOwner())
-                            XingDunSessionManager.apiClient().get<Array<XingDunAdministratorContact>>(
-                                session, "friend/list", emptyMap(), Array<XingDunAdministratorContact>::class.java,
-                            ).asList()
-                        }
+                        loadGroupSearchContacts(::currentOwner)
                     }
                     if (!dialog.isShowing || !currentOwner()) return@launch
                     candidates = XingDunAdministratorCandidates(groupMembers, contacts)
