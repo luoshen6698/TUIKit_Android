@@ -377,6 +377,53 @@ class IMSendQueueTest {
         } finally { queue.close() }
     }
 
+    @Test fun onlyExactPendingC2cFriendshipFailuresGetPendingHint() = runBlocking {
+        var reads = 0
+        var pending = true
+        var failRead = false
+        val queue = IMSendQueue(this, { true }, { error("no replay") }, outgoingRequest = {
+            assertEquals("c2c_peer", it)
+            reads++
+            if (failRead) error("offline")
+            pending
+        })
+        try {
+            val pendingHint = io.trtc.tuikit.chat.uikit.R.string.message_input_friend_pending
+            val otherHint = io.trtc.tuikit.chat.uikit.R.string.message_input_friend_required
+            for (code in listOf(0, 20003, 20006, 20007, 20012, 6012, -1)) {
+                assertEquals(IMSendQueue.rejectionHint("c2c_peer", code), queue.failureHint("c2c_peer", code))
+            }
+            assertNull(queue.failureHint("group_peer", 20009))
+            assertEquals(0, reads)
+            for (code in listOf(20009, 20010, 20011)) {
+                assertEquals(pendingHint, queue.failureHint("c2c_peer", code))
+            }
+            assertEquals(3, reads)
+            pending = false
+            assertEquals(otherHint, queue.failureHint("c2c_peer", 20009))
+            failRead = true
+            assertEquals(otherHint, queue.failureHint("c2c_peer", 20009))
+            assertEquals(5, reads)
+        } finally { queue.close() }
+    }
+
+    @Test fun staleLookupNeverShowsThePreviousPendingState() = runBlocking {
+        val answer = CompletableDeferred<Boolean>()
+        val entered = CompletableDeferred<Unit>()
+        val queue = IMSendQueue(this, { true }, {}, outgoingRequest = {
+            entered.complete(Unit)
+            answer.await()
+        })
+        try {
+            val read = launch { assertFalse(queue.pendingFriendRequest("c2c_peer")) }
+            entered.await()
+            queue.invalidatePeers()
+            answer.complete(true)
+            read.join()
+        } finally { queue.close() }
+        assertFalse(queue.pendingFriendRequest("c2c_peer"))
+    }
+
     @Test fun explicitRejectionsCannotRetryOrReuseAnActiveGrant() = runBlocking {
         var checks = 0
         val queue = IMSendQueue(this, { true }, { error("unexpected recovery") }, elapsedMillis = { 1L },

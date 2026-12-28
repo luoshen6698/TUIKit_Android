@@ -341,10 +341,15 @@ class MessageInputViewModel(
         }
         val completion = object : CompletionHandler by callback {
             override fun onFailure(code: Int, desc: String) {
-                val hint = IMSendQueue.rejectionHint(conversationID, code)
                 val context = ContextProvider.getApplicationContext()
-                if (hint == null || context == null) callback.onFailure(code, desc)
-                else showErrorOnMain(context, context.getString(hint))
+                if (context == null || IMSendQueue.rejectionHint(conversationID, code) == null) {
+                    callback.onFailure(code, desc)
+                    return
+                }
+                viewModelScope.launch {
+                    val hint = queue.failureHint(conversationID, code) ?: return@launch
+                    if (queue === IMSendQueue.current) showErrorOnMain(context, context.getString(hint))
+                }
             }
         }
         val delivery = queue.texts

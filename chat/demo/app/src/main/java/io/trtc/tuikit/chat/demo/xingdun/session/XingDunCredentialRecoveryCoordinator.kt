@@ -1,6 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupRuntime
+import com.google.gson.JsonObject
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -26,6 +27,8 @@ import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.AppConstants
 import io.trtc.tuikit.chat.demo.xingdun.call.XingDunCallSessionInitializer
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionRepository
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunC2CDeletionPolicy
+import io.trtc.tuikit.chat.demo.xingdun.features.hasPendingFriendRequest
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunLaunchActivity
 import io.trtc.tuikit.chat.demo.xingdun.launch.XingDunStartupRecoveryPolicy
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
@@ -276,6 +279,20 @@ internal object XingDunCredentialRecoveryCoordinator {
             val contacts = ContactStore.shared.state
             foreground && ownsSession() && contacts.blackList.value.none { it.userID == id } &&
                 contacts.friendList.value.any { it.userID == id }
+        }, outgoingRequest = { conversation ->
+            val peer = XingDunC2CDeletionPolicy.peer(conversation, expected.timUserId)
+            val session = XingDunSessionManager.currentSession()
+            if (peer == null || session == null || session.timUserId != expected.timUserId ||
+                session.companyId != expected.companyId || session.companyCode != expected.companyCode ||
+                session.sdkAppId != expected.sdkAppId || session.outboxGeneration != expected.outboxGeneration ||
+                XingDunSessionManager.currentUiSession()?.let(expected::sameIMLogin) != true) false
+            else {
+                val result = XingDunSessionManager.apiClient().getNullable<JsonObject>(
+                    session, "user/searchForFriend", mapOf("keyword" to peer), JsonObject::class.java,
+                )
+                XingDunSessionManager.currentUiSession()?.let(expected::sameIMLogin) == true &&
+                    hasPendingFriendRequest(result, peer)
+            }
         }, forwardRestriction = { conversations ->
             XingDunC2CDeletionRepository.sendRestriction(appContext, conversations).reason
         }, groupRestriction = { conversation ->

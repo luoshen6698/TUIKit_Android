@@ -488,7 +488,9 @@ class XingDunContactDetailActivity : BaseActivity() {
         val focusTag = if (sourceGroupID != null) currentFocus?.tag as? Int else null
         content.removeAllViews()
         content.addView(profileCard(current), cardParams())
-        operationError?.takeIf(String::isNotBlank)?.let { message ->
+        val pendingNotice = if (relationshipState == OUTGOING_REQUEST)
+            getString(io.trtc.tuikit.chat.uikit.R.string.message_input_friend_pending) else null
+        (operationError?.takeIf(String::isNotBlank) ?: pendingNotice)?.let { message ->
             content.addView(TextView(this).apply {
                 text = message
                 textSize = 13f
@@ -590,6 +592,7 @@ class XingDunContactDetailActivity : BaseActivity() {
         relationshipState == RELATIONSHIP_FRIEND || relationshipState == RELATIONSHIP_BLOCKED
 
     private fun canAddFriend(): Boolean = relationshipState != RELATIONSHIP_UNKNOWN &&
+        relationshipState != OUTGOING_REQUEST &&
         relationshipState != RELATIONSHIP_FRIEND &&
         relationshipState != RELATIONSHIP_BLOCKED &&
         relationshipState != RELATIONSHIP_SELF

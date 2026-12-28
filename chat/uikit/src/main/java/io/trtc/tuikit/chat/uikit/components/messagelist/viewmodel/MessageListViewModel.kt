@@ -638,6 +638,21 @@ class MessageListViewModel(
         }
     }
 
+    private var retryPrompt: kotlinx.coroutines.Job? = null
+
+    internal fun prepareRetryPrompt(message: MessageInfo, show: (Boolean) -> Unit) {
+        val queue = IMSendQueue.current
+        if (queue == null || !conversationID.startsWith("c2c_")) return show(false)
+        if (retryPrompt?.isActive == true || !history.currentSession()) return
+        retryPrompt = viewModelScope.launch {
+            val pending = queue.pendingFriendRequest(conversationID)
+            if (queue === IMSendQueue.current && history.currentSession() &&
+                messageListState.messageList.value.any {
+                    it.msgID == message.msgID && it.isSentBySelf && it.status == MessageStatus.SEND_FAIL
+                }) show(pending)
+        }
+    }
+
     fun retrySendMessage(message: MessageInfo) = retrySendMessage(message, null)
 
     private fun retrySendMessage(message: MessageInfo, automaticPath: String?) {
@@ -752,7 +767,8 @@ class MessageListViewModel(
                             viewModelScope.launch {
                                 if (queue != null && queue === IMSendQueue.current && receiver != null) {
                                     queue.invalidatePeers()
-                                    val hint = IMSendQueue.rejectionHint(conversationID, code)
+                                    val hint = queue.failureHint(conversationID, code)
+                                    if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
                                     val context = ContextProvider.getApplicationContext()
                                     if (hint != null && context != null) {
                                         AtomicToast.show(context, context.getString(hint), style = AtomicToast.Style.WARNING)
@@ -1314,7 +1330,8 @@ class MessageListViewModel(
                 viewModelScope.launch {
                     if (queue !== IMSendQueue.current) return@launch
                     if (target.startsWith("c2c_")) queue?.invalidatePeers()
-                    val hint = IMSendQueue.rejectionHint(target, code)
+                    val hint = queue?.failureHint(target, code)
+                    if (queue !== IMSendQueue.current) return@launch
                     completion?.onFailure(code, if (hint == null) desc else getLocalizedString(hint))
                 }
             }

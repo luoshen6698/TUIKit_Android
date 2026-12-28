@@ -7,6 +7,7 @@
     <string name="message_input_file">檔案</string>
     <string name="message_input_audio_call">語音通話</string>
     <string name="message_input_video_call">視訊通話</string>
+    <string name="message_input_friend_pending">好友申請尚未通過，暫時無法傳送訊息</string>
     <string name="message_input_send_failed">傳送失敗</string>
     <string name="message_input_cancel">取消</string>
     <string name="message_input_more">更多</string>

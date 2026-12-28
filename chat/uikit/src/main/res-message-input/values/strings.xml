@@ -7,6 +7,7 @@
     <string name="message_input_file">File</string>
     <string name="message_input_audio_call">Audio Call</string>
     <string name="message_input_video_call">Video Call</string>
+    <string name="message_input_friend_pending">Your friend request is still pending. You can’t send messages yet.</string>
     <string name="message_input_send_failed">Failed to send</string>
     <string name="message_input_peer_rejected">This recipient is not accepting your messages.</string>
     <string name="message_input_friend_required">Check that you are still friends before sending.</string>

@@ -42,6 +42,7 @@ class IMSendQueue(
     private val eligiblePeer: (String) -> Boolean = { false },
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val acknowledge: suspend (Proof) -> Unit = {},
+    private val outgoingRequest: suspend (String) -> Boolean = { false },
 ) {
     // Never include the in-memory proof in generated toString / diagnostics.
     class Proof(val id: String, val key: String) {
@@ -207,6 +208,26 @@ class IMSendQueue(
 
     private fun cancelled(conversation: String, text: TextTicket?): Boolean =
         text != null && text.number <= (cancelledThrough[conversation] ?: 0L)
+
+    // Display only. Never consult discovery to authorize, retry or cancel a send.
+    internal suspend fun pendingFriendRequest(conversation: String): Boolean {
+        if (!conversation.startsWith("c2c_") || !lifetime.isActive) return false
+        val revision = peerRevision
+        val pending = try {
+            withTimeoutOrNull(2_000) { outgoingRequest(conversation) } == true
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        return pending && revision == peerRevision && lifetime.isActive
+    }
+
+    internal suspend fun failureHint(conversation: String, code: Int): Int? {
+        val hint = rejectionHint(conversation, code)
+        return if (hint == R.string.message_input_friend_required && pendingFriendRequest(conversation))
+            R.string.message_input_friend_pending else hint
+    }
 
     fun enterPeer(conversation: String) {
         invalidatePeers()

@@ -63,7 +63,8 @@ internal class XingDunIndependentProfileLoader(
             currentCoroutineContext().ensureActive()
             if (!currentOrConceal(ticket, scope, credentials)) return
             check(profile?.timUserId.isNullOrBlank() || profile?.timUserId?.trim() == targetUserID)
-            val knownFriend = initialRelationship == "friend" || initialRelationship == "blocked"
+            // A shared group card can be returned for a former friend. Do not trust the old SDK flag.
+            val knownFriend = (initialRelationship == "friend" || initialRelationship == "blocked") && profile?.isFriend != false
             // A failed friend read can only fall back to a fresh public discovery response.
             // No old public field or permission is carried across this request.
             val relationship = if (profile == null || !knownFriend) {
@@ -117,6 +118,18 @@ internal class XingDunIndependentProfileLoader(
     private fun String?.normalized() = this?.trim()?.takeIf(String::isNotEmpty)
 }
 
+internal const val OUTGOING_REQUEST = "outgoing_pending"
+
+internal fun hasPendingFriendRequest(profile: JsonObject?, peer: String): Boolean {
+    if (profile == null || peer.isBlank()) return false
+    fun string(key: String) = profile.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    fun clear(key: String) = profile.get(key)?.let {
+        it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && !it.asBoolean
+    } != false
+    return string("tim_user_id") == peer && string("relationship_status") == OUTGOING_REQUEST &&
+        clear("is_self") && clear("is_friend") && clear("is_blacklist") && clear("is_blocked_by_peer")
+}
+
 /** Shared projection of the existing business discovery response, never an IM SDK profile. */
 internal fun mergeXingDunRelationshipProfile(
     current: XingDunContactDetail, profile: JsonObject, targetUserID: String,
@@ -125,7 +138,12 @@ internal fun mergeXingDunRelationshipProfile(
     fun string(name: String): String? = profile.get(name)?.takeUnless { it.isJsonNull }?.asString?.trim()?.takeIf(String::isNotEmpty)
     fun int(name: String): Int? = profile.get(name)?.takeUnless { it.isJsonNull }?.let { runCatching { it.asInt }.getOrNull() }
     val self = profile.get("is_self")?.takeUnless { it.isJsonNull }?.let { runCatching { it.asBoolean }.getOrNull() } ?: false
-    val relationship = if (self) "self" else string("relationship_status") ?: "none"
+    val relationship = when {
+        self -> "self"
+        string("relationship_status") != OUTGOING_REQUEST -> string("relationship_status") ?: "none"
+        hasPendingFriendRequest(profile, targetUserID) -> OUTGOING_REQUEST
+        else -> "unknown"
+    }
     // The group loader already fetched /user/profile for the authenticated owner. Its
     // synthetic self relationship carries no public policy and must not mask that own profile.
     if (authoritativeOwnProfile && self) return current to relationship

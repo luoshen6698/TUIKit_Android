@@ -31,6 +31,7 @@ internal class MessageStatusController(
     private val statusContainer: FrameLayout
 ) {
     private var sendingRotator: ObjectAnimator? = null
+    private var boundMessageID: String? = null
 
     fun update(
         message: MessageInfo,
@@ -40,6 +41,7 @@ internal class MessageStatusController(
         showMessageReadReceipt: Boolean,
         statusLayout: MessageStatusLayout
     ) {
+        boundMessageID = message.msgID
         sendingIndicator.visibility = View.GONE
         stopSendingRotator()
         sendFailIcon.visibility = View.GONE
@@ -74,15 +76,21 @@ internal class MessageStatusController(
                     }
                     if (enableMessageInteraction && message.status == MessageStatus.SEND_FAIL) {
                         sendFailIcon.setOnClickListener {
-                            AtomicAlertDialog(context).apply {
-                                init {
-                                    content = context.getString(R.string.message_list_resend_tips)
-                                    confirmButton(context.getString(R.string.uikit_confirm)) { _ ->
-                                        viewModel.retrySendMessage(message)
+                            viewModel.prepareRetryPrompt(message) { pending ->
+                                if (boundMessageID != message.msgID || !sendFailIcon.isShown ||
+                                    !sendFailIcon.isAttachedToWindow) return@prepareRetryPrompt
+                                AtomicAlertDialog(context).apply {
+                                    init {
+                                        val confirm = context.getString(R.string.message_list_resend_tips)
+                                        content = if (pending) context.getString(R.string.message_input_friend_pending) +
+                                            "\n\n" + confirm else confirm
+                                        confirmButton(context.getString(R.string.uikit_confirm)) { _ ->
+                                            viewModel.retrySendMessage(message)
+                                        }
+                                        cancelButton(context.getString(R.string.uikit_cancel))
                                     }
-                                    cancelButton(context.getString(R.string.uikit_cancel))
+                                    show()
                                 }
-                                show()
                             }
                         }
                     }

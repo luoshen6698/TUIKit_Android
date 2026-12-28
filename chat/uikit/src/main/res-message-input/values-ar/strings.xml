@@ -7,6 +7,7 @@
     <string name="message_input_file">ملف</string>
     <string name="message_input_audio_call">مكالمة صوتية</string>
     <string name="message_input_video_call">مكالمة فيديو</string>
+    <string name="message_input_friend_pending">لا يزال طلب الصداقة قيد الانتظار. لا يمكنك إرسال الرسائل حاليًا.</string>
     <string name="message_input_send_failed">فشل الإرسال</string>
     <string name="message_input_cancel">إلغاء</string>
     <string name="message_input_more">المزيد</string>

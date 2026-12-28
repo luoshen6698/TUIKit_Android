@@ -272,6 +272,43 @@ class XingDunIndependentProfileLoaderTest {
         }
     }
 
+    @Test fun pendingRequiresExplicitOutgoingStatusAndTheRequestedPeer() {
+        val data = relationship().apply { addProperty("is_self", false) }
+        for (state in listOf("friend", "blocked", "none", "incoming_pending", "unknown")) {
+            data.addProperty("relationship_status", state)
+            assertFalse(hasPendingFriendRequest(data, "target"))
+        }
+        data.addProperty("relationship_status", "outgoing_pending")
+        assertTrue(hasPendingFriendRequest(data, "target"))
+        assertFalse(hasPendingFriendRequest(data, "other"))
+        assertFalse(hasPendingFriendRequest(null, "target"))
+        for (field in listOf("is_self", "is_blacklist", "is_friend", "is_blocked_by_peer")) {
+            data.addProperty(field, true)
+            assertFalse(hasPendingFriendRequest(data, "target"))
+            data.remove(field)
+        }
+        data.remove("tim_user_id")
+        assertFalse(hasPendingFriendRequest(data, "target"))
+        assertEquals("unknown", mergeXingDunRelationshipProfile(visibleProfile(), data, "target").second)
+    }
+
+    @Test fun publicCardRefreshRechecksPendingStatusDespiteAStaleSdkFriend() = runBlocking {
+        val f = Fixture(initialRelationship = "friend")
+        f.profile = f.profile.copy(isFriend = false)
+        f.relation = "outgoing_pending"
+        f.loader.refresh()
+        assertEquals(1, f.relationshipReads)
+        assertEquals("outgoing_pending", f.states.last().relationship)
+        f.relation = "friend"
+        f.loader.refresh()
+        assertEquals("friend", f.states.last().relationship)
+        f.relation = "outgoing_pending"
+        f.discoveryTarget = "other"
+        f.loader.refresh()
+        assertTrue(f.states.last().failed)
+        assertNull(f.states.last().profile)
+    }
+
     private class Fixture(initialRelationship: String = "unknown", fallback: XingDunContactDetail = XingDunContactDetail(timUserId = "target")) {
         var scope: XingDunGroupMemberPreviewScope? = XingDunGroupMemberPreviewScope("synthetic", 123, "viewer", 1)
         var beforeProfile: suspend () -> Unit = {}
@@ -282,6 +319,7 @@ class XingDunIndependentProfileLoaderTest {
         var session: XingDunStoredSession? = syntheticSession()
         var profile = visibleProfile()
         var discoveryTarget = "target"
+        var relation = "friend"
         var profileReads = 0
         var relationshipReads = 0
         val states = mutableListOf<XingDunIndependentProfileState>()
@@ -292,6 +330,7 @@ class XingDunIndependentProfileLoaderTest {
             loadProfile = { profileReads++; beforeProfile(); profile },
             loadRelationship = { relationshipReads++; beforeRelationship(); if (relationshipError) error("Synthetic discovery outage"); if (emptyRelationship) null else relationship().apply {
                 addProperty("tim_user_id", discoveryTarget)
+                addProperty("relationship_status", relation)
                 addProperty("custom_id", "new-account"); addProperty("signature", "new-signature")
                 add("profile_visibility", visiblePolicy())
             } }, publish = { states += it },

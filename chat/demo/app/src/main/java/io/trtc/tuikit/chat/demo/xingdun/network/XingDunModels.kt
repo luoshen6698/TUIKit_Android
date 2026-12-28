@@ -198,7 +198,8 @@ data class XingDunContactDetail(
     val isBlockedByPeer: Boolean = false,
     val departmentPath: List<String> = emptyList(),
     val profileVisibility: com.google.gson.JsonObject? = null,
-    val accountType: String? = "normal"
+    val accountType: String? = "normal",
+    val isFriend: Boolean? = null,
 )
 
 /** Business metadata merged into the Tencent IM joined-group list. */
