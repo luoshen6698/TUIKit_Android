@@ -345,7 +345,7 @@
     <string name="demo_voice_custom_badge">Custom</string>
     <string name="demo_voice_delete">Delete</string>
     <string name="demo_voice_delete_failed">Delete failed</string>
-    <string name="xingdun_action_failed">The operation could not be completed.</string>
+    <string name="xingdun_action_failed">Unable to complete this action. Refresh to check its status.</string>
     <string name="xingdun_error_im_not_configured">This enterprise has not completed its IM configuration.</string>
     <string name="xingdun_error_im_provider">Tencent Cloud IM is not enabled for this enterprise.</string>
     <string name="xingdun_error_company_mismatch">The enterprise does not match this account. Check your enterprise or contact your administrator.</string>

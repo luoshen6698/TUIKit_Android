@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunCustomerIdentity
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.Manifest
@@ -767,7 +769,7 @@ open class XingDunFeatureActivity : BaseActivity() {
             }.onFailure { error ->
                 onSearchingChanged(false)
                 setBusy(false)
-                status.text = error.localizedMessage ?: getString(R.string.xingdun_friend_search_failed)
+                status.text = communicationError(error, R.string.xingdun_friend_search_failed)
             }
         }
     }
@@ -963,7 +965,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         setBusy(false)
                         Toast.makeText(
                             this@XingDunFeatureActivity,
-                            error.localizedMessage ?: getString(R.string.xingdun_action_failed),
+                            communicationError(error, write = true),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -1444,7 +1446,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         showCustomerServiceGroup()
                     }
                 }
-                .onFailure(::showFailure)
+                .onFailure { showFailure(it, write = true) }
         }
     }
 
@@ -2052,7 +2054,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     val message = if (error is XingDunAttachmentException) {
                         getString(attachmentFailureMessage(error))
                     } else {
-                        error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                        communicationError(error, write = true)
                     }
                     setFeedbackError(message)
                 }
@@ -2366,7 +2368,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 }.onFailure { error ->
                     submitting = false
                     updateState()
-                    if (error is XingDunAttachmentException) showAttachmentFailure(error) else showFailure(error)
+                    if (error is XingDunAttachmentException) showAttachmentFailure(error) else showFailure(error, write = true)
                 }
             }
         }
@@ -2457,7 +2459,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         result.latestVersion?.updateLog
                     ).joinToString("\n\n")
                 )
-            }.onFailure(::showFailure)
+            }.onFailure { showFailure(it) }
         }
     }
 
@@ -3185,13 +3187,13 @@ open class XingDunFeatureActivity : BaseActivity() {
         }
         val sendCode = Button(this).apply { setText(R.string.xingdun_get_verification_code) }
         var coolingDown = false
-        fun bindingError(failure: Throwable): String = getString(when (failure.message) {
-            "验证码不正确或已过期" -> R.string.xingdun_binding_invalid
-            "验证码发送过于频繁，请稍后再试" -> R.string.xingdun_binding_limit
-            "验证码发送失败，请稍后重试", "验证码服务暂时不可用，请重新获取验证码" -> R.string.xingdun_binding_retry
-            "手机号已被绑定", "邮箱已被绑定" -> R.string.xingdun_binding_used
-            else -> R.string.xingdun_action_failed
-        })
+        fun bindingError(failure: Throwable, write: Boolean = false): String = when (failure.message) {
+            "验证码不正确或已过期" -> getString(R.string.xingdun_binding_invalid)
+            "验证码发送过于频繁，请稍后再试" -> getString(R.string.xingdun_binding_limit)
+            "验证码发送失败，请稍后重试", "验证码服务暂时不可用，请重新获取验证码" -> getString(R.string.xingdun_binding_retry)
+            "手机号已被绑定", "邮箱已被绑定" -> getString(R.string.xingdun_binding_used)
+            else -> communicationError(failure, write = write)
+        }
         field.doAfterTextChanged { code.text?.clear(); errorView.visibility = View.GONE }
         sendCode.setOnClickListener {
             val target = field.text.toString().trim().let { if (isPhone) it else it.lowercase(Locale.ROOT) }
@@ -3289,7 +3291,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     confirm.isEnabled = true
                     confirm.alpha = 1f
                     field.isEnabled = true
-                    errorView.text = if (accepted || error !is XingDunApiException) getString(R.string.xingdun_binding_unknown) else bindingError(error)
+                    errorView.text = if (accepted || error !is XingDunApiException) getString(R.string.xingdun_binding_unknown) else bindingError(error, write = true)
                     errorView.visibility = View.VISIBLE
                 }
             }
@@ -3421,7 +3423,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     fields.forEach { it.isEnabled = true }
                     confirm.isEnabled = true
                     confirm.alpha = 1f
-                    errorView.text = error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                    errorView.text = communicationError(error, write = true)
                     errorView.visibility = View.VISIBLE
                 }
             }
@@ -3557,7 +3559,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         }
                     }
                 }
-                .onFailure(::showFailure)
+                .onFailure { showFailure(it, write = true) }
         }
     }
 
@@ -3586,7 +3588,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         if (device.int("status") == 1) confirmUnbindDevice(id)
                     }
                 }
-            }.onFailure(::showFailure)
+            }.onFailure { showFailure(it) }
         }
     }
 
@@ -3745,7 +3747,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     ) { error ->
                         fields.forEach { it.isEnabled = true }
                         requestButton.setText(R.string.xingdun_request_deactivation)
-                        errorView.text = error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                        errorView.text = communicationError(error, write = true)
                         errorView.visibility = View.VISIBLE
                         updateRequestState()
                     }
@@ -4306,7 +4308,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                         clearStorage(selected.toSet()) { error ->
                             clearButton.isEnabled = true
                             (errorPanel.getChildAt(0) as TextView).text =
-                                error.localizedMessage ?: getString(R.string.xingdun_storage_clear_failed)
+                                getString(R.string.xingdun_storage_clear_failed)
                             errorPanel.visibility = View.VISIBLE
                         }
                     }
@@ -5087,7 +5089,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                     status.text = ""
                     AlertDialog.Builder(this@XingDunFeatureActivity)
                         .setTitle(R.string.xingdun_check_updates)
-                        .setMessage(R.string.xingdun_about_update_failed)
+                        .setMessage(communicationError(it, R.string.xingdun_about_update_failed))
                         .setPositiveButton(android.R.string.ok, null)
                         .show()
                 }
@@ -5187,7 +5189,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 if (favoriteContext != XingDunMessageFavoriteRepository.currentContext() || loadGeneration != favoriteLoadGeneration) return@onFailure
                 favoriteLoading = false
                 setBusy(false)
-                if (favoriteRecords.isEmpty()) renderFavorites(error.localizedMessage)
+                if (favoriteRecords.isEmpty()) renderFavorites(communicationError(error, R.string.xingdun_favorites_load_failed))
                 else status.setText(R.string.xingdun_favorites_load_more_failed)
             }
         }
@@ -6096,7 +6098,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 renderFavorites()
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                if (context == XingDunMessageFavoriteRepository.currentContext()) showFailure(error)
+                if (context == XingDunMessageFavoriteRepository.currentContext()) showFailure(error, write = true)
             }
         }
     }
@@ -6189,7 +6191,7 @@ open class XingDunFeatureActivity : BaseActivity() {
 
                         override fun onFailure(code: Int, desc: String) {
                             setBusy(false)
-                            status.setText(R.string.xingdun_qr_group_not_found)
+                            status.setText(ChatFeedback.sdk(code, R.string.xingdun_group_qr_load_failed_message))
                         }
                     }
                 )
@@ -6474,7 +6476,7 @@ open class XingDunFeatureActivity : BaseActivity() {
                 setBusy(false)
                 status.setText(successMessage)
             }.onFailure { error ->
-                if (error is XingDunAttachmentException) showAttachmentFailure(error) else showFailure(error)
+                if (error is XingDunAttachmentException) showAttachmentFailure(error) else showFailure(error, write = true)
             }
         }
     }
@@ -6503,7 +6505,7 @@ open class XingDunFeatureActivity : BaseActivity() {
         lifecycleScope.launch {
             runCatching { XingDunSessionManager.apiClient().postEmpty(requireSession(), path, body) }
                 .onSuccess { setBusy(false); status.setText(successMessage) }
-                .onFailure(::showFailure)
+                .onFailure { showFailure(it, write = true) }
         }
     }
 
@@ -6552,9 +6554,9 @@ open class XingDunFeatureActivity : BaseActivity() {
         if (busy) status.setText(R.string.xingdun_loading) else status.text = ""
     }
 
-    private fun showFailure(error: Throwable) {
+    private fun showFailure(error: Throwable, write: Boolean = false) {
         setBusy(false)
-        status.text = error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+        status.text = communicationError(error, write = write)
     }
 
     private fun requireSession() = XingDunSessionManager.currentSession()

@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.app.AlertDialog
 import android.content.Context
@@ -299,19 +301,19 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                     }
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
-                    friendLoadError = error.message.orEmpty().ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                    friendLoadError = communicationError(error, R.string.xingdun_verification_load_failed)
                 }
                 if (requestedTab == Tab.GROUP) try {
                     val type = object : TypeToken<List<ServerGroupInvitation>>() {}.type
                     serverGroups = client.get(session, "team/invitations", emptyMap(), type)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
-                    groupLoadError = error.message.orEmpty().ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                    groupLoadError = communicationError(error, R.string.xingdun_verification_load_failed)
                 }
                 if (selectedTab == Tab.GROUP) refreshNativeGroups()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                val message = error.message.orEmpty().ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                val message = communicationError(error, R.string.xingdun_verification_load_failed)
                 friendLoadError = message
                 groupLoadError = message
             } finally {
@@ -365,7 +367,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 mergeFriends()
                 render()
             } catch (error: Throwable) {
-                showError(error.message.orEmpty())
+                showError(communicationError(error, write = true))
             } finally {
                 loadingMore = false
                 if (refreshPending && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) refresh()
@@ -409,7 +411,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 }
             }
             override fun onFailure(code: Int, desc: String) = runOnUiThread {
-                nativeFriendLoadError = desc.ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                nativeFriendLoadError = getString(ChatFeedback.sdk(code, R.string.xingdun_verification_load_failed))
                 if (selectedTab == Tab.FRIEND) render()
             }
         })
@@ -434,7 +436,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
             }
             override fun onFailure(code: Int, desc: String) {
                 if (serverGroups.isEmpty()) {
-                    groupLoadError = desc.ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                    groupLoadError = getString(ChatFeedback.sdk(code, R.string.xingdun_verification_load_failed))
                     render()
                 }
             }
@@ -460,7 +462,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
             render()
         }.onFailure {
             if (serverGroups.isEmpty() && nativeGroups.isEmpty()) {
-                groupLoadError = it.message.orEmpty().ifBlank { getString(R.string.xingdun_verification_load_failed) }
+                groupLoadError = communicationError(it, R.string.xingdun_verification_load_failed)
                 render()
             }
         }
@@ -534,7 +536,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                     }
                     refresh()
                 } catch (error: Throwable) {
-                    showError(error.message.orEmpty())
+                    showError(communicationError(error, write = true))
                 } finally {
                     setRowOperating(key, false)
                 }
@@ -567,7 +569,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                 }
                 refresh()
             } catch (error: Throwable) {
-                showError(error.message.orEmpty())
+                showError(communicationError(error, write = true))
             } finally {
                 setRowOperating(key, false)
             }
@@ -591,7 +593,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
             }
             override fun onFailure(code: Int, desc: String) {
                 setRowOperating(key, false)
-                showError(desc)
+                showError(getString(ChatFeedback.sdk(code, R.string.xingdun_action_failed, write = true)))
             }
         }
         if (approve) groupStore.acceptApplication(application, completion)
@@ -642,7 +644,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                         mergeFriends()
                         render()
                     } catch (error: Throwable) {
-                        showError(error.message.orEmpty())
+                        showError(communicationError(error, write = true))
                         adapter.notifyItemChanged(position)
                     }
                 }
@@ -675,7 +677,7 @@ class XingDunVerificationMessagesActivity : BaseActivity() {
                     }
                     refresh()
                 } catch (error: Throwable) {
-                    showError(error.message.orEmpty())
+                    showError(communicationError(error, write = true))
                 }
             }
         }

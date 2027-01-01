@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.app.Activity
 import android.os.SystemClock
 import android.widget.Toast
@@ -84,9 +85,9 @@ internal class XingDunGroupDeletionActions(
                 XingDunGroupDeletionRepository.delete(activity, conversationID, message.msgID, message.from.userID)
                 if (isCurrent()) Toast.makeText(activity, R.string.xingdun_group_delete_success, Toast.LENGTH_SHORT).show()
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) {
+            catch (error: Exception) {
                 permissions.invalidate(message.from.userID)
-                if (isCurrent()) Toast.makeText(activity, R.string.xingdun_group_delete_failed, Toast.LENGTH_LONG).show()
+                if (isCurrent()) Toast.makeText(activity, activity.communicationError(error, R.string.xingdun_group_delete_failed, write = true), Toast.LENGTH_LONG).show()
             } finally { active.remove(message.msgID) }
         }
     }

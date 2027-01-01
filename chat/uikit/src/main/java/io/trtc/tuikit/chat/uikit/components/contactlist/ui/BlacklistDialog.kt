@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.contactlist.ui
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.content.Context
@@ -389,9 +390,7 @@ internal class BlacklistDialog(
             override fun onSuccess() {}
 
             override fun onFailure(code: Int, desc: String) {
-                if (desc.isNotBlank()) {
-                    Toast.makeText(context, desc, Toast.LENGTH_SHORT).show()
-                }
+                Toast.makeText(context, ChatFeedback.sdkText(code), Toast.LENGTH_LONG).show()
             }
         })
     }

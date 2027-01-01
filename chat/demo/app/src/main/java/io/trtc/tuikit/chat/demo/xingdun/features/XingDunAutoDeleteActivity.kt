@@ -26,7 +26,7 @@ import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
 import io.trtc.tuikit.chat.app.R
 import io.trtc.tuikit.chat.demo.common.BaseActivity
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAutoDeleteConfiguration
-import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import kotlinx.coroutines.CoroutineScope
@@ -247,12 +247,7 @@ open class XingDunAutoDeleteActivity : BaseActivity() {
                 }
                 .onFailure { error ->
                     isUpdating = false
-                    val businessMessage = (error as? XingDunApiException)?.message.orEmpty().trim()
-                    if (businessMessage.isNotEmpty()) {
-                        showError(businessMessage)
-                    } else {
-                        showError(R.string.xingdun_auto_delete_update_failed)
-                    }
+                    showError(communicationError(error, R.string.xingdun_auto_delete_update_failed, write = true))
                 }
         }
     }

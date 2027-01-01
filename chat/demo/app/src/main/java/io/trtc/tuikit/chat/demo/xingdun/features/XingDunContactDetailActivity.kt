@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.content.Intent
@@ -969,7 +970,7 @@ class XingDunContactDetailActivity : BaseActivity() {
                     runOnUiThread {
                         Toast.makeText(
                             this@XingDunContactDetailActivity,
-                            desc.ifBlank { getString(R.string.xingdun_action_failed) },
+                            getString(ChatFeedback.sdk(code, R.string.xingdun_action_failed, write = true)),
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -1019,7 +1020,8 @@ class XingDunContactDetailActivity : BaseActivity() {
         onFailure: (Int, String) -> Unit
     ): CompletionHandler = object : CompletionHandler {
         override fun onSuccess() = onSuccess()
-        override fun onFailure(code: Int, desc: String) = onFailure(code, desc)
+        override fun onFailure(code: Int, desc: String) =
+            onFailure(code, getString(ChatFeedback.sdk(code, R.string.xingdun_action_failed, write = true)))
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {

@@ -76,11 +76,14 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                     ?: -1
                 withContext(Dispatchers.Main) {
                     val message = when {
+                        error is UncertainInvitation -> appContext.getString(
+                            R.string.xingdun_invite_uncertain, error.confirmed, error.total,
+                        )
                         error is UncertainCreation -> appContext.getString(R.string.xingdun_create_uncertain)
                         error is CreationStorageUnavailable -> appContext.getString(R.string.xingdun_create_storage_failed)
                         action is BusinessAction.LoadGroupCapacity && error !is XingDunApiException ->
                             appContext.getString(R.string.xingdun_capacity_unavailable)
-                        else -> error.message.orEmpty().ifBlank { appContext.getString(R.string.xingdun_action_failed) }
+                        else -> appContext.communicationError(error, write = action !is BusinessAction.LoadGroupCapacity)
                     }
                     if (action !is BusinessAction.CreateGroup) Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                     completion.onFailure(code, message)
@@ -89,6 +92,8 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
         }
         return true
     }
+
+    private class UncertainInvitation(val confirmed: Int, val total: Int) : Exception()
 
     private suspend fun perform(action: BusinessAction, owner: String?): BusinessActionResult {
         val session = XingDunSessionManager.currentSession()
@@ -201,7 +206,7 @@ class XingDunBusinessActionHandler(context: Context) : BusinessActionHandler {
                         throw error
                     } catch (error: Exception) {
                         if (confirmed == 0 && error is XingDunApiException && error.businessCode == 400) throw error
-                        error(appContext.getString(R.string.xingdun_invite_uncertain, confirmed, ids.size))
+                        throw UncertainInvitation(confirmed, ids.size)
                     }
                 } finally {
                     synchronized(inviting) { inviting.remove(key) }

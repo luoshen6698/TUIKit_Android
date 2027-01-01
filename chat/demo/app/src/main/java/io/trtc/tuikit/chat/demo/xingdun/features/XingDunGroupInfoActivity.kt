@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -231,9 +232,7 @@ open class XingDunGroupInfoActivity : BaseActivity() {
 
     private fun profileErrorMessage(error: Exception, nameEdit: Boolean = false): String =
         if (nameEdit && isGroupNameChangeConflict(error)) getString(R.string.xingdun_group_info_name_changed)
-        else if (error is XingDunApiException) error.localizedMessage?.takeIf(String::isNotBlank)
-            ?: getString(R.string.xingdun_action_failed)
-        else getString(R.string.xingdun_group_info_load_failed_message)
+        else communicationError(error, R.string.xingdun_group_info_load_failed_message, write = nameEdit)
 
     private fun permissionMessage(value: XingDunGroupDetail): String =
         getString(if (value.currentUserRole == "member" && value.updateTeamMode != 1)
@@ -265,8 +264,7 @@ open class XingDunGroupInfoActivity : BaseActivity() {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 72.dp() })
         content.addView(TextView(this).apply {
-            text = error.localizedMessage?.takeIf(String::isNotBlank)
-                ?: getString(R.string.xingdun_group_info_load_failed_message)
+            text = context.communicationError(error, R.string.xingdun_group_info_load_failed_message)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(current.textColorSecondary)
             gravity = Gravity.CENTER

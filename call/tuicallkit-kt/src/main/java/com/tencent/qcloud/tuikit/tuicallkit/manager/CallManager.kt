@@ -10,7 +10,6 @@ import com.tencent.imsdk.v2.V2TIMManager
 import com.tencent.imsdk.v2.V2TIMValueCallback
 import com.tencent.liteav.TXLiteAVCode
 import com.tencent.qcloud.tuicore.TUIConfig
-import com.tencent.qcloud.tuicore.util.ErrorMessageConverter
 import com.tencent.qcloud.tuicore.util.SPUtils
 import com.tencent.qcloud.tuicore.util.ToastUtil
 import com.tencent.qcloud.tuikit.tuicallkit.R
@@ -66,13 +65,8 @@ class CallManager private constructor(context: Context) {
             }
 
             override fun onFailure(code: Int, desc: String) {
-                Logger.e(TAG, "calls failed, errCode: $code, errMsg: $desc")
-                val mappedMessage = convertErrorMsg(code, desc)
-                val errMessage = if (mappedMessage.startsWith("[calls] API call failed", ignoreCase = true)) {
-                    context.getString(R.string.callkit_start_failed_with_code, code)
-                } else {
-                    mappedMessage
-                }
+                Logger.e(TAG, "calls failed, errCode: $code")
+                val errMessage = convertErrorMsg(code)
                 AtomicToast.show(context, errMessage, AtomicToast.Style.ERROR)
                 completion?.onFailure(code, errMessage)
             }
@@ -93,9 +87,10 @@ class CallManager private constructor(context: Context) {
             }
 
             override fun onFailure(code: Int, desc: String) {
-                Logger.e(TAG, "join failed callId: $callId, errCode: $code, errMsg: $desc")
-                ToastUtil.toastLongMessage(convertErrorMsg(code, desc))
-                callback?.onError(code, desc)
+                Logger.e(TAG, "join failed, errCode: $code")
+                val notice = convertErrorMsg(code)
+                ToastUtil.toastLongMessage(notice)
+                callback?.onError(code, notice)
             }
         })
     }
@@ -117,8 +112,10 @@ class CallManager private constructor(context: Context) {
                 }
 
                 override fun onFailure(code: Int, desc: String) {
-                    Logger.e(TAG, "inviteUser failed, errCode: $code, errMsg: $desc")
-                    completion?.onFailure(code, desc)
+                    Logger.e(TAG, "inviteUser failed, errCode: $code")
+                    val notice = convertErrorMsg(code)
+                    AtomicToast.show(context, notice, AtomicToast.Style.ERROR)
+                    completion?.onFailure(code, notice)
                 }
             })
     }
@@ -341,17 +338,8 @@ class CallManager private constructor(context: Context) {
             })
     }
 
-    private fun convertErrorMsg(errorCode: Int, errMsg: String): String {
-        if (errorCode == BaseConstants.ERR_SVR_MSG_IN_PEER_BLACKLIST) {
-            return context.getString(R.string.callkit_error_in_peer_blacklist)
-        }
-
-        val commonErrorMap = getCommonErrorMap()
-        if (commonErrorMap.containsKey(errorCode)) {
-            return commonErrorMap[errorCode]!!
-        }
-        return ErrorMessageConverter.convertIMError(errorCode, errMsg)
-    }
+    private fun convertErrorMsg(errorCode: Int): String =
+        getCommonErrorMap()[errorCode] ?: context.getString(CallFeedback.notice(errorCode))
 
     private fun getCommonErrorMap(): Map<Int, String> {
         val map = HashMap<Int, String>()

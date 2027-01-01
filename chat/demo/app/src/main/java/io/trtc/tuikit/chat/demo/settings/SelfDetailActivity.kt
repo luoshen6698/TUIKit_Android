@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.settings
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import io.trtc.tuikit.chat.demo.common.BaseActivity
 
 import android.app.Activity
@@ -662,7 +663,7 @@ open class SelfDetailActivity : BaseActivity() {
         ) {
             getString(R.string.xingdun_tencent_service_suspended)
         } else {
-            rawMessage ?: getString(fallbackRes)
+            communicationError(error, fallbackRes, write = fallbackRes != R.string.xingdun_profile_load_failed)
         }
         errorBanner.text = message
         errorBanner.visibility = View.VISIBLE

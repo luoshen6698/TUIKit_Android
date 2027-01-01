@@ -42,6 +42,7 @@ class IMSendQueue(
     private val eligiblePeer: (String) -> Boolean = { false },
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val acknowledge: suspend (Proof) -> Unit = {},
+    private val onGroupDenied: ((String) -> Unit)? = null,
     private val outgoingRequest: suspend (String) -> Boolean = { false },
 ) {
     // Never include the in-memory proof in generated toString / diagnostics.
@@ -63,8 +64,8 @@ class IMSendQueue(
                 BaseConstants.ERR_SVR_MSG_BOTH_NOT_FRIEND,
                 BaseConstants.ERR_SVR_MSG_NOT_PEER_FRIEND,
                 BaseConstants.ERR_SVR_MSG_NOT_SELF_FRIEND -> R.string.message_input_friend_required
+                BaseConstants.ERR_SVR_MSG_SHUTUP_DENY -> R.string.chat_direct_muted
                 BaseConstants.ERR_SVR_MSG_INVALID_ID,
-                BaseConstants.ERR_SVR_MSG_SHUTUP_DENY,
                 BaseConstants.ERR_SVR_MSG_PUSH_DENY -> R.string.message_input_chat_restricted
                 else -> null
             }
@@ -487,7 +488,9 @@ class IMSendQueue(
                     }
                 } finally { releaseSubmission() }
             }
-            val result = completed ?: Result(-1, "Send timed out")
+            val result = completed ?: Result(-1,
+                if (lastSubmission == null) "Send timed out"
+                else "Send result unconfirmed")
             if (result.code != 0 && conversation.startsWith("c2c_")) invalidatePeers()
             if (lifetime.isActive) {
                 if (result.code == 0) callback.onSuccess()
@@ -536,7 +539,12 @@ class IMSendQueue(
             } finally {
                 timing("preflight", System.nanoTime() - start)
             }
-            if (check.reason != null && check.transientNotice == null) return Result(-1, check.reason, check.reasonShown)
+            if (check.reason != null && check.transientNotice == null) {
+                // The group check returns a locally translated denial, never an SDK description.
+                val show = onGroupDenied?.takeIf { conversation.startsWith("group_") && check.reason.isNotBlank() }
+                show?.invoke(check.reason)
+                return Result(-1, check.reason, check.reasonShown || show != null)
+            }
             if (!lifetime.isActive || cancelled(conversation, textTicket)) return Result(-1, "Session unavailable")
             if (check.transientNotice != null) {
                 currentCoroutineContext().ensureActive()

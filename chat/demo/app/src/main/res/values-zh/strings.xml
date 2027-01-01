@@ -339,7 +339,7 @@
     <string name="demo_voice_custom_badge">自定义</string>
     <string name="demo_voice_delete">删除</string>
     <string name="demo_voice_delete_failed">删除失败</string>
-    <string name="xingdun_action_failed">操作未完成，请稍后重试。</string>
+    <string name="xingdun_action_failed">暂时无法完成操作，请刷新核对当前状态。</string>
     <string name="xingdun_error_im_not_configured">当前企业尚未完成即时通信配置。</string>
     <string name="xingdun_error_im_provider">当前企业未启用腾讯云 IM。</string>
     <string name="xingdun_error_company_mismatch">企业配置与当前账号不一致，请核对企业或联系管理员。</string>

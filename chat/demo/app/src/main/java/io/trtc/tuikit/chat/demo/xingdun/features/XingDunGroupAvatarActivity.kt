@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -357,7 +358,7 @@ class XingDunGroupAvatarActivity : BaseActivity() {
                     if (!ownerIsCurrent()) return@onFailure
                     Toast.makeText(
                         this@XingDunGroupAvatarActivity,
-                        error.localizedMessage ?: getString(R.string.xingdun_avatar_invalid),
+                        communicationError(error, R.string.xingdun_avatar_invalid),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -441,9 +442,7 @@ class XingDunGroupAvatarActivity : BaseActivity() {
                 resultPending = writeAttempted && !isDefiniteGroupProfileRejection(error)
                 authorityMessage = when {
                     resultPending -> getString(R.string.xingdun_pending)
-                    error is XingDunApiException -> error.localizedMessage
-                        ?: getString(R.string.xingdun_action_failed)
-                    else -> getString(R.string.xingdun_group_info_load_failed_message)
+                    else -> communicationError(error, R.string.xingdun_group_info_load_failed_message, write = writeAttempted)
                 }
             } finally {
                 isSaving = false

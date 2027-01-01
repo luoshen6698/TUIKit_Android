@@ -39,4 +39,7 @@
     <string name="message_input_message_type_file">[ملف]</string>
     <string name="message_input_message_type_animate_emoji">[ملصق متحرك]</string>
     <string name="message_input_waiting_to_send">بانتظار الإرسال</string>
+    <string name="message_input_friend_required">تحقّق من أنكما ما زلتما صديقين قبل الإرسال.</string>
+    <string name="message_input_chat_restricted">لا يمكنك إرسال رسائل في هذه المحادثة حاليا.</string>
+    <string name="message_input_peer_rejected">لا يقبل هذا المستلم رسائلك.</string>
 </resources>

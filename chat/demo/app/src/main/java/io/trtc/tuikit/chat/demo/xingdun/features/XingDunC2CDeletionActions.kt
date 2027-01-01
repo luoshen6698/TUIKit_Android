@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.app.Activity
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -65,9 +66,9 @@ internal class XingDunC2CDeletionActions(
                     onResult(true)
                 }
             } catch (error: CancellationException) { throw error }
-            catch (_: Exception) {
+            catch (error: Exception) {
                 if (requestedAccount == account() && requestedSession == session() && !activity.isDestroyed) {
-                    Toast.makeText(activity, R.string.xingdun_c2c_delete_failed, Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, activity.communicationError(error, R.string.xingdun_c2c_delete_failed, write = true), Toast.LENGTH_LONG).show()
                     onResult(false)
                 }
             } finally { activeIDs.remove(messageID) }

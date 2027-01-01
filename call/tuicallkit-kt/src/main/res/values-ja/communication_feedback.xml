@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="callkit_feedback_unknown">通話状況を確認できません。接続と通話画面を確認してください。</string>
+    <string name="callkit_feedback_network">接続が切れました。ネットワークと通話状況を確認してください。</string>
+    <string name="callkit_feedback_contacts">相手に発信できません。友だち関係とプライバシー設定を確認してください。</string>
+    <string name="callkit_feedback_group">グループの参加状況と通話の権限を確認してください。</string>
+    <string name="callkit_feedback_frequent">通話の試行回数が多すぎます。しばらくしてからお試しください。</string>
+</resources>

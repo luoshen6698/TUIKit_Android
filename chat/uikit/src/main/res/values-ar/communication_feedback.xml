@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_send_unknown">تعذر تأكيد الإرسال. تحقق من المحادثة قبل إعادة الإرسال.</string>
+    <string name="chat_send_unconfirmed_check">تعذر التحقق من الرسالة الأصلية. لم تُعد محاولة الإرسال. تحقق من الشبكة وسجل المحادثة.</string>
+    <string name="chat_send_timed_out">انتهت مهلة الانتظار قبل الإرسال. تحقق من الشبكة ثم أعد المحاولة.</string>
+    <string name="chat_send_unavailable">تعذر الإرسال. انتظر عودة الاتصال وتحقق من المحادثة.</string>
+    <string name="chat_send_storage">تعذر حفظ الرسالة المعلقة. تحقق من مساحة التخزين.</string>
+    <string name="chat_send_muted">الإرسال مقيّد في هذه المجموعة. راجع إعدادات الكتم مع مسؤول المجموعة.</string>
+    <string name="chat_group_denied">ليست لديك الصلاحية. تحقق من عضويتك ودورك في المجموعة.</string>
+    <string name="chat_group_gone">المجموعة غير متاحة. حدّث قائمة المجموعات أو اتصل بمسؤول المجموعة.</string>
+    <string name="chat_group_full">بلغت المجموعة الحد الأقصى للأعضاء. اتصل بمسؤول المجموعة.</string>
+    <string name="chat_request_frequent">طلبات كثيرة. انتظر قليلًا ثم أعد المحاولة.</string>
+    <string name="chat_service_busy">الخدمة غير متاحة مؤقتًا. تحقق مجددًا لاحقًا.</string>
+    <string name="chat_network_unavailable">انقطع الاتصال. تحقق من الشبكة.</string>
+    <string name="chat_session_unavailable">خدمة المراسلة غير متصلة. انتظر عودة الاتصال أو أعد فتح التطبيق.</string>
+    <string name="chat_message_too_large">الرسالة كبيرة جدًا. اختصرها أو قسّمها.</string>
+    <string name="chat_media_unreadable">تعذرت قراءة الملف. تحقق من الأذونات واختره مجددًا.</string>
+    <string name="chat_media_too_large">الملف كبير جدًا. اختر ملفًا أصغر.</string>
+    <string name="chat_media_upload">توقف التحميل. تحقق من حالة الرسالة عند عودة الاتصال.</string>
+    <string name="chat_media_download">تعذر التنزيل. تحقق من الشبكة ومساحة التخزين.</string>
+    <string name="chat_audio_unavailable">تعذر تشغيل الرسالة الصوتية. تحقق من الشبكة وأعد فتح المحادثة.</string>
+    <string name="chat_audio_invalid">التسجيل غير متاح. تحقق من إذن الميكروفون ثم سجّل من جديد.</string>
+    <string name="chat_history_unavailable">تعذر تحميل المحادثة. تحقق من الشبكة ثم أعد المحاولة.</string>
+    <string name="chat_message_unavailable">الرسالة غير متاحة. حدّث المحادثة.</string>
+    <string name="chat_recall_expired">انتهت المهلة المسموحة لسحب هذه الرسالة.</string>
+    <string name="chat_message_denied">ليست لديك صلاحية تعديل هذه الرسالة. اتصل بالمسؤول.</string>
+    <string name="chat_operation_unknown">تعذر تأكيد النتيجة. حدّث الصفحة للتحقق قبل تكرار الطلب.</string>
+    <string name="chat_contact_unavailable">جهة الاتصال غير متاحة. تحقق من الحساب أو حدّث جهات الاتصال.</string>
+    <string name="chat_friend_request_denied">تعذر إرسال طلب الصداقة. تحقق من العلاقة وإعدادات الخصوصية.</string>
+    <string name="chat_friend_added">أنتما صديقان بالفعل. حدّث جهات الاتصال.</string>
+    <string name="chat_request_handled">تمت معالجة الطلب أو انتهت صلاحيته. حدّث القائمة.</string>
+    <string name="chat_in_blacklist">أزل جهة الاتصال من قائمة الحظر أولًا.</string>
+    <string name="chat_group_member_already">أنت عضو بالفعل. حدّث قائمة المجموعات.</string>
+    <string name="chat_contacts_load">تعذر تحميل جهات الاتصال. تحقق من الشبكة ثم أعد المحاولة.</string>
+    <string name="chat_group_members_load">تعذر تحميل أعضاء المجموعة. تحقق من الصلاحيات والاتصال.</string>
+    <string name="chat_message_moderation">تم رفض المحتوى. عدّله قبل إعادة الإرسال.</string>
+    <string name="chat_action_failed">تعذر إكمال العملية. حدّث الصفحة للتحقق من حالتها.</string>
+    <string name="chat_group_create_failed">تعذر التحقق من إنشاء المجموعة. راجع مجموعاتك أولا.</string>
+    <string name="chat_direct_muted">تم كتم المراسلة الخاصة. تواصل مع المسؤول للتحقق.</string>
+    <string name="chat_group_rejected">رفضت المجموعة هذا الطلب. تحقّق من القواعد مع المشرف.</string>
+</resources>

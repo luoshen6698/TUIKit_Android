@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.contactlist.viewmodel
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -365,7 +366,7 @@ class AddNewChatViewModel(
                     override fun onSuccess(result: BusinessActionResult) {
                         val createdGroupID = result.identifier.orEmpty()
                         if (createdGroupID.isBlank()) {
-                            fail(-1, "Group ID is missing")
+                            fail(-1, ChatFeedback.sdkText(-1, R.string.chat_group_create_failed))
                         } else {
                             acknowledgeCreation = result.acknowledgeCreation
                             _uiState.value = _uiState.value.copy(error = result.creationNotice)
@@ -396,7 +397,7 @@ class AddNewChatViewModel(
                 }
 
                 override fun onFailure(code: Int, desc: String) {
-                    fail(code, desc)
+                    fail(code, ChatFeedback.sdkText(code, R.string.chat_group_create_failed))
                 }
             }
         )
@@ -410,7 +411,7 @@ class AddNewChatViewModel(
         contactStore.loadFriends(object : CompletionHandler {
             override fun onSuccess() {}
             override fun onFailure(code: Int, desc: String) {
-                _uiState.value = _uiState.value.copy(error = desc)
+                _uiState.value = _uiState.value.copy(error = ChatFeedback.sdkText(code, R.string.chat_contacts_load, write = false))
             }
         })
     }

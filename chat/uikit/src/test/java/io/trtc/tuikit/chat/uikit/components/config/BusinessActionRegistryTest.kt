@@ -42,7 +42,8 @@ class BusinessActionRegistryTest {
         BusinessActionRegistry.handler = BusinessActionHandler { _, _ -> error("business failed") }
 
         assertTrue(BusinessActionRegistry.dispatch(BusinessAction.DeleteFriend("user-a"), completion))
-        assertEquals("business failed", completion.failure)
+        assertTrue(completion.failure != null)
+        assertFalse(completion.failure.orEmpty().contains("business failed"))
     }
 
     private class RecordingCompletion : BusinessActionCompletion {

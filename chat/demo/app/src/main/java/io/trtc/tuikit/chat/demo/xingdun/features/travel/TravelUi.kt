@@ -81,7 +81,6 @@ internal class TravelUi(val context: Context) {
     }
     fun error(error: Throwable): String = when {
         error is XingDunApiException && error.httpStatus == 404 -> s(T.api_missing)
-        error is XingDunApiException -> error.message ?: s(T.load_failed)
         else -> s(T.load_failed)
     }
     companion object {

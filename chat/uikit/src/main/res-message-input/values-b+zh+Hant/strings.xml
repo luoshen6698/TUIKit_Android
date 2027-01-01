@@ -39,4 +39,7 @@
     <string name="message_input_message_type_file">[檔案]</string>
     <string name="message_input_message_type_animate_emoji">[動畫表情]</string>
     <string name="message_input_waiting_to_send">等待傳送</string>
+    <string name="message_input_friend_required">目前的好友關係無法傳送訊息，請確認好友關係。</string>
+    <string name="message_input_chat_restricted">目前無法在此對話傳送訊息。</string>
+    <string name="message_input_peer_rejected">對方拒收了你的訊息。</string>
 </resources>

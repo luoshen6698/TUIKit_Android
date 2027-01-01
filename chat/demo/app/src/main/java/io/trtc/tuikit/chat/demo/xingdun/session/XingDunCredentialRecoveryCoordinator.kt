@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.session
 
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunCommunicationFeedback
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupRuntime
 import com.google.gson.JsonObject
 import android.content.Context
@@ -250,14 +251,14 @@ internal object XingDunCredentialRecoveryCoordinator {
             val current = XingDunSessionManager.currentUiSession()
             if (before == null || current == null || !before.sameIMLogin(current) ||
                 !canRetryGroupRead(error, revision != health.revision || before.apiBaseUrl != current.apiBaseUrl)) {
-                unavailable
+                XingDunCommunicationFeedback.notice(error, unavailable)
             } else {
                 try {
                     if (!checkConnection()) withTimeoutOrNull(10_000L) { connection.first { it == XingDunIMConnection.ONLINE } }
                     else delay(500)
                     if (checkConnection()) read() else unavailable
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { unavailable }
+                catch (retryFailure: Exception) { XingDunCommunicationFeedback.notice(retryFailure, unavailable) }
             }
         }
         return reason?.let { appContext.getString(it) }
@@ -279,6 +280,8 @@ internal object XingDunCredentialRecoveryCoordinator {
             val contacts = ContactStore.shared.state
             foreground && ownsSession() && contacts.blackList.value.none { it.userID == id } &&
                 contacts.friendList.value.any { it.userID == id }
+        }, onGroupDenied = { reason ->
+            Toast.makeText(appContext, reason, Toast.LENGTH_LONG).show()
         }, outgoingRequest = { conversation ->
             val peer = XingDunC2CDeletionPolicy.peer(conversation, expected.timUserId)
             val session = XingDunSessionManager.currentSession()

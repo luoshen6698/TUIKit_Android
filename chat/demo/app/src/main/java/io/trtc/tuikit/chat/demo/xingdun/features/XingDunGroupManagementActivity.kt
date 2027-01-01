@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -210,8 +212,7 @@ open class XingDunGroupManagementActivity : BaseActivity() {
             gravity = Gravity.CENTER
         }, matchWrap().apply { topMargin = 72.dp() })
         content.addView(TextView(this).apply {
-            text = error.localizedMessage?.takeIf(String::isNotBlank)
-                ?: getString(R.string.xingdun_group_info_load_failed_message)
+            text = context.communicationError(error, R.string.xingdun_group_info_load_failed_message)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(current.textColorSecondary)
             gravity = Gravity.CENTER
@@ -632,8 +633,9 @@ open class XingDunGroupManagementActivity : BaseActivity() {
                 .onFailure { error ->
                     isOperating = false
                     detail = previous
-                    warningMessage = getString(if ((error as? io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException)?.businessCode == 409)
-                        R.string.xingdun_group_policy_conflict else R.string.xingdun_group_policy_update_unknown)
+                    warningMessage = if (error is XingDunApiException && error.businessCode == 409 && error.reason.isNullOrBlank()) {
+                        getString(R.string.xingdun_group_policy_conflict)
+                    } else communicationError(error, R.string.xingdun_group_policy_update_unknown, write = true)
                     render(previous)
                     load(preserveWarning = true)
                 }

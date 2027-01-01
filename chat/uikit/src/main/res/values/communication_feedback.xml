@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_send_unknown">Delivery unconfirmed. Check the conversation before resending.</string>
+    <string name="chat_send_unconfirmed_check">Could not verify the previous message. Check your connection and chat history before resending.</string>
+    <string name="chat_send_timed_out">The message timed out before sending. Check your connection and try again.</string>
+    <string name="chat_send_unavailable">Could not send. Wait for the connection to recover and check the conversation.</string>
+    <string name="chat_send_storage">Could not save the pending message. Check available storage.</string>
+    <string name="chat_send_muted">Posting is restricted in this group. Check with a group admin.</string>
+    <string name="chat_group_denied">You do not have permission. Check your group membership and role.</string>
+    <string name="chat_group_gone">Group unavailable. Refresh the group list or contact a group admin.</string>
+    <string name="chat_group_full">The group has reached its member limit. Contact a group admin.</string>
+    <string name="chat_request_frequent">Too many requests. Please wait and try again.</string>
+    <string name="chat_service_busy">Service temporarily unavailable. Check again later.</string>
+    <string name="chat_network_unavailable">Connection interrupted. Check your network.</string>
+    <string name="chat_session_unavailable">Messaging is not connected. Wait for reconnection or reopen the app.</string>
+    <string name="chat_message_too_large">Message too large. Shorten it or split it into parts.</string>
+    <string name="chat_media_unreadable">Cannot read this file. Check permissions and select it again.</string>
+    <string name="chat_media_too_large">File too large. Select a smaller file.</string>
+    <string name="chat_media_upload">Upload interrupted. Check the message status when connected.</string>
+    <string name="chat_media_download">Download failed. Check the network and available storage.</string>
+    <string name="chat_audio_unavailable">Cannot play this voice message. Check your connection and reopen the conversation.</string>
+    <string name="chat_audio_invalid">Recording unavailable. Check microphone access and record again.</string>
+    <string name="chat_history_unavailable">Could not load messages. Check your network and try again.</string>
+    <string name="chat_message_unavailable">Message unavailable. Refresh the conversation.</string>
+    <string name="chat_recall_expired">The time limit to recall this message has passed.</string>
+    <string name="chat_message_denied">You do not have permission to change this message. Check with an admin.</string>
+    <string name="chat_operation_unknown">Result unconfirmed. Refresh to check the current status before trying again.</string>
+    <string name="chat_contact_unavailable">Contact unavailable. Check the account or refresh contacts.</string>
+    <string name="chat_friend_request_denied">Friend request unavailable. Check your relationship and privacy settings.</string>
+    <string name="chat_friend_added">Already friends. Refresh contacts.</string>
+    <string name="chat_request_handled">Request already handled or expired. Refresh the list.</string>
+    <string name="chat_in_blacklist">Remove this contact from your blocklist first.</string>
+    <string name="chat_group_member_already">Already a member. Refresh your group list.</string>
+    <string name="chat_contacts_load">Cannot load contacts. Check the network and try again.</string>
+    <string name="chat_group_members_load">Cannot load group members. Check your permissions and connection.</string>
+    <string name="chat_message_moderation">Content rejected. Edit it before resending.</string>
+    <string name="chat_action_failed">Unable to complete this action. Refresh to check its status.</string>
+    <string name="chat_group_create_failed">Cannot confirm group creation. Check your groups first.</string>
+    <string name="chat_direct_muted">Messaging is muted in this chat. Check with your administrator.</string>
+    <string name="chat_group_rejected">The group rejected this request. Check the group rules with an admin.</string>
+</resources>

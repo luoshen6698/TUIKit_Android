@@ -14,6 +14,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IMSendQueueTest {
+    @Test fun groupDenialShowsOnlyTheLocalRestrictionAndDoesNotSubmit() = runBlocking {
+        val notices = mutableListOf<String>()
+        val queue = IMSendQueue(this, { true }, {}, elapsedMillis = { 10L },
+            groupRestriction = { "local notice" }, onGroupDenied = { notices += it })
+        try {
+            val callback = Callback()
+            queue.submit("group_test", callback, failureOnlyShowsNotice = true) { error("must not send") }
+            withTimeout(2_000) { while (queue.hasOutgoingWork) yield() }
+            assertEquals(listOf("local notice"), notices)
+            assertTrue(callback.results.isEmpty())
+        } finally { queue.close() }
+    }
+
+    @Test fun queueWaitAndLostAcknowledgementNeedDifferentAdviceAndNeverReplay() = runBlocking {
+        for (ready in listOf(false, true)) {
+            val queue = IMSendQueue(this, { ready }, {}, timeoutMillis = 150, elapsedMillis = { 1L })
+            val notices = mutableListOf<String>()
+            var attempts = 0
+            try {
+                queue.submit("group_test", object : CompletionHandler {
+                    override fun onSuccess() = error("unacknowledged")
+                    override fun onFailure(code: Int, desc: String) { notices += desc }
+                }) { attempts++ }
+                withTimeout(2_000) { while (queue.hasOutgoingWork) delay(5) }
+                assertEquals(if (ready) 1 else 0, attempts)
+                assertEquals(listOf(if (ready) "Send result unconfirmed" else "Send timed out"), notices)
+            } finally { queue.close() }
+        }
+    }
+
     private class Callback : CompletionHandler {
         val results = mutableListOf<Int>()
         override fun onSuccess() { results += 0 }

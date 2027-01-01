@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="callkit_feedback_unknown">تعذر تأكيد حالة المكالمة. تحقّق من الاتصال وشاشة المكالمة.</string>
+    <string name="callkit_feedback_network">انقطع الاتصال. تحقّق من الشبكة وحالة المكالمة.</string>
+    <string name="callkit_feedback_contacts">تعذر الاتصال بهذا الشخص. تحقّق من الصداقة وإعدادات الخصوصية.</string>
+    <string name="callkit_feedback_group">تحقّق من عضويتك في المجموعة وأذونات الاتصال.</string>
+    <string name="callkit_feedback_frequent">محاولات الاتصال كثيرة. حاول لاحقا.</string>
+</resources>

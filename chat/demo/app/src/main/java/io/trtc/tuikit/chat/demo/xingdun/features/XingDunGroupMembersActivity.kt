@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -332,8 +334,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
             gravity = Gravity.CENTER
         }, matchWrap().apply { topMargin = 72.dp() })
         content.addView(TextView(this).apply {
-            text = error.localizedMessage?.takeIf(String::isNotBlank)
-                ?: getString(R.string.xingdun_group_info_load_failed_message)
+            text = context.communicationError(error, R.string.xingdun_group_info_load_failed_message)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(current.textColorSecondary)
             gravity = Gravity.CENTER
@@ -679,7 +680,7 @@ open class XingDunGroupMembersActivity : BaseActivity() {
 
             override fun onFailure(code: Int, desc: String) = runOnUiThread {
                 operatingUserID = null
-                warningMessage = desc.ifBlank { getString(R.string.xingdun_group_invite_contacts_failed) }
+                warningMessage = getString(ChatFeedback.sdk(code, R.string.xingdun_group_invite_contacts_failed))
                 detail?.let(::render)
             }
         })

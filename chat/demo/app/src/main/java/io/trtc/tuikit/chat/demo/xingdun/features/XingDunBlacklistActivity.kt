@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -199,7 +200,7 @@ class XingDunBlacklistActivity : BaseActivity() {
                 refreshAction.alpha = 1f
                 loading = false
                 swipeRefresh.isRefreshing = false
-                loadError = desc.ifBlank { getString(R.string.xingdun_blacklist_load_failed_message) }
+                loadError = getString(ChatFeedback.sdk(code, R.string.xingdun_blacklist_load_failed_message))
                 render()
             }
         })
@@ -264,7 +265,8 @@ class XingDunBlacklistActivity : BaseActivity() {
                 render()
                 Toast.makeText(this@XingDunBlacklistActivity, R.string.xingdun_unblock_success, Toast.LENGTH_SHORT).show()
             }
-            override fun onFailure(code: Int, desc: String) = showOperationFailure(contact, desc)
+            override fun onFailure(code: Int, desc: String) =
+                showOperationFailure(contact, getString(ChatFeedback.sdk(code, R.string.xingdun_unblock_failed, write = true)))
         })
     }
 

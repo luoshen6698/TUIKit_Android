@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
@@ -223,9 +224,7 @@ class MessageListViewModel(
     private val auxiliaryTextVisibilityStore = AuxiliaryTextVisibilityStore()
 
     private val audioController = MessageAudioController(
-        onPlaybackError = { errorMessage ->
-            Log.e(TAG, "play audio failed: $errorMessage")
-        }
+        onPlaybackError = { warn(R.string.chat_audio_unavailable) }
     )
     val audioPlayingState = audioController.audioPlayingState
 
@@ -280,6 +279,13 @@ class MessageListViewModel(
         loadInitialMessages()
     }
 
+    private fun warn(resource: Int) {
+        viewModelScope.launch {
+            val context = ContextProvider.getApplicationContext() ?: return@launch
+            if (history.currentSession()) AtomicToast.show(context, context.getString(resource), style = AtomicToast.Style.WARNING)
+        }
+    }
+
     internal fun loadInitialMessages() {
         val request = ++initialRequest
         _initialMessageLoadResult.value = null
@@ -288,7 +294,10 @@ class MessageListViewModel(
                 if (request == initialRequest) _initialMessageLoadResult.value = true
             }
             override fun onFailure(code: Int, desc: String) {
-                if (request == initialRequest) _initialMessageLoadResult.value = false
+                if (request == initialRequest) {
+                    _initialMessageLoadResult.value = false
+                    warn(ChatFeedback.sdk(code, R.string.chat_history_unavailable))
+                }
             }
         }
         val direction = if (locateMessage != null) MessageLoadDirection.BOTH else MessageLoadDirection.OLDER
@@ -563,7 +572,10 @@ class MessageListViewModel(
     }
 
     fun deleteSelectedMessages() {
-        messageListStore.deleteMessages(selectedMessages.value.toList())
+        messageListStore.deleteMessages(selectedMessages.value.toList(), object : CompletionHandler {
+            override fun onSuccess() = Unit
+            override fun onFailure(code: Int, desc: String) = warn(ChatFeedback.sdk(code, R.string.chat_operation_unknown, write = true))
+        })
     }
 
     // Collapse adjacent successful sends into a single local lookup. Never query
@@ -657,7 +669,7 @@ class MessageListViewModel(
 
     private fun retrySendMessage(message: MessageInfo, automaticPath: String?) {
         val queue = IMSendQueue.current
-        if (queue == null && conversationID.startsWith("c2c_")) return
+        if (queue == null && conversationID.startsWith("c2c_")) return warn(R.string.chat_session_unavailable)
         if (!message.isSentBySelf || message.status != MessageStatus.SEND_FAIL) return
         val account = V2TIMManager.getInstance().loginUser ?: return
         val receiver = ConversationIDUtil.userIdOrNull(conversationID)
@@ -684,7 +696,10 @@ class MessageListViewModel(
                             found.status == V2TIMMessage.V2TIM_MSG_STATUS_SEND_SUCC) confirmSent()
                         complete(found)
                     }
-                    override fun onError(code: Int, desc: String?) { complete(null) }
+                    override fun onError(code: Int, desc: String?) {
+                        if (automaticPath == null) warn(R.string.chat_send_unconfirmed_check)
+                        complete(null)
+                    }
                 })
             },
             stillFailed = { original ->
@@ -722,7 +737,10 @@ class MessageListViewModel(
                             it.msgID == key.id && it.status != V2TIMMessage.V2TIM_MSG_STATUS_SEND_FAIL
                         })
                     }
-                    override fun onError(code: Int, desc: String?) { complete(false) }
+                    override fun onError(code: Int, desc: String?) {
+                        if (automaticPath == null) warn(R.string.chat_send_unconfirmed_check)
+                        complete(false)
+                    }
                 })
             },
             authorize = { complete ->
@@ -732,8 +750,14 @@ class MessageListViewModel(
                     try {
                         if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
                         if (automaticPath != null) queue?.invalidatePeers()
-                        if (queue?.checkRestriction(conversationID) != null || queue !== IMSendQueue.current ||
-                            !history.currentSession()) return@launch
+                        val reason = queue?.checkRestriction(conversationID)
+                        if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
+                        if (reason != null) {
+                            if (automaticPath == null && group != null && reason.isNotBlank()) {
+                                ContextProvider.getApplicationContext()?.let { AtomicToast.show(it, reason, AtomicToast.Style.WARNING) }
+                            }
+                            return@launch
+                        }
                         val path = (message.messagePayload as? FileMessagePayload)?.filePath
                         if (automaticPath != null && (path != automaticPath || queue?.connected() != true)) return@launch
                         val claimed = if (path != null) queue?.uploads?.claim(conversationID, path) else null
@@ -765,15 +789,10 @@ class MessageListViewModel(
                         }
                         override fun onError(code: Int, desc: String?) {
                             viewModelScope.launch {
-                                if (queue != null && queue === IMSendQueue.current && receiver != null) {
-                                    queue.invalidatePeers()
-                                    val hint = queue.failureHint(conversationID, code)
-                                    if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
-                                    val context = ContextProvider.getApplicationContext()
-                                    if (hint != null && context != null) {
-                                        AtomicToast.show(context, context.getString(hint), style = AtomicToast.Style.WARNING)
-                                    }
-                                }
+                                if (queue !== IMSendQueue.current || !history.currentSession()) return@launch
+                                if (receiver != null) queue?.invalidatePeers()
+                                val hint = queue?.failureHint(conversationID, code) ?: ChatFeedback.sending(code, desc.orEmpty())
+                                if (queue === IMSendQueue.current) warn(hint)
                             }
                             finish()
                         }
@@ -869,7 +888,7 @@ class MessageListViewModel(
 
     fun playAudioMessage(message: MessageInfo) {
         val messageId = message.msgID ?: return
-        val targetPath = resolvePlayableAudioPath(message) ?: return
+        val targetPath = resolvePlayableAudioPath(message) ?: return warn(R.string.chat_audio_unavailable)
         audioController.toggle(messageId = messageId, filePath = targetPath)
     }
 
@@ -1332,7 +1351,7 @@ class MessageListViewModel(
                     if (target.startsWith("c2c_")) queue?.invalidatePeers()
                     val hint = queue?.failureHint(target, code)
                     if (queue !== IMSendQueue.current) return@launch
-                    completion?.onFailure(code, if (hint == null) desc else getLocalizedString(hint))
+                    completion?.onFailure(code, getLocalizedString(hint ?: ChatFeedback.sending(code, desc)))
                 }
             }
         }

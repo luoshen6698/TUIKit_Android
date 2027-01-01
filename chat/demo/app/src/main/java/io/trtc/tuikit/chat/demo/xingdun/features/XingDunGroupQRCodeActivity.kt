@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
@@ -218,8 +219,7 @@ open class XingDunGroupQRCodeActivity : BaseActivity() {
             gravity = Gravity.CENTER
         }, matchWrap().apply { topMargin = 72.dp() })
         content.addView(TextView(this).apply {
-            text = error.localizedMessage?.takeIf(String::isNotBlank)
-                ?: getString(R.string.xingdun_group_qr_load_failed_message)
+            text = context.communicationError(error, R.string.xingdun_group_qr_load_failed_message)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(current.textColorSecondary)
             gravity = Gravity.CENTER

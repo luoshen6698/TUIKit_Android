@@ -1,4 +1,6 @@
 package io.trtc.tuikit.chat.uikit.components.contactlist.viewmodel
+import io.trtc.tuikit.chat.uikit.R
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -110,6 +112,9 @@ class AddContactAndGroupViewModel(
                     }
                     _uiState.value = _uiState.value.copy(
                         isSearching = false,
+                        requestResult = RequestResult(
+                            false, ChatFeedback.sdkText(code, R.string.chat_contacts_load, write = false), AddType.GROUP
+                        ),
                         joinGroupInfo = null,
                         isJoinGroupAlready = false
                     )
@@ -142,6 +147,9 @@ class AddContactAndGroupViewModel(
                     }
                     _uiState.value = _uiState.value.copy(
                         isSearching = false,
+                        requestResult = RequestResult(
+                            false, ChatFeedback.sdkText(code, R.string.chat_contacts_load, write = false), AddType.CONTACT
+                        ),
                         addFriendInfo = null
                     )
                 }
@@ -186,7 +194,7 @@ class AddContactAndGroupViewModel(
                         isAddingContact = false,
                         requestResult = RequestResult(
                             isSuccess = false,
-                            message = failureMessageMapper(errorCode, errorMessage),
+                            message = ChatFeedback.sdkText(errorCode),
                             type = AddType.CONTACT
                         )
                     )
@@ -229,7 +237,7 @@ class AddContactAndGroupViewModel(
                         isAddingContact = false,
                         requestResult = RequestResult(
                             isSuccess = false,
-                            message = failureMessageMapper(errorCode, errorMessage),
+                            message = ChatFeedback.sdkText(errorCode),
                             type = AddType.GROUP
                         )
                     )

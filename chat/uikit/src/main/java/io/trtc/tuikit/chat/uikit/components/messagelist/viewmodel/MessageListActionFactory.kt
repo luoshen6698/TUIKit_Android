@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.viewmodel
 
+import io.trtc.tuikit.atomicxcore.api.CompletionHandler
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -226,6 +228,15 @@ internal class MessageListActionFactory(
             message = latestMessage,
             auxiliaryTextVisibilityStore = auxiliaryTextVisibilityStore,
         )
+        val mutation = object : CompletionHandler {
+            override fun onSuccess() = Unit
+            override fun onFailure(code: Int, desc: String) {
+                val hint = ChatFeedback.sdk(code, R.string.chat_operation_unknown, write = true)
+                android.os.Handler(context.mainLooper).post {
+                    android.widget.Toast.makeText(context.applicationContext, hint, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         val wiredCallbacks = MessageListActionCallbacks(
             onEnterMultiSelectMode = { callbacks.onEnterMultiSelectMode(messageInfo) },
             onForwardSingleMessage = callbacks.onForwardSingleMessage,
@@ -245,8 +256,8 @@ internal class MessageListActionFactory(
                 val clip = ClipData.newPlainText("Copied Text", text)
                 clipboard.setPrimaryClip(clip)
             },
-            onRecall = { messageActionStore.revoke() },
-            onDelete = { messageActionStore.delete() },
+            onRecall = { messageActionStore.revoke(mutation) },
+            onDelete = { messageActionStore.delete(mutation) },
         )
         return buildDefaultMessageActions(
             capability = capability,

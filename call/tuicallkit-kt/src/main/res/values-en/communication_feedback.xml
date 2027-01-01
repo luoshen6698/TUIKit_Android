@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="callkit_feedback_unknown">Unable to confirm the call. Check the call screen and your connection.</string>
+    <string name="callkit_feedback_network">Connection lost. Check your network and call status.</string>
+    <string name="callkit_feedback_contacts">Cannot call this person. Check your friendship and privacy settings.</string>
+    <string name="callkit_feedback_group">Check that you are in the group and have call permission.</string>
+    <string name="callkit_feedback_frequent">Too many call attempts. Try again later.</string>
+</resources>

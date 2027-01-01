@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunRuntimeFeaturePolicy
 import android.app.Dialog
 import android.content.res.ColorStateList
@@ -1159,7 +1160,7 @@ internal class XingDunRedpacketUiController(
 
     private fun showFailure(error: Throwable) {
         setBusy(false)
-        statusView.text = error.localizedMessage ?: activity.getString(R.string.xingdun_action_failed)
+        statusView.text = activity.communicationError(error, write = true)
     }
 
     private fun Int.dp(): Int = (this * activity.resources.displayMetrics.density).toInt()

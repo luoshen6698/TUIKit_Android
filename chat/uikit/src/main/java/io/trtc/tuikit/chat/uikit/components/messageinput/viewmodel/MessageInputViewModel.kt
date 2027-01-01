@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.content.Context
 import android.net.Uri
@@ -213,7 +214,7 @@ class MessageInputViewModel(
 
             val uri = media.uri
             if (uri == null) {
-                showSendFailed(context)
+                showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
                 return@enqueueMedia
             }
             val resolvedFile = attachmentFileResolver.resolveFileForSend(
@@ -229,7 +230,7 @@ class MessageInputViewModel(
                     showFileTooLarge(context)
                 }
                 MessageInputAttachmentFileResolver.ResolvedFile.Failure -> {
-                    showSendFailed(context)
+                    showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
                 }
             }
         }
@@ -407,7 +408,7 @@ class MessageInputViewModel(
             }
 
             override fun onFailure(code: Int, desc: String) {
-                context?.let { showSendFailed(it) }
+                context?.let { showSendError(it, code, desc) }
             }
         }, directText = directText && quotedMessage == null && mentionList.isEmpty(), saved = saved)
     }
@@ -438,7 +439,7 @@ class MessageInputViewModel(
             }
 
             override fun onFailure(code: Int, desc: String) {
-                context?.let { showSendFailed(it) }
+                context?.let { showSendError(it, code, desc) }
             }
         })
     }
@@ -449,14 +450,14 @@ class MessageInputViewModel(
 
     private suspend fun prepareImageMessage(context: Context, filePath: String) {
         if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
-            showSendFailed(context)
+            showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
             return
         }
         val imageStart = System.nanoTime()
         val prepared = OutgoingImagePreparer.prepare(File(filePath), File(context.cacheDir, DOCUMENTS_DIR))
         MediaTiming.record("image-prepare", imageStart)
         if (prepared == null) {
-            showSendFailed(context)
+            showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
             return
         }
         val path = prepared.file.absolutePath
@@ -484,7 +485,7 @@ class MessageInputViewModel(
                 override fun onSuccess() {}
 
                 override fun onFailure(code: Int, desc: String) {
-                    showSendFailed(context)
+                    showSendError(context, code, desc)
                 }
             })
         }
@@ -496,7 +497,7 @@ class MessageInputViewModel(
 
     private suspend fun prepareVideoMessage(context: Context, filePath: String) {
         if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
-            showSendFailed(context)
+            showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
             return
         }
         val fileSize = attachmentFileResolver.getFileSize(filePath)
@@ -509,7 +510,7 @@ class MessageInputViewModel(
             VideoSendNormalizer.normalize(filePath, File(context.filesDir, "atomicx_data/video"))
         } catch (error: Exception) {
             Log.e(TAG, "Video normalization failed: ${error.javaClass.simpleName}")
-            showSendFailed(context)
+            showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
             return
         }
         MediaTiming.record("video-normalize", videoStart)
@@ -517,7 +518,7 @@ class MessageInputViewModel(
         val videoFrameInfo = VideoFrameExtractor.extractVideoFrameInfo(compatiblePath)
         if (videoFrameInfo == null) {
             Log.e(TAG, "build video message, extract video frame failed.")
-            showSendFailed(context)
+            showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
             return
         }
         val bitmap = videoFrameInfo.bitmap
@@ -529,7 +530,7 @@ class MessageInputViewModel(
             }
             if (snapshot == null) {
                 Log.e(TAG, "build video message, save bitmap failed.")
-                showSendFailed(context)
+                showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
                 return
             }
             MediaTiming.record("video-cover", coverStart)
@@ -550,8 +551,7 @@ class MessageInputViewModel(
                     }
 
                     override fun onFailure(code: Int, desc: String) {
-                        Log.e(TAG, "send video message failed, code: $code, desc: $desc.")
-                        showSendFailed(context)
+                        showSendError(context, code, desc)
                     }
                 })
             }
@@ -608,7 +608,10 @@ class MessageInputViewModel(
     private fun showGroupCallMemberPicker(context: Context, groupId: String, mediaType: String) {
         val groupMemberStore = GroupMemberStore.create(groupId)
         viewModelScope.launch {
-            fetchAllGroupMembers(groupMemberStore)
+            if (!fetchAllGroupMembers(groupMemberStore)) {
+                showErrorOnMain(context, context.getString(R.string.chat_group_members_load))
+                return@launch
+            }
             val selfUserId = LoginStore.shared.loginState.loginUserInfo.value?.userID.orEmpty()
             val candidates = groupMemberStore.state.memberList.value
                 .filter { it.userID.isNotEmpty() && it.userID != selfUserId }
@@ -620,6 +623,7 @@ class MessageInputViewModel(
                 return@launch
             }
             if (candidates.isEmpty()) {
+                showErrorOnMain(context, context.getString(R.string.chat_group_members_load))
                 return@launch
             }
             GroupMemberPickerDialog(
@@ -648,15 +652,12 @@ class MessageInputViewModel(
         }
     }
 
-    private suspend fun fetchAllGroupMembers(groupMemberStore: GroupMemberStore) {
-        if (!loadInitialGroupMembers(groupMemberStore)) {
-            return
-        }
+    private suspend fun fetchAllGroupMembers(groupMemberStore: GroupMemberStore): Boolean {
+        if (!loadInitialGroupMembers(groupMemberStore)) return false
         while (groupMemberStore.state.hasMoreMembers.value) {
-            if (!loadMoreGroupMembers(groupMemberStore)) {
-                return
-            }
+            if (!loadMoreGroupMembers(groupMemberStore)) return false
         }
+        return true
     }
 
     private suspend fun loadInitialGroupMembers(groupMemberStore: GroupMemberStore): Boolean {
@@ -706,7 +707,7 @@ class MessageInputViewModel(
                     return@launch
                 }
                 MessageInputAttachmentFileResolver.ResolvedFile.Failure -> {
-                    showSendFailed(context)
+                    showErrorOnMain(context, context.getString(R.string.chat_media_unreadable))
                     return@launch
                 }
             }
@@ -723,7 +724,7 @@ class MessageInputViewModel(
                     override fun onSuccess() {}
 
                     override fun onFailure(code: Int, desc: String) {
-                        showSendFailed(context)
+                        showSendError(context, code, desc)
                     }
                 }
                 submitMessage(payload, option, if (fingerprint == null) handler else uploads.monitor(fingerprint, handler))
@@ -733,7 +734,7 @@ class MessageInputViewModel(
 
     fun sendAudioMessage(filePath: String, duration: Int) {
         if (!MessageInputSendGuards.isReadableFilePath(filePath)) {
-            Log.e(TAG, "send audio message failed, invalid file path.")
+            ContextProvider.getApplicationContext()?.let { showErrorOnMain(it, it.getString(R.string.chat_audio_invalid)) }
             return
         }
         val payload = SendMessagePayload.AudioSendMessagePayload(
@@ -747,7 +748,7 @@ class MessageInputViewModel(
             }
 
             override fun onFailure(code: Int, desc: String) {
-                Log.e(TAG, "send audio message failed, code: $code, desc: $desc.")
+                ContextProvider.getApplicationContext()?.let { showSendError(it, code, desc) }
             }
         })
     }
@@ -823,6 +824,11 @@ class MessageInputViewModel(
 
     fun setDraft(draft: String?) {
         conversationListStore.setConversationDraft(conversationID, draft?.takeIf { it.isNotEmpty() })
+    }
+
+    private fun showSendError(context: Context, code: Int, desc: String) {
+        val hint = IMSendQueue.rejectionHint(conversationID, code) ?: ChatFeedback.sending(code, desc)
+        showErrorOnMain(context, context.getString(hint))
     }
 
     private fun showSendFailed(context: Context) {

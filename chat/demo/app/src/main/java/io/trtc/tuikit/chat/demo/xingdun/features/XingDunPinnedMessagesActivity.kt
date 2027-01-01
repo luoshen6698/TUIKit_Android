@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunCommunicationFeedback
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -200,7 +201,7 @@ open class XingDunPinnedMessagesActivity : BaseActivity() {
                 .onFailure {
                     isChecking = false
                     isLoading = false
-                    showError(R.string.xingdun_pinned_load_failed)
+                    showError(XingDunCommunicationFeedback.notice(it, R.string.xingdun_pinned_load_failed))
                 }
         }
     }
@@ -439,7 +440,7 @@ open class XingDunPinnedMessagesActivity : BaseActivity() {
                 page = page.copy(items = page.items.filterNot { item -> item.messageId == pin.messageId })
                 Toast.makeText(this@XingDunPinnedMessagesActivity, R.string.xingdun_pinned_unpinned, Toast.LENGTH_SHORT).show()
                 render()
-            }.onFailure { showError(R.string.xingdun_pinned_unpin_failed) }
+            }.onFailure { showError(XingDunCommunicationFeedback.notice(it, R.string.xingdun_pinned_unpin_failed, write = true)) }
         }
     }
 

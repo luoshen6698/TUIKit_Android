@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.chatsetting.viewmodel
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -383,7 +384,7 @@ class GroupChatSettingViewModel(
             conversationID,
             object : CompletionHandler {
                 override fun onSuccess() = onSuccess?.invoke() ?: Unit
-                override fun onFailure(code: Int, desc: String) = onFailure?.invoke(code, desc) ?: Unit
+                override fun onFailure(code: Int, desc: String) = onFailure?.invoke(code, ChatFeedback.sdkText(code)) ?: Unit
             },
         )
     }
@@ -442,7 +443,7 @@ class GroupChatSettingViewModel(
             object : CompletionHandler {
                 override fun onSuccess() {}
                 override fun onFailure(code: Int, desc: String) {
-                    onFailure?.invoke(code, desc)
+                    onFailure?.invoke(code, ChatFeedback.sdkText(code))
                 }
             }
         )
@@ -464,7 +465,7 @@ class GroupChatSettingViewModel(
             object : CompletionHandler {
                 override fun onSuccess() {}
                 override fun onFailure(code: Int, desc: String) {
-                    onFailure?.invoke(code, desc)
+                    onFailure?.invoke(code, ChatFeedback.sdkText(code))
                 }
             }
         )
@@ -487,7 +488,7 @@ class GroupChatSettingViewModel(
         }
 
         override fun onFailure(code: Int, desc: String) {
-            onFailure?.invoke(code, desc)
+            onFailure?.invoke(code, ChatFeedback.sdkText(code))
         }
     }
 

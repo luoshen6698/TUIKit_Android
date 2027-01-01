@@ -1,5 +1,6 @@
 package io.trtc.tuikit.chat.demo.xingdun.features
 
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -199,8 +200,7 @@ open class XingDunGroupAnnouncementActivity : BaseActivity() {
             gravity = Gravity.CENTER
         }, matchWrap().apply { topMargin = 72.dp() })
         content.addView(TextView(this).apply {
-            text = error.localizedMessage?.takeIf(String::isNotBlank)
-                ?: getString(R.string.xingdun_group_info_load_failed_message)
+            text = context.communicationError(error, R.string.xingdun_group_info_load_failed_message)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(current.textColorSecondary)
             gravity = Gravity.CENTER
@@ -313,7 +313,7 @@ open class XingDunGroupAnnouncementActivity : BaseActivity() {
                 GroupStore.shared.loadJoinedGroups()
                 Toast.makeText(this@XingDunGroupAnnouncementActivity, R.string.xingdun_group_announcement_saved, Toast.LENGTH_SHORT).show()
             }.onFailure { error ->
-                operationError = error.localizedMessage ?: getString(R.string.xingdun_action_failed)
+                operationError = communicationError(error, write = true)
             }
             isOperating = false
             detail?.let { render(it, value) }

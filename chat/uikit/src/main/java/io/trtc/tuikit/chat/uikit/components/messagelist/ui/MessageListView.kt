@@ -1,4 +1,5 @@
 package io.trtc.tuikit.chat.uikit.components.messagelist.ui
+import io.trtc.tuikit.chat.uikit.components.config.ChatFeedback
 import io.trtc.tuikit.atomicxcore.api.message.MessageType
 import io.trtc.tuikit.chat.uikit.components.common.MediaTiming
 import android.content.res.ColorStateList
@@ -992,6 +993,11 @@ class MessageListView @JvmOverloads constructor(
                     val rows = history.value
                     // One initial viewport only. Stop listening once scroll paging can take over or history was cleared.
                     if (cleared || model.messageList.value.isNotEmpty()) break
+                    if (isResumedAndShown && model.initialMessageLoadResult.value == false &&
+                        model.locateMessage == null && !model.hasMoreNewerMessage.value) {
+                        if (clicked) model.loadInitialMessages() else retry.visibility = View.VISIBLE
+                        continue
+                    }
                     if (!isResumedAndShown || model.initialMessageLoadResult.value != true ||
                         model.locateMessage != null || model.hasMoreNewerMessage.value || rows.isEmpty()) continue
                     val ids = rows.mapTo(mutableSetOf()) { it.msgID }
@@ -1675,7 +1681,10 @@ class MessageListView @JvmOverloads constructor(
                             !viewModel.hasMoreNewerMessage.value) requestGroupOlder?.invoke()
                         else viewModel.loadMoreOlderMessage(object : CompletionHandler {
                             override fun onSuccess() = Unit
-                            override fun onFailure(code: Int, desc: String) { boundaryPagingPolicy.rearmOlder() }
+                            override fun onFailure(code: Int, desc: String) {
+                                boundaryPagingPolicy.rearmOlder()
+                                showPageError(code)
+                            }
                         })
                     }
                 }
@@ -1706,9 +1715,19 @@ class MessageListView @JvmOverloads constructor(
 
                 override fun onFailure(code: Int, desc: String) {
                     clearSuppressedLatestAutoScroll()
+                    showPageError(code)
                 }
             }
         )
+    }
+
+    private fun showPageError(code: Int) {
+        post {
+            if (isResumedAndShown) {
+                val text = context.getString(ChatFeedback.sdk(code, R.string.chat_history_unavailable))
+                AtomicToast.show(context, text, style = AtomicToast.Style.ERROR)
+            }
+        }
     }
 
     private fun postBlankAreaClickEvent() {

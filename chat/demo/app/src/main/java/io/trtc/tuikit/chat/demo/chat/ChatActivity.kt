@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.demo.chat
 
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunCommunicationFeedback
+import io.trtc.tuikit.chat.demo.xingdun.network.communicationError
 import io.trtc.tuikit.chat.uikit.components.messageinput.viewmodel.IMSendQueue
 import android.content.Context
 import android.content.Intent
@@ -641,7 +643,8 @@ class ChatActivity : BaseActivity() {
                         when (XingDunChatPolicy.route(message.timestamp, XingDunGroupRuntime.serverSeconds(), config.recallWindowSeconds)) {
                             XingDunChatPolicy.Recall.SDK -> sdk.action(message)
                             XingDunChatPolicy.Recall.SERVER -> recallOwnMessage(message)
-                            XingDunChatPolicy.Recall.EXPIRED -> showRecallFailure()
+                            XingDunChatPolicy.Recall.EXPIRED ->
+                                Toast.makeText(this@ChatActivity, io.trtc.tuikit.chat.uikit.R.string.chat_recall_expired, Toast.LENGTH_LONG).show()
                         }
                     } else showRecallFailure()
                 })
@@ -777,11 +780,16 @@ class ChatActivity : BaseActivity() {
                     XingDunSessionManager.apiClient().post<JsonObject>(
                         session, "message/ownRecall", XingDunChatPolicy.recallBody(conversationID, id), JsonObject::class.java,
                     )
-                }.getOrNull()
+                }
                 if (isActive && auth == XingDunSessionManager.currentAuthenticationGeneration()) {
-                    if (XingDunChatPolicy.recalled(response)) {
+                    if (XingDunChatPolicy.recalled(response.getOrNull())) {
                         Toast.makeText(this@ChatActivity, R.string.xingdun_group_management_recall_success, Toast.LENGTH_SHORT).show()
-                    } else showRecallFailure()
+                    } else {
+                        val error = response.exceptionOrNull()
+                        val text = if (error != null) communicationError(error, R.string.xingdun_own_recall_failed, write = true)
+                            else getString(io.trtc.tuikit.chat.uikit.R.string.chat_operation_unknown)
+                        Toast.makeText(this@ChatActivity, text, Toast.LENGTH_LONG).show()
+                    }
                 }
             } finally {
                 activeOwnRecalls.remove(id)
@@ -851,7 +859,7 @@ class ChatActivity : BaseActivity() {
                     if (error is CancellationException) throw error
                     Toast.makeText(
                         this@ChatActivity,
-                        R.string.xingdun_group_management_recall_failed,
+                        communicationError(error, R.string.xingdun_group_management_recall_failed, write = true),
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -929,7 +937,7 @@ class ChatActivity : BaseActivity() {
                     },
                     onFailure = {
                         if (it is XingDunFavoriteResultPending) R.string.xingdun_favorite_result_pending
-                        else R.string.xingdun_favorite_update_failed
+                        else XingDunCommunicationFeedback.notice(it, R.string.xingdun_favorite_update_failed, write = true)
                     },
                 ),
                 Toast.LENGTH_SHORT,
@@ -1118,7 +1126,7 @@ class ChatActivity : BaseActivity() {
                     onSuccess = {
                         if (currentlyPinned) R.string.xingdun_pinned_unpinned else R.string.xingdun_pinned_pinned
                     },
-                    onFailure = { R.string.xingdun_pinned_update_failed },
+                    onFailure = { XingDunCommunicationFeedback.notice(it, R.string.xingdun_pinned_update_failed, write = true) },
                 ),
                 Toast.LENGTH_SHORT,
             ).show()

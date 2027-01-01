@@ -1,5 +1,7 @@
 package io.trtc.tuikit.chat.uikit.components.config
 
+import io.trtc.tuikit.chat.uikit.R
+
 sealed interface BusinessAction {
     data class ApplyFriend(
         val targetUserID: String,
@@ -96,7 +98,9 @@ object BusinessActionRegistry {
         return try {
             currentHandler.handle(action, completion)
         } catch (error: Throwable) {
-            completion.onFailure(-1, error.message.orEmpty())
+            // Never fall through to a second write or pass the exception to a dialog.
+            val notice = runCatching { ChatFeedback.sdkText(-1, R.string.chat_operation_unknown) }.getOrNull()
+            completion.onFailure(-1, notice.orEmpty())
             true
         }
     }

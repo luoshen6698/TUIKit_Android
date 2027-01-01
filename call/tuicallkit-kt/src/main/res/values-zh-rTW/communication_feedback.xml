@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="callkit_feedback_unknown">暫時無法確認通話狀態，請檢查網路並核對通話畫面。</string>
+    <string name="callkit_feedback_network">網路連線中斷，請檢查網路及目前通話狀態。</string>
+    <string name="callkit_feedback_contacts">暫時無法呼叫對方，請確認好友關係和隱私設定。</string>
+    <string name="callkit_feedback_group">暫時無法群組通話，請確認群組成員身分和權限。</string>
+    <string name="callkit_feedback_frequent">通話操作過於頻繁，請稍後再試。</string>
+</resources>
