@@ -18,16 +18,15 @@ internal object XingDunGroupNoticeVisibility {
     fun updateAccess(conversationID: String, sourceScope: String?, role: String?, visibility: Int? = null) {
         val session = XingDunSessionManager.currentUiSession() ?: return
         if (session.scopeKey != sourceScope) return
-        if (allows(session.companyCode, role, visibility)) {
+        if (allows(role, visibility)) {
             if (allowedGroups.put(conversationID, session.scopeKey) != session.scopeKey) SearchMessageVisibility.invalidate()
         } else if (allowedGroups.remove(conversationID, session.scopeKey)) {
             SearchMessageVisibility.invalidate()
         }
     }
 
-    fun allows(companyCode: String?, role: String?, visibility: Int?): Boolean {
-        val effectiveVisibility = visibility ?: if (companyCode == "666888") 2 else 1
-        return role == "owner" || role == "administrator" || (role == "member" && effectiveVisibility == 1)
+    fun allows(role: String?, visibility: Int?): Boolean {
+        return role == "owner" || role == "administrator" || (role == "member" && visibility == 1)
     }
 
     fun hides(conversationID: String, message: MessageInfo, canView: Boolean = false): Boolean {

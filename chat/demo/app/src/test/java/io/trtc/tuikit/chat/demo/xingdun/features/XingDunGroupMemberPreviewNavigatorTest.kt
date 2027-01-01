@@ -2,6 +2,7 @@ package io.trtc.tuikit.chat.demo.xingdun.features
 
 import io.trtc.tuikit.atomicxcore.api.contact.ContactInfo
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -25,6 +26,14 @@ class XingDunGroupMemberPreviewNavigatorTest {
         assertEquals(listOf("group-1" to "target"), fixture.opened)
         assertEquals(1, fixture.groupReads)
         assertTrue(fixture.failures.isEmpty())
+    }
+
+    @Test fun `missing group role cannot open another member card even in everyone mode`() = runBlocking {
+        val fixture = Fixture()
+        fixture.detail = fixture.detail.copy(currentUserRole = "unknown")
+        fixture.navigator.open("group-1", "target")
+        assertEquals(listOf(XingDunGroupMemberPreviewFailure.RESTRICTED), fixture.failures)
+        assertEquals(0, fixture.contactReads)
     }
 
     @Test fun `fresh restricted card policy blocks friend and nonfriend before fetching profile`() = runBlocking {
@@ -53,7 +62,7 @@ class XingDunGroupMemberPreviewNavigatorTest {
             assertEquals(failure, listOf(XingDunGroupMemberPreviewFailure.UNAVAILABLE), fixture.failures)
             fixture.groupError = null
             fixture.contactError = null
-            fixture.detail = XingDunGroupDetail(groupId = "group-1", viewMemberCardMode = 1)
+            fixture.detail = XingDunGroupDetail(groupId = "group-1", currentUserRole = "member", viewMemberCardMode = 1)
             fixture.contact = ContactInfo(userID = "target")
             fixture.navigator.open("group-1", "target")
             assertEquals(listOf("group-1" to "target"), fixture.opened)
@@ -80,7 +89,7 @@ class XingDunGroupMemberPreviewNavigatorTest {
                 val barrier: suspend () -> Unit = { entered.complete(Unit); release.await() }
                 if (stage == "group") fixture.beforeGroup = barrier else fixture.beforeContact = barrier
                 val request = launch(start = CoroutineStart.UNDISPATCHED) { fixture.navigator.open("group-1", "target") }
-                entered.await()
+                withTimeout(3_000) { entered.await() }
                 when (change) {
                     "generation" -> fixture.scope = fixture.scope!!.copy(generation = 2)
                     "account" -> fixture.scope = fixture.scope!!.copy(companyCode = "other", userID = "replacement")
@@ -101,7 +110,7 @@ class XingDunGroupMemberPreviewNavigatorTest {
         val release = CompletableDeferred<Unit>()
         fixture.beforeContact = { entered.complete(Unit); release.await() }
         val request = launch(start = CoroutineStart.UNDISPATCHED) { fixture.navigator.open("group-1", "target") }
-        entered.await()
+        withTimeout(3_000) { entered.await() }
         fixture.navigator.open("group-1", "target")
         assertEquals(1, fixture.groupReads)
         assertEquals(1, fixture.contactReads)
@@ -128,7 +137,7 @@ class XingDunGroupMemberPreviewNavigatorTest {
 
     private class Fixture(friend: Boolean = true) {
         var scope: XingDunGroupMemberPreviewScope? = XingDunGroupMemberPreviewScope("tenant", 123, "self", 1)
-        var detail = XingDunGroupDetail(groupId = "group-1", viewMemberCardMode = 1)
+        var detail = XingDunGroupDetail(groupId = "group-1", currentUserRole = "member", viewMemberCardMode = 1)
         var contact: ContactInfo? = ContactInfo(userID = "target", nickname = "Original name", isFriend = friend)
         var active = true
         var groupReads = 0

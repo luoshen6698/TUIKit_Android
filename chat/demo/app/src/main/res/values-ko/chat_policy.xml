@@ -1,0 +1,3 @@
+<resources>
+    <string name="xingdun_own_recall_failed">메시지를 취소할 수 없습니다. 네트워크와 취소 제한 시간을 확인하세요.</string>
+</resources>

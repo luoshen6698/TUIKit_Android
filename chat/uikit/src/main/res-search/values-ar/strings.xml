@@ -13,4 +13,5 @@
     <string name="search_cannot_found_group">لم يتم العثور على مجموعات ذات صلة</string>
     <string name="search_group_id">معرف المجموعة</string>
     <string name="search_include_member">يتضمن عضو %s</string>
+    <string name="search_global_empty_message">ابحث في الرسائل والمجموعات والأسماء المستعارة. أدخِل معرّف الصديق بالكامل أو رقم الهاتف الظاهر للبحث المطابق.</string>
 </resources>

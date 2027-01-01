@@ -597,9 +597,12 @@ class XingDunContactDetailActivity : BaseActivity() {
         relationshipState != RELATIONSHIP_BLOCKED &&
         relationshipState != RELATIONSHIP_SELF
 
+    private fun canStartChat(): Boolean = isFriendRelationship() && (sourceGroupID == null ||
+        (groupSourceState as? XingDunGroupSourceProfileState.Loaded)?.canStartChat == true)
+
     private fun configureBottomAction() {
         when {
-            isFriendRelationship() -> {
+            canStartChat() -> {
                 chatButton.visibility = View.VISIBLE
                 chatButton.setText(R.string.xingdun_contact_detail_start_chat)
                 chatButton.tag = R.string.xingdun_contact_detail_start_chat
@@ -623,7 +626,7 @@ class XingDunContactDetailActivity : BaseActivity() {
         if (isFriendRelationship()) {
             val group = sourceGroupID
             if (group == null) ChatActivity.start(this, "c2c_$timUserID")
-            else dispatchGroupSourceAction(requiresPrivateChat = true, available = ::isFriendRelationship) {
+            else dispatchGroupSourceAction(requiresPrivateChat = true, available = ::canStartChat) {
                 ChatActivity.start(this, "c2c_$timUserID")
             }
         } else if (canAddFriend()) {

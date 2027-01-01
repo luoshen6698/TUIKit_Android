@@ -1,0 +1,11 @@
+<resources>
+    <string name="forward_all_friends">全选好友</string>
+    <string name="forward_select_groups">选择群聊</string>
+    <string name="forward_all_groups">全选群聊</string>
+    <string name="forward_clear">取消全选</string>
+    <string name="forward_loading">正在加载，请稍候</string>
+    <string name="forward_empty">该列表暂无可选对象</string>
+    <string name="forward_load_failed">加载失败，请点选列表重试</string>
+    <string name="forward_limit">一次最多选择 %1$d 个转发对象，本次选择未生效。</string>
+    <string name="chat_group_members_online">群成员（%1$d）· %2$d 人在线</string>
+</resources>

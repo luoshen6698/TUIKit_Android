@@ -29,6 +29,7 @@ internal object XingDunMessageDeletionVisibility {
                 "${it.accountKey}:${it.authenticationGeneration}"
             }
         }
+        io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchExactFriendAccess.setProvider(XingDunExactFriendSearch::search)
         io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchGroupHistoryAccess.setProvider { conversation ->
             XingDunGroupSettingsAccess.authorize(conversation.removePrefix("group_"), "history")
             true

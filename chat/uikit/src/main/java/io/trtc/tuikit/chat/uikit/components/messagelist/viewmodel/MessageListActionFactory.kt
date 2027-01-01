@@ -294,7 +294,8 @@ internal fun resolveMessageListActionCapability(
             status = message.status,
             timestamp = message.timestamp,
             isSupportRecall = config.isSupportRecall,
-            currentTimeMs = currentTimeMs,
+            windowSeconds = config.recallWindowSeconds,
+            currentTimeMs = config.recallClockSeconds?.invoke()?.times(1000L) ?: currentTimeMs,
         ),
         isSupportDelete = config.isSupportDelete,
         showConvertToText = showConvertToText,
@@ -304,7 +305,6 @@ internal fun resolveMessageListActionCapability(
 }
 
 internal object MessageRecallActionPolicy {
-    private const val RECALL_WINDOW_SECONDS = 120L
 
     fun shouldShowRecall(
         isSentBySelf: Boolean,
@@ -312,6 +312,7 @@ internal object MessageRecallActionPolicy {
         timestamp: Long?,
         isSupportRecall: Boolean,
         currentTimeMs: Long,
+        windowSeconds: Int = 120,
     ): Boolean {
         if (!isSupportRecall || !isSentBySelf || status != MessageStatus.SEND_SUCCESS) {
             return false
@@ -320,7 +321,7 @@ internal object MessageRecallActionPolicy {
         if (messageTime <= 0L) {
             return true
         }
-        val timeDifferenceSeconds = (currentTimeMs - messageTime * 1000L) / 1000L
-        return timeDifferenceSeconds <= RECALL_WINDOW_SECONDS
+        val effectiveWindow = windowSeconds.takeIf { it in 1..21600 } ?: 120
+        return currentTimeMs / 1000L - messageTime <= effectiveWindow
     }
 }

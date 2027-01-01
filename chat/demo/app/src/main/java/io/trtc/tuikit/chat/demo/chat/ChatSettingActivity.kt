@@ -39,6 +39,12 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupTransferOwnerActivi
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupNicknameActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunPinnedMessagesActivity
 import io.trtc.tuikit.chat.demo.search.ConversationSearchActivity
+import com.google.gson.JsonObject
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupOnlineCount
+import com.tencent.imsdk.v2.V2TIMManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunGroupDetail
 import io.trtc.tuikit.chat.demo.xingdun.session.XingDunSessionManager
 import io.trtc.tuikit.chat.app.R
@@ -59,6 +65,9 @@ open class ChatSettingActivity : BaseActivity() {
     private val themeStore by lazy { ThemeStore.shared(this) }
     private val contactStore by lazy { ContactStore.shared }
     private var groupSettingView: GroupChatSettingView? = null
+    private var onlineCountJob: Job? = null
+    private var canQueryCount = false
+    private var resumed = false
     private val memberPreviewNavigator by lazy {
         XingDunGroupMemberPreviewNavigator(
             currentScope = {
@@ -201,6 +210,10 @@ open class ChatSettingActivity : BaseActivity() {
             tvTitle.text = getString(R.string.demo_chat_setting_group_settings)
             val settingView = GroupChatSettingView(this)
             groupSettingView = settingView
+            settingView.observeManagementRole { manager ->
+                canQueryCount = manager
+                refreshOnlineCount()
+            }
             settingContainer.addView(settingView)
             settingView.setup(
                 groupID = groupID,
@@ -299,7 +312,43 @@ open class ChatSettingActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         groupSettingView?.refreshGroupData()
+        refreshOnlineCount()
+    }
+
+    override fun onPause() {
+        resumed = false
+        refreshOnlineCount()
+        super.onPause()
+    }
+
+    private fun refreshOnlineCount() {
+        onlineCountJob?.cancel()
+        groupSettingView?.setOnlineCount(null)
+        if (!resumed || !canQueryCount) return
+        val group = intent.getStringExtra(EXTRA_GROUP_ID)?.takeIf { it.isNotBlank() } ?: return
+        val session = XingDunSessionManager.currentSession() ?: return
+        val auth = XingDunSessionManager.currentAuthenticationGeneration() ?: return
+        onlineCountJob = activityScope?.launch {
+            while (isActive && auth == XingDunSessionManager.currentAuthenticationGeneration()) {
+                val count = runCatching {
+                    val data = XingDunSessionManager.apiClient().get<JsonObject>(
+                        session, "team/onlineCount", mapOf("team_id" to group), JsonObject::class.java,
+                    )
+                    XingDunGroupOnlineCount.resolve(data, session.timUserId, current = {
+                        isActive && resumed && canQueryCount &&
+                            auth == XingDunSessionManager.currentAuthenticationGeneration() &&
+                            V2TIMManager.getInstance().loginUser == session.timUserId
+                    })
+                }.getOrNull()
+                if (!isActive || !resumed || !canQueryCount) return@launch
+                if (auth != XingDunSessionManager.currentAuthenticationGeneration()) break
+                groupSettingView?.setOnlineCount(count)
+                delay(30_000)
+            }
+            if (isActive) groupSettingView?.setOnlineCount(null)
+        }
     }
 
     private fun handleGroupMemberClick(memberUserID: String) {

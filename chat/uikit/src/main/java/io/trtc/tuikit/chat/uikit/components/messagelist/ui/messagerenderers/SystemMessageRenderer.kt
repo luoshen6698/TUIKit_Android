@@ -86,7 +86,9 @@ internal object RecalledMessageDisplayPolicy {
                 R.string.message_list_message_tips_group_manager_recall_message,
             )
             ManagementRecallActor.SYSTEM_ADMINISTRATOR -> return RecalledMessageDisplaySpec(
-                R.string.message_list_message_tips_administrator_recall_message,
+                // SDK "administrator" is also used when the server acts for the original sender.
+                if (message.revokeReason.isNullOrBlank()) R.string.message_list_message_tips_normal_recall_message
+                else R.string.message_list_message_tips_administrator_recall_message,
             )
             null -> Unit
         }

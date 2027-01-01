@@ -24,6 +24,7 @@ internal class UserPickerDialog<T>(
     private val maxCount: Int? = null,
     private val preSelectedKeys: List<String> = emptyList(),
     private val allowEmptyConfirm: Boolean = false,
+    private val onMaxCountExceeded: (() -> Unit)? = null,
     private val onConfirm: (List<T>) -> Unit
 ) {
 
@@ -91,6 +92,7 @@ internal class UserPickerDialog<T>(
             )
             setMaxCount(maxCount)
             setDataSource(dataSource)
+            onMaxCountExceeded?.let { notify -> setOnMaxCountExceedListener<T> { notify() } }
             setOnSelectedChangedListener<T> { selected ->
                 selectedItems = selected.map { it.extraData }
                 updateConfirmState(colors)

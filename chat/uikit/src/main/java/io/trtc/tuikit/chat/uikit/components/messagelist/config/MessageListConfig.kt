@@ -41,6 +41,8 @@ interface MessageListConfigProtocol {
     val isSupportCopy: Boolean
     val isSupportDelete: Boolean
     val isSupportRecall: Boolean
+    val recallWindowSeconds: Int get() = 120
+    val recallClockSeconds: (() -> Long)? get() = null
     val isSupportMultiSelect: Boolean
     val isSupportForward: Boolean
     val isSupportReaction: Boolean
@@ -484,6 +486,9 @@ class ChatMessageListConfig : MessageListConfigProtocol {
         set(value) {
             _isSupportDelete = value
         }
+
+    override var recallWindowSeconds: Int = 120
+    override var recallClockSeconds: (() -> Long)? = null
 
     override var isSupportRecall: Boolean
         get() = _isSupportRecall

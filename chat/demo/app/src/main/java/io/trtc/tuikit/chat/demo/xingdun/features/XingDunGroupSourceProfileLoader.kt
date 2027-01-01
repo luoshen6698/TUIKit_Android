@@ -14,7 +14,11 @@ internal sealed class XingDunGroupSourceProfileState {
     object Loading : XingDunGroupSourceProfileState()
     object Restricted : XingDunGroupSourceProfileState()
     object Unavailable : XingDunGroupSourceProfileState()
-    data class Loaded(val profile: XingDunContactDetail, val relationship: JsonObject?) : XingDunGroupSourceProfileState()
+    data class Loaded(
+        val profile: XingDunContactDetail,
+        val relationship: JsonObject?,
+        val canStartChat: Boolean = false,
+    ) : XingDunGroupSourceProfileState()
 }
 
 /** Fresh card authority gates every publication; periodic retention is bounded and never grants an action. */
@@ -99,7 +103,9 @@ internal class XingDunGroupSourceProfileLoader(
         if (!currentOrConceal(ticket, scope, retaining)) return false
         val relationshipTarget = relationship?.get("tim_user_id")?.takeUnless { it.isJsonNull }?.asString?.trim()
         check(relationshipTarget == targetUserID)
-        emit(XingDunGroupSourceProfileState.Loaded(profile, relationship))
+        emit(XingDunGroupSourceProfileState.Loaded(
+            profile, relationship, XingDunGroupMemberPolicy.canStartChatFromCard(group),
+        ))
         if (!currentOrConceal(ticket, scope, retaining)) return false
         // A periodic response never turns a retained view into a new send authorization.
         if (allowRecommendation) {

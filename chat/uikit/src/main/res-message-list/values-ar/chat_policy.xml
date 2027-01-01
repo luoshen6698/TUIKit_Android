@@ -1,0 +1,11 @@
+<resources>
+    <string name="forward_all_friends">تحديد كل الأصدقاء</string>
+    <string name="forward_select_groups">اختيار المجموعات</string>
+    <string name="forward_all_groups">تحديد كل المجموعات</string>
+    <string name="forward_clear">إلغاء تحديد الكل</string>
+    <string name="forward_loading">جارٍ التحميل، يُرجى الانتظار.</string>
+    <string name="forward_empty">لا يوجد مستلمون في هذه القائمة.</string>
+    <string name="forward_load_failed">تعذّر التحميل. اضغط على القائمة للمحاولة مجددًا.</string>
+    <string name="forward_limit">اختر ما لا يزيد عن %1$d مستلمًا. لم يتغيّر اختيارك.</string>
+    <string name="chat_group_members_online">الأعضاء %1$d · متصل %2$d</string>
+</resources>

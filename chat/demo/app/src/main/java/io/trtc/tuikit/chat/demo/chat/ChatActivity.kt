@@ -85,6 +85,7 @@ import io.trtc.tuikit.chat.demo.xingdun.features.XingDunFeatureActivity
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunForegroundNotificationManager
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunFavoriteMessageRequest
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunFavoriteResultPending
+import io.trtc.tuikit.chat.demo.xingdun.features.XingDunChatPolicy
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupMessageRecallAuthorization
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunGroupMemberPolicy
 import io.trtc.tuikit.chat.demo.xingdun.features.XingDunMessageFavoritePolicy
@@ -121,6 +122,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -253,6 +255,9 @@ class ChatActivity : BaseActivity() {
     private var peerPresence = io.trtc.tuikit.chat.uikit.components.presence.UserPresence.UNKNOWN
     private var recoveryDialog: AlertDialog? = null
     private var reviewGeneration = 0L
+    private var recallPolicyJob: Job? = null
+    private var recallConfig: ChatMessageListConfig? = null
+    private val activeOwnRecalls = mutableSetOf<String>()
     private lateinit var conversationID: String
     private var messageFavoriteEnabled = false
     private var messagePinEnabled = false
@@ -463,6 +468,8 @@ class ChatActivity : BaseActivity() {
             !io.trtc.tuikit.chat.uikit.components.search.viewmodel.SearchMessageVisibility.hasDisplayProvider &&
                 !XingDunGroupDeletionRepository.canDisplay(conversationID, message)
         })
+        messageListConfig.recallClockSeconds = XingDunGroupRuntime::serverSeconds
+        recallConfig = messageListConfig
         configureBusinessMessageActions(messageListConfig)
         messageInputConfig = ChatMessageInputConfig(
             isShowAudioCall = featureAvailability.audioCall || (pilotPeers != null && session?.features?.audioCall == true),
@@ -625,7 +632,20 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun configureBusinessMessageActions(config: ChatMessageListConfig) {
+        val auth = XingDunSessionManager.currentAuthenticationGeneration()
         config.customizeActions {
+            replace(MessageActionIDs.RECALL) { sdk ->
+                sdk.copy(action = { message ->
+                    if (auth != null && auth == XingDunSessionManager.currentAuthenticationGeneration() &&
+                        message.isSentBySelf && message.status == MessageStatus.SEND_SUCCESS) {
+                        when (XingDunChatPolicy.route(message.timestamp, XingDunGroupRuntime.serverSeconds(), config.recallWindowSeconds)) {
+                            XingDunChatPolicy.Recall.SDK -> sdk.action(message)
+                            XingDunChatPolicy.Recall.SERVER -> recallOwnMessage(message)
+                            XingDunChatPolicy.Recall.EXPIRED -> showRecallFailure()
+                        }
+                    } else showRecallFailure()
+                })
+            }
             if (editorContext.conversationID.startsWith("c2c_")) {
                 replace(MessageActionIDs.DELETE) { it.copy(title = getString(R.string.xingdun_c2c_delete_for_me)) }
             }
@@ -717,6 +737,54 @@ class ChatActivity : BaseActivity() {
                     dangerous = true,
                 )
                 if (!insertBefore(MessageActionIDs.DELETE, recallAction)) add(recallAction)
+            }
+        }
+    }
+
+    private fun refreshRecallWindow() {
+        val config = recallConfig ?: return
+        recallPolicyJob?.cancel()
+        config.recallWindowSeconds = XingDunChatPolicy.SDK_WINDOW_SECONDS
+        val session = XingDunSessionManager.currentSession() ?: return
+        val auth = XingDunSessionManager.currentAuthenticationGeneration() ?: return
+        recallPolicyJob = activityScope?.launch {
+            val response = runCatching {
+                XingDunSessionManager.apiClient().get<JsonObject>(
+                    session, "user/chatPolicy", emptyMap(), JsonObject::class.java,
+                )
+            }.getOrNull()
+            if (isActive && auth == XingDunSessionManager.currentAuthenticationGeneration()) {
+                config.recallWindowSeconds = XingDunChatPolicy.recallWindow(response)
+            }
+        }
+    }
+
+    private fun showRecallFailure() {
+        Toast.makeText(this, R.string.xingdun_own_recall_failed, Toast.LENGTH_LONG).show()
+    }
+
+    private fun recallOwnMessage(message: MessageInfo) {
+        val scope = activityScope ?: return
+        val session = XingDunSessionManager.currentSession() ?: return
+        val auth = XingDunSessionManager.currentAuthenticationGeneration() ?: return
+        val id = message.msgID
+        if (id.isBlank() || message.from.userID != session.timUserId || message.to !=
+            (getGroupID(conversationID) ?: getUserID(conversationID))) return showRecallFailure()
+        if (!activeOwnRecalls.add(id)) return
+        scope.launch {
+            try {
+                val response = runCatching {
+                    XingDunSessionManager.apiClient().post<JsonObject>(
+                        session, "message/ownRecall", XingDunChatPolicy.recallBody(conversationID, id), JsonObject::class.java,
+                    )
+                }.getOrNull()
+                if (isActive && auth == XingDunSessionManager.currentAuthenticationGeneration()) {
+                    if (XingDunChatPolicy.recalled(response)) {
+                        Toast.makeText(this@ChatActivity, R.string.xingdun_group_management_recall_success, Toast.LENGTH_SHORT).show()
+                    } else showRecallFailure()
+                }
+            } finally {
+                activeOwnRecalls.remove(id)
             }
         }
     }
@@ -1501,6 +1569,7 @@ class ChatActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshRecallWindow()
         val generation = ++reviewGeneration
         val queue = IMSendQueue.current
         if (::conversationID.isInitialized) {
@@ -1555,6 +1624,7 @@ class ChatActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        recallPolicyJob?.cancel()
         reviewGeneration++
         recoveryDialog?.dismiss()
         recoveryDialog = null

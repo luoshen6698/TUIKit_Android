@@ -376,11 +376,32 @@ class GroupChatSettingView @JvmOverloads constructor(
         return true
     }
 
+    private var visibleOnlineCount: Int? = null
+
+    fun observeManagementRole(onChanged: (Boolean) -> Unit) {
+        managementRoleListener = onChanged
+    }
+
+    private var managementRoleListener: ((Boolean) -> Unit)? = null
+
+    fun setOnlineCount(value: Int?) {
+        if (visibleOnlineCount == value) return
+        visibleOnlineCount = value
+        refreshViewState()
+    }
+
     private fun bindViewModel() {
         val vm = viewModel ?: return
         if (viewScope != null) return
         val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         viewScope = scope
+        scope.launch {
+            vm.selfRole.collectLatest { role ->
+                val manager = role == GroupMemberRole.OWNER || role == GroupMemberRole.ADMIN
+                if (!manager) setOnlineCount(null)
+                managementRoleListener?.invoke(manager)
+            }
+        }
 
         scope.launch {
             ThemeStore.shared(context).themeState.collectLatest {
@@ -451,7 +472,10 @@ class GroupChatSettingView @JvmOverloads constructor(
         memberPreviewSection.updateContent(
             members = state.groupMembers,
             memberCount = state.memberCount,
-            showAddButton = canInviteMembersOverride ?: permissions.canAddMember
+            showAddButton = canInviteMembersOverride ?: permissions.canAddMember,
+            onlineCount = visibleOnlineCount.takeIf {
+                state.selfRole == GroupMemberRole.OWNER || state.selfRole == GroupMemberRole.ADMIN
+            }
         )
 
         rowsController.refresh(state, vm)

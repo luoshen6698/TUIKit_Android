@@ -81,11 +81,16 @@ internal class GroupMemberPreviewSection @JvmOverloads constructor(
     fun updateContent(
         members: List<GroupMember>,
         memberCount: Int,
-        showAddButton: Boolean
+        showAddButton: Boolean,
+        onlineCount: Int? = null,
     ) {
         currentMembers = members
         this.showAddButton = showAddButton
-        headerRow.setTitle(context.getString(R.string.chat_setting_group_members_count, memberCount))
+        headerRow.setTitle(if (onlineCount == null) {
+            context.getString(R.string.chat_setting_group_members_count, memberCount)
+        } else {
+            context.getString(R.string.chat_group_members_online, memberCount, onlineCount)
+        })
         headerRow.setValue("")
         renderPreviewItems()
     }

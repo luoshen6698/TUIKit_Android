@@ -267,7 +267,7 @@ data class XingDunGroupDetail(
 
     /** Matches iOS: @all is allowed for everyone mode, owners/admins, and assigned customer service. */
     val canMentionAll: Boolean
-        get() = atAllMode == MODE_ALL ||
+        get() = (currentUserRole == "member" && atAllMode == MODE_ALL) ||
             currentUserRole == "owner" ||
             currentUserRole == "administrator" ||
             currentUserIsAssignedCs

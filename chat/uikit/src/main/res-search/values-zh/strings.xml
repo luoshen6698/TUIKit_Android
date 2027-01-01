@@ -14,7 +14,7 @@
     <string name="search_group_id">群 ID</string>
     <string name="search_include_member">包含群成员%s</string>
     <string name="search_global_empty_title">全局搜索</string>
-    <string name="search_global_empty_message">输入关键词搜索联系人、群聊和内容。</string>
+    <string name="search_global_empty_message">可搜索聊天消息、群聊和昵称。输入完整的好友 ID 或对方公开的手机号，可精确查找好友。</string>
     <string name="search_global_no_result_title">未找到结果</string>
     <string name="search_global_no_result_message">请更换关键词后重试。</string>
 </resources>

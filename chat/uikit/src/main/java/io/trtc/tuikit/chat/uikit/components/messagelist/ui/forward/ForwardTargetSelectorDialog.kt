@@ -30,7 +30,12 @@ import io.trtc.tuikit.atomicx.theme.tokens.ColorTokens
 import io.trtc.tuikit.chat.uikit.components.widgets.Avatar
 import io.trtc.tuikit.chat.uikit.components.widgets.DialogNavBar
 import io.trtc.tuikit.atomicxcore.api.CompletionHandler
-import io.trtc.tuikit.atomicxcore.api.contact.ContactInfo
+import android.widget.Toast
+import io.trtc.tuikit.atomicxcore.api.group.GroupStore
+import io.trtc.tuikit.atomicxcore.api.login.LoginStore
+import io.trtc.tuikit.chat.uikit.components.messagelist.ui.forward.ForwardSelection.Target
+import io.trtc.tuikit.chat.uikit.components.userpicker.model.UserPickerData
+import io.trtc.tuikit.chat.uikit.components.userpicker.ui.UserPickerDialog
 import io.trtc.tuikit.atomicxcore.api.contact.ContactStore
 import io.trtc.tuikit.atomicxcore.api.conversation.ConversationInfo
 import kotlinx.coroutines.CoroutineScope
@@ -53,9 +58,16 @@ class ForwardTargetSelectorDialog(
 
     private val conversationStore = ForwardConversationStore(scope = dialogScope)
     private val contactStore: ContactStore = ContactStore.shared
-    private var friendList: List<ContactInfo> = emptyList()
-
-    private val selectedContacts = LinkedHashSet<ContactInfo>()
+    private val groupStore = GroupStore.shared
+    private val owner = LoginStore.shared.loginState.loginUserInfo.value?.userID
+    private val selection = ForwardSelection()
+    private enum class Category(val title: Int, val selectAll: Int) {
+        FRIENDS(R.string.message_list_select_from_contacts, R.string.forward_all_friends),
+        GROUPS(R.string.forward_select_groups, R.string.forward_all_groups),
+    }
+    private val categories = mutableMapOf<Category, List<Target>>()
+    private val pending = mutableSetOf<Category>()
+    private val toggles = mutableMapOf<Category, TextView>()
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var recyclerView: RecyclerView
@@ -81,7 +93,7 @@ class ForwardTargetSelectorDialog(
 
         setContentView(buildContentView())
         collectState()
-        loadFriendList()
+        Category.values().forEach(::loadCategory)
     }
 
     override fun dismiss() {
@@ -116,13 +128,12 @@ class ForwardTargetSelectorDialog(
             )
         )
 
-        rootLayout.addView(
-            buildContactEntry(colors),
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp2px(56f, dm).roundToInt()
+        Category.values().forEach { category ->
+            rootLayout.addView(
+                buildCategoryEntry(colors, category),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
-        )
+        }
 
         rootLayout.addView(
             buildSectionLabel(colors),
@@ -173,7 +184,7 @@ class ForwardTargetSelectorDialog(
         return rootLayout
     }
 
-    private fun buildContactEntry(colors: ColorTokens): View {
+    private fun buildCategoryEntry(colors: ColorTokens, category: Category): View {
         val hPad = dp2px(16f, dm).roundToInt()
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -182,10 +193,11 @@ class ForwardTargetSelectorDialog(
             setBackgroundColor(colors.bgColorOperate)
             isClickable = true
             isFocusable = true
-            setOnClickListener { openContactPicker() }
+            minimumHeight = dp2px(56f, dm).roundToInt()
+            setOnClickListener { pick(category, all = false) }
 
             val title = TextView(context).apply {
-                text = context.getString(R.string.message_list_select_from_contacts)
+                setText(category.title)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 setTextColor(colors.textColorPrimary)
             }
@@ -198,15 +210,16 @@ class ForwardTargetSelectorDialog(
                 )
             )
 
-            val arrow = ImageView(context).apply {
-                setImageResource(R.drawable.uikit_ic_arrow_right)
-                imageTintList = android.content.res.ColorStateList.valueOf(colors.textColorSecondary)
-            }
-            val arrowSize = dp2px(18f, dm).roundToInt()
-            addView(
-                arrow,
-                LinearLayout.LayoutParams(arrowSize, arrowSize)
-            )
+            addView(TextView(context).apply {
+                setText(category.selectAll)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(colors.buttonColorPrimaryDefault)
+                gravity = Gravity.CENTER
+                minimumHeight = dp2px(48f, dm).roundToInt()
+                setPadding(hPad, 0, 0, 0)
+                setOnClickListener { pick(category, all = true) }
+                toggles[category] = this
+            })
         }
     }
 
@@ -266,8 +279,10 @@ class ForwardTargetSelectorDialog(
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                val ids = selectedConversationIDs()
-                if (ids.isNotEmpty()) {
+                if (!sameAccount()) return@setOnClickListener
+                val ids = selection.ids
+                if (ids.isNotEmpty() && isEnabled) {
+                    isEnabled = false
                     onConfirm(ids)
                     dismiss()
                 }
@@ -286,108 +301,65 @@ class ForwardTargetSelectorDialog(
         return container
     }
 
-    private fun openContactPicker() {
-        if (friendList.isEmpty()) {
+    private fun sameAccount(): Boolean {
+        if (!owner.isNullOrBlank() && owner == LoginStore.shared.loginState.loginUserInfo.value?.userID) return true
+        dismiss()
+        return false
+    }
+
+    private fun pick(category: Category, all: Boolean) {
+        if (!sameAccount()) return
+        val targets = categories[category]
+        if (targets == null) {
+            loadCategory(category)
+            Toast.makeText(context, R.string.forward_loading, Toast.LENGTH_SHORT).show()
             return
         }
-        val preSelectedUserIds = collectPreSelectedUserIds()
-        ForwardContactPickerDialog(
+        if (targets.isEmpty()) {
+            Toast.makeText(context, R.string.forward_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (all) {
+            changed(selection.toggleAll(targets))
+            return
+        }
+        val preselected = targets.map { it.key }.filter { it in selection }
+        val remaining = ForwardSelection.MAX_TARGETS - selection.items.size + preselected.size
+        if (remaining == 0) return changed(false)
+        UserPickerDialog(
             context = context,
-            title = context.getString(R.string.message_list_select_from_contacts),
-            contacts = friendList,
-            maxSelection = 100,
-            preSelectedUserIds = preSelectedUserIds,
-            allowEmptyConfirm = preSelectedUserIds.isNotEmpty(),
-            onConfirm = { returnedContacts ->
-                applyContactPickerResult(
-                    returnedContacts = returnedContacts,
-                    preSelectedUserIds = preSelectedUserIds
-                )
+            title = context.getString(category.title),
+            dataSource = targets.map { UserPickerData(it.key, it.fallback, it.avatarUrl, it) },
+            maxCount = remaining,
+            preSelectedKeys = preselected,
+            allowEmptyConfirm = preselected.isNotEmpty(),
+            onMaxCountExceeded = { changed(false) },
+            onConfirm = { chosen ->
+                if (sameAccount()) changed(selection.replace(targets, chosen))
             }
         ).show()
     }
 
-    private fun collectPreSelectedUserIds(): List<String> {
-        val ids = LinkedHashSet<String>()
-        selectedContacts.forEach { ids.add(it.userID) }
-        conversationStore.selectedConversations.value.forEach { conversation ->
-            ConversationIDUtil.userIdOrNull(conversation.conversationID)?.let { ids.add(it) }
+    private fun changed(ok: Boolean) {
+        if (!ok) {
+            Toast.makeText(context, context.getString(R.string.forward_limit, ForwardSelection.MAX_TARGETS), Toast.LENGTH_LONG).show()
+            return
         }
-        return ids.toList()
-    }
-
-    private fun applyContactPickerResult(
-        returnedContacts: List<ContactInfo>,
-        preSelectedUserIds: List<String>
-    ) {
-        val returnedUserIds = returnedContacts.map { it.userID }.toSet()
-
-        val deselectedUserIds = preSelectedUserIds.filter { it !in returnedUserIds }
-        deselectedUserIds.forEach { userId ->
-            val c2cId = ConversationIDUtil.fromUser(userId)
-            conversationStore.selectedConversations.value
-                .firstOrNull { it.conversationID == c2cId }
-                ?.let { conversationStore.removeSelection(it) }
-        }
-
-        selectedContacts.clear()
-        returnedContacts.forEach { contact ->
-            val c2cId = ConversationIDUtil.fromUser(contact.userID)
-            val existsAsConv = conversationStore.selectedConversations.value
-                .any { it.conversationID == c2cId }
-            if (!existsAsConv) {
-                selectedContacts.add(contact)
-            }
-        }
-
         refreshBottomBar()
         adapter.notifyDataSetChanged()
     }
 
-    private fun isConversationSelected(conversation: ConversationInfo): Boolean {
-        if (conversationStore.isSelected(conversation)) {
-            return true
-        }
-        ConversationIDUtil.userIdOrNull(conversation.conversationID)?.let { userId ->
-            return selectedContacts.any { it.userID == userId }
-        }
-        return false
-    }
-
     private fun toggleConversation(conversation: ConversationInfo) {
-        if (conversationStore.isSelected(conversation)) {
-            conversationStore.removeSelection(conversation)
-            return
-        }
-        ConversationIDUtil.userIdOrNull(conversation.conversationID)?.let { userId ->
-            val matchingContact = selectedContacts.firstOrNull { it.userID == userId }
-            if (matchingContact != null) {
-                selectedContacts.remove(matchingContact)
-                refreshBottomBar()
-                adapter.notifyDataSetChanged()
-                return
-            }
-        }
-        conversationStore.addSelection(conversation)
-    }
-
-    private fun selectedConversationIDs(): List<String> {
-        val conversationIds = conversationStore.selectedConversations.value
-            .map { it.conversationID }
-        val contactIds = selectedContacts.map { ConversationIDUtil.fromUser(it.userID) }
-        return (conversationIds + contactIds).distinct()
+        if (!sameAccount()) return
+        val target = Target(conversation.conversationID, conversation.avatarURL.orEmpty(),
+            conversation.title?.takeIf { it.isNotBlank() } ?: conversation.conversationID)
+        changed(selection.toggleAll(listOf(target)))
     }
 
     private fun collectState() {
         dialogScope.launch {
             conversationStore.conversationList.collectLatest { list ->
                 adapter.submitList(list)
-            }
-        }
-        dialogScope.launch {
-            conversationStore.selectedConversations.collectLatest {
-                adapter.notifyDataSetChanged()
-                refreshBottomBar()
             }
         }
         dialogScope.launch {
@@ -401,15 +373,35 @@ class ForwardTargetSelectorDialog(
         }
     }
 
-    private fun loadFriendList() {
-        contactStore.loadFriends(object : CompletionHandler {
-            override fun onSuccess() {}
-            override fun onFailure(code: Int, desc: String) {}
-        })
-        dialogScope.launch {
-            contactStore.state.friendList.collectLatest { list ->
-                friendList = list
+    private fun loadCategory(category: Category) {
+        if (!pending.add(category)) return
+        val callback = object : CompletionHandler {
+            override fun onSuccess() {
+                dialogScope.launch {
+                    if (!sameAccount()) return@launch
+                    pending.remove(category)
+                    categories[category] = when (category) {
+                        Category.FRIENDS -> contactStore.state.friendList.value
+                            .filter { it.userID.isNotBlank() && it.userID != owner }
+                            .map { Target(ConversationIDUtil.fromUser(it.userID), it.avatarURL.orEmpty(), it.displayName) }
+                        Category.GROUPS -> groupStore.state.joinedGroupList.value
+                            .filter { it.groupID.isNotBlank() }
+                            .map { Target(ConversationIDUtil.fromGroup(it.groupID), it.avatarURL.orEmpty(),
+                                it.groupName?.takeIf(String::isNotBlank) ?: it.groupID) }
+                    }.distinctBy { it.key }
+                    refreshBottomBar()
+                }
             }
+            override fun onFailure(code: Int, desc: String) {
+                dialogScope.launch {
+                    pending.remove(category)
+                    Toast.makeText(context, R.string.forward_load_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        when (category) {
+            Category.FRIENDS -> contactStore.loadFriends(callback)
+            Category.GROUPS -> groupStore.loadJoinedGroups(callback)
         }
     }
 
@@ -420,24 +412,12 @@ class ForwardTargetSelectorDialog(
         val colors = colors()
         avatarStrip.removeAllViews()
 
-        val conversationItems = conversationStore.selectedConversations.value.map {
-            AvatarChipInfo(
-                key = "conv_${it.conversationID}",
-                avatarUrl = it.avatarURL.orEmpty(),
-                fallback = it.title?.takeIf { title -> title.isNotBlank() } ?: it.conversationID
-            )
+        toggles.forEach { (category, button) ->
+            button.setText(if (selection.includesAll(categories[category].orEmpty())) R.string.forward_clear else category.selectAll)
+            button.setTextColor(colors.buttonColorPrimaryDefault)
         }
-        val contactItems = selectedContacts.map {
-            AvatarChipInfo(
-                key = "contact_${it.userID}",
-                avatarUrl = it.avatarURL.orEmpty(),
-                fallback = it.displayName
-            )
-        }
-        val allItems = conversationItems + contactItems
-
         val avatarSize = dp2px(32f, dm).roundToInt()
-        allItems.forEach { info ->
+        selection.items.take(8).forEach { info ->
             val avatar = Avatar(context).apply {
                 setSize(Avatar.AvatarSize.XS)
                 setContent(
@@ -455,7 +435,7 @@ class ForwardTargetSelectorDialog(
             )
         }
 
-        val count = allItems.size
+        val count = selection.items.size
         val enabled = count > 0
         confirmButton.text = context.getString(R.string.message_list_forward_button_text, count)
         confirmButton.isEnabled = enabled
@@ -470,12 +450,6 @@ class ForwardTargetSelectorDialog(
             )
         }
     }
-
-    private data class AvatarChipInfo(
-        val key: String,
-        val avatarUrl: String,
-        val fallback: String
-    )
 
     private inner class ConversationSelectorAdapter(
         private val onToggle: (ConversationInfo) -> Unit
@@ -542,7 +516,7 @@ class ForwardTargetSelectorDialog(
                     fallbackName = title
                 )
             )
-            val isSelected = isConversationSelected(conversation)
+            val isSelected = conversation.conversationID in selection
             holder.checkBox.setImageResource(
                 if (isSelected) {
                     R.drawable.message_list_multi_select_checkbox_checked

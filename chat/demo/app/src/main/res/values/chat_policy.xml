@@ -1,0 +1,3 @@
+<resources>
+    <string name="xingdun_own_recall_failed">Could not recall the message. Check your connection and the recall time limit.</string>
+</resources>

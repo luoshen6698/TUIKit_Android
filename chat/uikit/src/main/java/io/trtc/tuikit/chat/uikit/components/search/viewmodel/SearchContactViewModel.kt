@@ -8,6 +8,7 @@ import io.trtc.tuikit.atomicxcore.api.search.SearchState
 import io.trtc.tuikit.atomicxcore.api.search.SearchType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -17,6 +18,7 @@ class SearchContactViewModel internal constructor(
 
     constructor() : this(DefaultSearchStoreGateway())
 
+    private val exactFriends = SearchExactFriends()
     private val state: SearchState = searchStore.state
     private var lastSubmittedQuery: String = ""
 
@@ -34,8 +36,8 @@ class SearchContactViewModel internal constructor(
 
     init {
         viewModelScope.launch {
-            state.friendList.collectLatest {
-                _contactSearchResults.value = it
+            combine(state.friendList, exactFriends.hits, { rows, exact -> SearchExactFriends.merge(rows, exact) }).collectLatest {
+                _contactSearchResults.value = if (lastSubmittedQuery.isNotBlank()) it else emptyList()
             }
         }
     }
@@ -47,6 +49,7 @@ class SearchContactViewModel internal constructor(
         }
         if (query == lastSubmittedQuery && (_isSearching.value || _contactSearchResults.value.isNotEmpty())) return
 
+        exactFriends.submit(viewModelScope, query)
         lastSubmittedQuery = query
         _isSearching.value = true
         _searchError.value = null
@@ -66,6 +69,7 @@ class SearchContactViewModel internal constructor(
     }
 
     private fun clearSearch() {
+        exactFriends.submit(viewModelScope, "")
         lastSubmittedQuery = ""
         _isSearching.value = false
         _isLoadingMore.value = false

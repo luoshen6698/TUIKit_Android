@@ -31,20 +31,20 @@ class XingDunGroupNoticeVisibilityTest {
             }
         }
         for (role in listOf("member", "administrator")) {
-            val allowed = XingDunGroupNoticeVisibility.allows("666888", role, null)
+            val allowed = XingDunGroupNoticeVisibility.allows(role, null)
             val visible = notices.filterNot { XingDunGroupNoticeVisibility.hides("group_g", it, allowed) }
             org.junit.Assert.assertEquals(if (role == "member") 0 else 20, visible.size)
         }
     }
 
-    @Test fun `explicit group visibility overrides the tenant default`() {
-        assertFalse(XingDunGroupNoticeVisibility.allows("666888", "member", null))
-        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "member", null))
-        assertTrue(XingDunGroupNoticeVisibility.allows("666888", "member", 1))
-        assertFalse(XingDunGroupNoticeVisibility.allows("xyf888", "member", 2))
-        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "administrator", 2))
-        assertTrue(XingDunGroupNoticeVisibility.allows("xyf888", "owner", 2))
-        assertFalse(XingDunGroupNoticeVisibility.allows("xyf888", null, 1))
+    @Test fun `explicit group visibility governs ordinary members and unknown policy is private`() {
+        assertFalse(XingDunGroupNoticeVisibility.allows("member", null))
+        assertTrue(XingDunGroupNoticeVisibility.allows("administrator", null))
+        assertTrue(XingDunGroupNoticeVisibility.allows("member", 1))
+        assertFalse(XingDunGroupNoticeVisibility.allows("member", 2))
+        assertTrue(XingDunGroupNoticeVisibility.allows("administrator", 2))
+        assertTrue(XingDunGroupNoticeVisibility.allows("owner", 2))
+        assertFalse(XingDunGroupNoticeVisibility.allows(null, 1))
     }
 
     @Test fun `group policy controls membership events and recall placeholders`() {

@@ -1,0 +1,11 @@
+<resources>
+    <string name="forward_all_friends">Select all friends</string>
+    <string name="forward_select_groups">Choose groups</string>
+    <string name="forward_all_groups">Select all groups</string>
+    <string name="forward_clear">Deselect all</string>
+    <string name="forward_loading">Loading, please wait.</string>
+    <string name="forward_empty">No recipients in this list.</string>
+    <string name="forward_load_failed">Could not load recipients. Tap the list to retry.</string>
+    <string name="forward_limit">Choose up to %1$d recipients. Your selection was not changed.</string>
+    <string name="chat_group_members_online">%1$d members · %2$d online</string>
+</resources>

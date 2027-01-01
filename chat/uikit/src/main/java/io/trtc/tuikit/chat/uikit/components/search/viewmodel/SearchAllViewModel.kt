@@ -14,6 +14,7 @@ class SearchAllViewModel internal constructor(createStore: () -> SearchStoreGate
     constructor() : this({ DefaultSearchStoreGateway() })
     private val executionScope = scope ?: viewModelScope
     private val history = SearchMessageHistoryQuery(executionScope, createStore, listOf(SearchType.FRIEND, SearchType.GROUP, SearchType.MESSAGE), pollIntervalMillis, verificationBudgetMillis, sourceDispatcher)
+    private val exactFriends = SearchExactFriends()
     private val directory = MutableStateFlow<List<SearchCategory>>(emptyList())
     private val categories = MutableStateFlow<List<SearchCategory>>(emptyList())
     val searchCategories: StateFlow<List<SearchCategory>> = categories
@@ -24,8 +25,10 @@ class SearchAllViewModel internal constructor(createStore: () -> SearchStoreGate
             history.storeState.collectLatest { state ->
                 directory.value = emptyList()
                 if (state != null) {
-                    val friends = combine(state.friendList, state.friendTotalCount, state.hasMoreFriends) { rows, count, more ->
-                        SearchCategory(SearchType.FRIEND, rows.take(3), more || rows.size > 3, count)
+                    val friends = combine(state.friendList, state.friendTotalCount, state.hasMoreFriends, exactFriends.hits) { rows, count, more, exact ->
+                        val merged = SearchExactFriends.merge(rows, exact)
+                        SearchCategory(SearchType.FRIEND, merged.take(3), more || merged.size > 3,
+                            maxOf(merged.size, count))
                     }
                     val groups = combine(state.groupList, state.groupTotalCount, state.hasMoreGroups) { rows, count, more ->
                         SearchCategory(SearchType.GROUP, rows.take(3), more || rows.size > 3, count)
@@ -43,7 +46,10 @@ class SearchAllViewModel internal constructor(createStore: () -> SearchStoreGate
             }.collect { categories.value = it }
         }
     }
-    fun updateSearchQuery(query: String) = history.submit("", query)
+    fun updateSearchQuery(query: String) {
+        exactFriends.submit(executionScope, query)
+        history.submit("", query)
+    }
     fun setHistoryActive(active: Boolean) = history.setActive(active)
     override fun onCleared() { history.close(); super.onCleared() }
 }

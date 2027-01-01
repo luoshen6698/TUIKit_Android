@@ -17,9 +17,18 @@ internal object XingDunGroupMemberPolicy {
         currentUserID: String,
     ): Boolean = member.userId == currentUserID ||
         detail.currentUserIsAssignedCs ||
-        detail.viewMemberCardMode == MODE_EVERYONE ||
+        (detail.currentUserRole == ROLE_MEMBER && detail.viewMemberCardMode == MODE_EVERYONE) ||
         detail.currentUserRole == ROLE_OWNER ||
         detail.currentUserRole == ROLE_ADMINISTRATOR
+
+    /** Applies only after the source group has granted a card. Direct friends are unaffected. */
+    fun canStartChatFromCard(detail: XingDunGroupDetail): Boolean =
+        when (detail.currentUserRole) {
+            ROLE_OWNER, ROLE_ADMINISTRATOR -> detail.memberPrivateChat in listOf(1, 2)
+            ROLE_MEMBER -> detail.memberPrivateChat == MODE_EVERYONE &&
+                (detail.viewMemberCardMode == MODE_EVERYONE || detail.currentUserIsAssignedCs)
+            else -> false
+        }
 
     fun canRemove(
         detail: XingDunGroupDetail,

@@ -27,6 +27,7 @@ class SearchHistoryAuthorizationViewModelTest {
         scope.cancel()
         SearchMessageVisibility.setDisplayProvider(null)
         SearchGroupHistoryAccess.setProvider(null)
+        SearchExactFriendAccess.setProvider(null)
         SearchMessageVisibility.setSessionProvider { null }
     }
     private fun row(conversation: String) = MessageSearchResultItem(conversationID = conversation,
@@ -41,6 +42,34 @@ class SearchHistoryAuthorizationViewModelTest {
         assertEquals(1, vm.searchCategories.value.single { it.type == SearchType.FRIEND }.results.size)
         assertEquals(1, vm.searchCategories.value.single { it.type == SearchType.GROUP }.results.size)
     }
+    @Test fun `exact matches merge once and never open restricted history`() = runBlocking {
+        SearchExactFriendAccess.setProvider {
+            listOf(FriendSearchInfo(userID = "exact"), FriendSearchInfo(userID = "friend"))
+        }
+        val vm = SearchAllViewModel(FakeStore(listOf(row("group_denied"))), scope)
+        vm.updateSearchQuery("123456")
+        val directory = withTimeout(3000) {
+            vm.searchCategories.first { list -> list.any { it.type == SearchType.FRIEND && it.results.size == 2 } }
+        }
+        assertEquals(listOf("exact", "friend"), directory.single { it.type == SearchType.FRIEND }
+            .results.filterIsInstance<FriendSearchInfo>().map { it.userID })
+        assertTrue(directory.none { it.type == SearchType.MESSAGE })
+        vm.updateSearchQuery("")
+        assertTrue(vm.searchCategories.value.isEmpty())
+    }
+
+    @Test fun `exact search discards late results after account switch`() = runBlocking {
+        val requested = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<List<FriendSearchInfo>>()
+        SearchExactFriendAccess.setProvider { requested.complete(Unit); reply.await() }
+        val search = SearchExactFriends()
+        search.submit(scope, "123456")
+        withTimeout(3000) { requested.await() }
+        SearchMessageVisibility.setSessionProvider { "other" }
+        reply.complete(listOf(FriendSearchInfo(userID = "gone")))
+        assertTrue(search.hits.value.isEmpty())
+    }
+
     @Test fun `Messages denies group history without changing direct messages`() {
         val store = FakeStore(listOf(row("group_denied"), row("c2c_friend")))
         val vm = SearchMessageViewModel(store, scope)

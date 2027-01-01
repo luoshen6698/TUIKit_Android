@@ -577,7 +577,7 @@ class XingDunGroupSourceProfileLoaderTest {
     private class Fixture(groupID: String = "group-1", target: String = "target", missingOwner: Boolean = false, periodicTimeoutMillis: Long = 10_000L) {
         var scope: XingDunGroupMemberPreviewScope? = if (missingOwner) null else XingDunGroupMemberPreviewScope("tenant", 123, "self", 1)
         var active = true
-        var group = XingDunGroupDetail(groupId = "group-1", viewMemberCardMode = 1)
+        var group = XingDunGroupDetail(groupId = "group-1", currentUserRole = "member", viewMemberCardMode = 1)
         var profile = XingDunContactDetail(timUserId = target, signature = "Synthetic private field")
         var selfProfile = XingDunContactDetail(timUserId = "self", nickname = "Own profile")
         var relationship = JsonObject().apply { addProperty("relationship_status", "friend"); addProperty("tim_user_id", target) }
