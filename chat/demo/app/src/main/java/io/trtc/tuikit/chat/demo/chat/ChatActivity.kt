@@ -34,7 +34,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
@@ -245,6 +247,7 @@ class ChatActivity : BaseActivity() {
     private lateinit var leftContainer: LinearLayout
     private lateinit var btnMultiSelectCancel: TextView
     private lateinit var chatPageView: ChatPageView
+    private lateinit var connectionNotice: TextView
     private lateinit var pinnedMessageBar: LinearLayout
     private lateinit var pinnedMessageIcon: ImageView
     private lateinit var pinnedMessageSummary: TextView
@@ -403,6 +406,15 @@ class ChatActivity : BaseActivity() {
         btnMultiSelectCancel.text = getString(R.string.demo_chat_header_cancel)
         updateChatTitle(ChatTitleResolver.resolve(conversationID = conversationID))
         val chatPageContainer = findViewById<FrameLayout>(R.id.demo_chatPageContainer)
+        connectionNotice = findViewById(R.id.demo_chatConnectionNotice)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                observeChatConnection(XingDunCredentialRecoveryCoordinator.connection) { notice ->
+                    if (notice != null) connectionNotice.setText(notice)
+                    connectionNotice.visibility = if (notice == null) View.GONE else View.VISIBLE
+                }
+            }
+        }
         pinnedMessageBar = findViewById(R.id.demo_pinnedMessageBar)
         pinnedMessageIcon = findViewById(R.id.demo_pinnedMessageIcon)
         pinnedMessageSummary = findViewById(R.id.demo_pinnedMessageSummary)
@@ -1682,6 +1694,8 @@ class ChatActivity : BaseActivity() {
         badgeContainer.background = badgeBg
         tvUnreadBadge.setTextColor(colors.textColorButton)
 
+        connectionNotice.setBackgroundColor(colors.bgColorInput)
+        connectionNotice.setTextColor(colors.textColorPrimary)
         pinnedMessageBar.setBackgroundColor(colors.bgColorInput)
         pinnedMessageIcon.imageTintList = ColorStateList.valueOf(colors.textColorLink)
         pinnedMessageSummary.setTextColor(colors.textColorPrimary)
