@@ -224,8 +224,14 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
                     if(!codeVisible && !policy.configured)resolvedBootstrap=null
                     complete()
                 }
-            }catch(error:CancellationException){throw error}catch(_:Exception){
-                if(generation==companyGeneration){setLoading(false,getString(R.string.ta_config_unavailable));findViewById<View>(R.id.travel_auth_retry).visibility=View.VISIBLE}
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == companyGeneration) {
+                    val notice = XingDunAuthenticationErrorPresenter.common(error) ?: R.string.ta_config_unavailable
+                    setLoading(false, XingDunAuthenticationErrorPresenter.text(this@XingDunLaunchActivity, notice, error))
+                    findViewById<View>(R.id.travel_auth_retry).visibility = View.VISIBLE
+                }
             }
         }
     }
@@ -319,6 +325,7 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
                     }
                     .createUpdateDialog(result.isForce, details) {
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW, downloadUri)) }
+                            .onFailure { TravelAuthForm.message(this@XingDunLaunchActivity, getString(R.string.auth_update_open_failed), true) }
                         if (!result.isForce) restoreSession()
                     }.also { it.show() }
             }
@@ -363,7 +370,8 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
                 failAuthenticationAttempt(ticket)
                 Log.w("XingDunLogin", "stage=business failure=${error.javaClass.simpleName}")
                 if (routeToRecoveryIfSessionExists()) return@onFailure
-                setLoading(false, getString(XingDunAuthenticationErrorPresenter.login(error)))
+                val notice = XingDunAuthenticationErrorPresenter.login(error)
+                setLoading(false, XingDunAuthenticationErrorPresenter.text(this@XingDunLaunchActivity, notice, error))
             }
         }
     }
@@ -408,8 +416,15 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
                         codeVisible=TravelAuthPolicy.showsCompanyCode(next.showCompanyCode,next.mode);renderCompany();setupAgreementLinks();setLoading(false);dialog.dismiss()
                         pendingInvitation?.let { openInvitationRegistration(it) }
                     }
-                }catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){
-                    if(generation==companyGeneration){dialog.setSaving(false);dialog.showError(R.string.ta_company_failed);setLoading(false)}
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (generation == companyGeneration) {
+                        dialog.setSaving(false)
+                        val notice = XingDunAuthenticationErrorPresenter.common(error) ?: R.string.ta_config_unavailable
+                        dialog.showError(XingDunAuthenticationErrorPresenter.text(this@XingDunLaunchActivity, notice, error))
+                        setLoading(false)
+                    }
                 }
             }
         }
@@ -421,7 +436,7 @@ open class XingDunLaunchActivity : BaseLoginActivity() {
         val invitation=runCatching{XingDunQRCodeParser.parse(uri.toString())}.getOrNull() as? XingDunQRCodeRoute.Invitation?:return false
         pendingInvitation=uri
         if(invitation.companyCode!=null && !invitation.companyCode.equals(resolvedBootstrap?.companyCode,true)) {
-            if(codeVisible)switchEnterprise(invitation.companyCode)else status.setText(R.string.ta_company_failed)
+            if(codeVisible)switchEnterprise(invitation.companyCode)else status.setText(R.string.xingdun_invitation_company_mismatch)
             return true
         }
         if(!ensureCompany()){if(codeVisible)switchEnterprise(invitation.companyCode);return true}

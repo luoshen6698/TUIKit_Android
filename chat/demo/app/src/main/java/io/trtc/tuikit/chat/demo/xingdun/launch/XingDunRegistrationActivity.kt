@@ -4,6 +4,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.CountDownTimer
+import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -55,6 +57,9 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
     private lateinit var primaryAction: View
     private lateinit var primaryActionLabel: TextView
     private lateinit var formUi: TravelAuthForm
+    private lateinit var sendCode: Button
+    private var cooldown: CountDownTimer? = null
+    private var codeCooldown = XingDunResetCodeCooldown()
     private var phoneOnly = false
     private var policyReady = false
     private var pendingInvitation: String? = null
@@ -76,6 +81,10 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         }
         bootstrap = selected
         setContentView(R.layout.xingdun_activity_registration)
+        val deadlines = savedInstanceState?.getBundle("registration_code_deadlines")
+        val now = SystemClock.elapsedRealtime()
+        codeCooldown = XingDunResetCodeCooldown(deadlines?.keySet()?.associateWith { deadlines.getLong(it) }
+            ?.filterValues { it > now && it <= now + 60_000L }?.toMutableMap() ?: mutableMapOf())
         bindViews()
         formUi = TravelAuthForm(this)
         bindBrand()
@@ -88,7 +97,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         if (pendingSession == null) loadRegistrationPolicy() else updateEnabled()
     }
 
-    private fun loadRegistrationPolicy() {
+    private fun loadRegistrationPolicy(explainChange: Boolean = false) {
         policyReady = false
         val fields = status.parent as View
         fields.visibility = View.INVISIBLE
@@ -108,16 +117,18 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 }
                 phoneOnly = fresh.registrationMode == "phone"
                 updateMode(phoneOnly)
+                if (explainChange) status.setText(if (phoneOnly) R.string.auth_registration_phone_only else R.string.auth_policy_updated)
                 (accountTab.parent as View).visibility = if (phoneOnly) View.GONE else View.VISIBLE
                 policyReady = true
                 fields.visibility = View.VISIBLE
                 updateEnabled()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (!isFinishing && !isDestroyed) {
+                    val notice = XingDunAuthenticationErrorPresenter.common(error) ?: R.string.xingdun_registration_policy_unavailable
                     androidx.appcompat.app.AlertDialog.Builder(this@XingDunRegistrationActivity)
-                        .setMessage(R.string.xingdun_registration_policy_unavailable)
+                        .setMessage(XingDunAuthenticationErrorPresenter.text(this@XingDunRegistrationActivity, notice, error))
                         .setPositiveButton(R.string.xingdun_retry) { _, _ -> loadRegistrationPolicy() }
                         .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
                         .setOnCancelListener { finish() }
@@ -225,13 +236,15 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         findViewById<View>(R.id.xingdun_registration_close).setOnClickListener { finish() }
         accountTab.setOnClickListener { updateMode(false) }
         phoneTab.setOnClickListener { updateMode(true) }
-        val sendCode = findViewById<Button>(R.id.xingdun_registration_get_code)
+        sendCode = findViewById(R.id.xingdun_registration_get_code)
         phone.doAfterTextChanged {
             code.text?.clear()
+            status.text = ""
+            refreshCooldown()
             phoneGroup.visibility = if (phoneMode || !it.isNullOrBlank()) View.VISIBLE else View.GONE
         }
         sendCode.setOnClickListener {
-            if (!policyReady) return@setOnClickListener
+            if (!policyReady || loading || pendingSession != null) return@setOnClickListener
             invitationError()?.let {
                 formUi.error(inviteCode, it)
                 formUi.reveal(inviteCode)
@@ -240,25 +253,27 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             val target = phone.text.toString().trim()
             val error = XingDunAuthenticationInputValidator.phoneError(target)
             if (error != null) {
-                status.setText(error.messageResource())
+                formUi.error(phone, error.messageResource())
+                formUi.reveal(phone)
                 return@setOnClickListener
             }
-            sendCode.isEnabled = false
+            val key = currentCooldownKey()
+            val now = SystemClock.elapsedRealtime()
+            if (codeCooldown.remaining(key, now) > 0) return@setOnClickListener
+            codeCooldown.begin(key, now)
+            setLoading(true, getString(R.string.xingdun_sending_verification_code))
             lifecycleScope.launch {
                 try {
-                    XingDunSessionManager.sendRegistrationCode(bootstrap.companyCode, target)
-                    if (phone.text.toString().trim() == target) status.text = getString(R.string.xingdun_registration_code_requested)
-                    kotlinx.coroutines.delay(60_000)
+                    val response = XingDunSessionManager.sendRegistrationCode(bootstrap.companyCode, target)
+                    setLoading(false, getString(R.string.auth_registration_code_requested,
+                        XingDunAuthenticationErrorPresenter.expiryMinutes(response.expiresIn)))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    if ((failure as? XingDunApiException)?.businessCode == 40317) {
-                        showRegistrationClosed()
-                    } else {
-                        status.text = failure.localizedMessage ?: getString(R.string.xingdun_action_failed)
-                    }
-                } finally {
-                    sendCode.isEnabled = true
+                    val notice = XingDunAuthenticationErrorPresenter.verification(failure, sending = true)
+                    if (!XingDunAuthenticationErrorPresenter.keepCooldown(notice)) codeCooldown.release(key)
+                    setLoading(false, XingDunAuthenticationErrorPresenter.text(this@XingDunRegistrationActivity, notice, failure))
+                    if (notice == R.string.xingdun_registration_closed) showRegistrationClosed()
                 }
             }
         }
@@ -287,6 +302,22 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         accountTab.isSelected = !phoneMode
         phoneTab.isSelected = phoneMode
         status.text = ""
+        if (phoneMode) status.setText(R.string.auth_phone_username)
+    }
+
+    private fun currentCooldownKey(): String =
+        codeCooldown.key(bootstrap.companyCode, "phone", phone.text.toString())
+
+    private fun refreshCooldown() {
+        cooldown?.cancel()
+        val remaining = codeCooldown.remaining(currentCooldownKey(), SystemClock.elapsedRealtime())
+        sendCode.isEnabled = policyReady && !loading && pendingSession == null && remaining == 0L
+        cooldown = sendCode.showCodeCooldown(remaining, ::refreshCooldown)
+    }
+
+    override fun onDestroy() {
+        cooldown?.cancel()
+        super.onDestroy()
     }
 
     private fun submit() {
@@ -300,7 +331,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         val identifier = if (phoneMode) phone.text.toString().trim() else username.text.toString().trim()
         if (!validateForm()) return
         if (!agreementConsent.isChecked) {
-            formUi.message(getString(R.string.xingdun_consent_required), true)
+            formUi.message(getString(R.string.auth_registration_consent), true)
             return
         }
         setLoading(true, getString(R.string.xingdun_registering))
@@ -332,7 +363,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 pendingSession = session
                 clearSensitiveInputs()
                 updatePendingState()
-                formUi.message(getString(R.string.ta_registered))
+                formUi.message(getString(if (phoneMode) R.string.auth_phone_registered else R.string.ta_registered))
                 loginToIM(session)
             }.onFailure { errorValue ->
                 if (errorValue is CancellationException) throw errorValue
@@ -352,13 +383,24 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
                 }
                 if (businessCode == 40316) {
                     setLoading(false, "")
-                    loadRegistrationPolicy()
+                    loadRegistrationPolicy(explainChange = true)
                     return@launch
                 }
                 val presentation = XingDunAuthenticationErrorPresenter.registration(errorValue)
                 setLoading(false, "")
-                formUi.message(getString(presentation.message), true)
-                focusRegistrationField(presentation.registrationField, presentation.message)
+                val message = XingDunAuthenticationErrorPresenter.text(this@XingDunRegistrationActivity, presentation.message, errorValue)
+                when {
+                    presentation.suggestLogin -> {
+                        val detail = if (phoneMode) message + "\n" + getString(R.string.auth_phone_username_recover) else message
+                        status.text = detail
+                        androidx.appcompat.app.AlertDialog.Builder(this@XingDunRegistrationActivity)
+                            .setMessage(detail)
+                            .setPositiveButton(R.string.xingdun_back_to_login) { _, _ -> finish() }
+                            .show()
+                    }
+                    presentation.registrationField != null -> focusRegistrationField(presentation.registrationField, presentation.message)
+                    else -> status.text = message
+                }
             }
         }
     }
@@ -393,7 +435,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             session.timUserId,
             session.userSig,
             onFailure = { code, description ->
-                setLoading(false, ""); formUi.message(getString(XingDunAuthenticationErrorPresenter.im(code, description)), true)
+                val reason = getString(XingDunAuthenticationErrorPresenter.im(code, description))
+                setLoading(false, getString(R.string.auth_registered_im_failed, reason))
             }
         )
     }
@@ -415,7 +458,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
 
     private fun setLoading(value: Boolean, message: String) {
         loading = value
-        status.text = ""
+        status.text = message
         primaryActionLabel.visibility = if (value) View.INVISIBLE else View.VISIBLE
         findViewById<ProgressBar>(R.id.travel_registration_progress).apply {
             visibility = if (value) View.VISIBLE else View.GONE
@@ -425,6 +468,7 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
     }
 
     private fun updateEnabled() {
+        refreshCooldown()
         primaryAction.isEnabled = !loading
         primaryAction.alpha = if(loading).55f else 1f
         listOf(username,phone,code,nickname,password,confirmation,inviteCode,agreementConsent).forEach { it.isEnabled = !loading && pendingSession == null }
@@ -437,6 +481,9 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_PENDING_SESSION, pendingSession != null)
+        outState.putBundle("registration_code_deadlines", Bundle().apply {
+            codeCooldown.snapshot(SystemClock.elapsedRealtime()).forEach { (key, deadline) -> putLong(key, deadline) }
+        })
         super.onSaveInstanceState(outState)
     }
 
@@ -452,8 +499,8 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
         updateEnabled()
     }
 
-    private fun focusRegistrationField(field: XingDunRegistrationField?, message: Int) {
-        when (field) {
+    private fun focusRegistrationField(field: XingDunRegistrationField, message: Int) {
+        val input = when (field) {
             XingDunRegistrationField.USERNAME -> username
             XingDunRegistrationField.PHONE -> phone
             XingDunRegistrationField.CODE -> code
@@ -461,8 +508,11 @@ class XingDunRegistrationActivity : BaseLoginActivity() {
             XingDunRegistrationField.PASSWORD -> password
             XingDunRegistrationField.CONFIRM_PASSWORD -> confirmation
             XingDunRegistrationField.INVITE_CODE -> inviteCode
-            null -> null
-        }?.let { formUi.error(it, message); formUi.reveal(it) }
+        }
+        if (input.isShown) {
+            formUi.error(input, message)
+            formUi.reveal(input)
+        } else status.setText(message)
     }
 
     private fun switchToInvitationEnterprise(invitation: XingDunQRCodeRoute.Invitation) {

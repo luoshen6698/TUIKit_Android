@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_wait_minutes">操作过于频繁，请在 %1$d 分钟后重试。</string>
+    <string name="auth_connection_failed">无法连接服务器，请检查网络或稍后重试。</string>
+    <string name="auth_select_company">请核对企业码并重新选择企业。</string>
+    <string name="auth_company_disabled">企业服务已停用，请联系企业管理员。</string>
+    <string name="auth_company_expired">企业服务已到期，请联系企业管理员。</string>
+    <string name="auth_company_brand">当前应用无法接入该企业，请向管理员确认使用哪个应用。</string>
+    <string name="auth_company_missing">未找到该企业，请核对企业码。</string>
+    <string name="auth_registration_phone_only">本企业要求使用手机号注册，请填写手机号并获取验证码。</string>
+    <string name="auth_policy_updated">注册方式已更新，请确认信息后再注册。</string>
+    <string name="auth_registration_consent">请先确认已满18周岁，并勾选同意用户协议和隐私政策。</string>
+    <string name="auth_service_busy">服务暂时不可用，请稍后重试。</string>
+    <string name="auth_response_invalid">未收到有效的服务响应，请稍后重试。</string>
+    <string name="auth_registration_unknown">暂时无法确认注册结果。请先返回登录页尝试登录，避免重复注册。</string>
+    <string name="auth_registration_created">账号已创建，自动登录未完成。请返回登录页登录，无需重新注册。</string>
+    <string name="auth_registration_restricted">当前网络不允许登录，账号可能已创建。请切换到允许的网络后登录，避免重复注册。</string>
+    <string name="auth_delivery_unknown">暂时无法确认验证码是否已发出。请先查看短信或邮件，倒计时结束后仍未收到再获取。</string>
+    <string name="auth_delivery_failed">暂时无法发送验证码，请稍后重新获取。</string>
+    <string name="auth_reset_unknown">暂时无法确认密码是否已重置。请返回登录页用新密码登录，避免重复提交。</string>
+    <string name="auth_phone_username">手机号注册后，请使用系统分配的用户名登录。</string>
+    <string name="auth_phone_registered">注册成功。下次请使用系统分配的用户名登录。</string>
+    <string name="auth_registration_code_requested">请求已受理。如手机号可用于注册，请留意短信并在 %1$d 分钟内验证。</string>
+    <string name="auth_registered_im_failed">账号已创建，无需重复注册。%1$s</string>
+    <string name="auth_startup_expired">企业即时通信服务已到期，已保留登录状态。请联系企业管理员。</string>
+    <string name="auth_update_open_failed">无法打开更新页面，请检查浏览器是否可用或联系管理员。</string>
+    <string name="auth_phone_username_recover">如不知道系统分配的用户名，请先联系企业管理员确认，再用该用户名登录。</string>
+</resources>

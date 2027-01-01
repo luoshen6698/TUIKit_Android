@@ -182,19 +182,23 @@ class XingDunPasswordResetActivity : BaseLoginActivity() {
         codeCooldown.begin(requestKey, SystemClock.elapsedRealtime())
         sendingCode = true
         setLoading(true, getString(R.string.xingdun_sending_verification_code))
-        refreshCooldown()
         lifecycleScope.launch {
             runCatching {
                 XingDunSessionManager.sendResetCode(bootstrap.companyCode, channel, targetValue)
             }.onSuccess { response ->
                 if (!ownsRequest(generation, requestKey)) return@onSuccess
                 setLoading(false, "")
-                formUi.message(getString(R.string.xingdun_reset_code_requested, ((response.expiresIn ?: 300L) + 59L) / 60L))
+                status.text = getString(R.string.xingdun_reset_code_requested, XingDunAuthenticationErrorPresenter.expiryMinutes(response.expiresIn))
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 if (!ownsRequest(generation, requestKey)) return@onFailure
                 setLoading(false, "")
-                formUi.message(getString(XingDunAuthenticationErrorPresenter.reset(error)), true)
+                val notice = XingDunAuthenticationErrorPresenter.verification(error, sending = true)
+                if (!XingDunAuthenticationErrorPresenter.keepCooldown(notice)) {
+                    codeCooldown.release(requestKey)
+                    refreshCooldown()
+                }
+                status.text = XingDunAuthenticationErrorPresenter.text(this@XingDunPasswordResetActivity, notice, error)
             }
         }
     }
@@ -211,19 +215,7 @@ class XingDunPasswordResetActivity : BaseLoginActivity() {
         cooldown?.cancel()
         val remaining = codeCooldown.remaining(currentCooldownKey(), SystemClock.elapsedRealtime())
         getCode.isEnabled = !loading && remaining == 0L
-        getCode.text = if (remaining > 0) getString(R.string.xingdun_resend_seconds, (remaining + 999L) / 1_000L)
-            else getString(R.string.xingdun_get_verification_code)
-        if (remaining == 0L) return
-        cooldown = object : CountDownTimer(remaining, 1_000L) {
-            override fun onTick(millisUntilFinished: Long) {
-                getCode.isEnabled = false
-                getCode.text = getString(R.string.xingdun_resend_seconds, (millisUntilFinished + 999L) / 1_000L)
-            }
-
-            override fun onFinish() {
-                refreshCooldown()
-            }
-        }.start()
+        cooldown = getCode.showCodeCooldown(remaining, ::refreshCooldown)
     }
 
     private fun resetPassword() {
@@ -263,14 +255,29 @@ class XingDunPasswordResetActivity : BaseLoginActivity() {
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 setLoading(false, "")
-                formUi.message(getString(XingDunAuthenticationErrorPresenter.reset(error)), true)
+                val notice = XingDunAuthenticationErrorPresenter.verification(error, sending = false)
+                val message = XingDunAuthenticationErrorPresenter.text(this@XingDunPasswordResetActivity, notice, error)
+                when (notice) {
+                    R.string.xingdun_binding_invalid, R.string.xingdun_code_invalid, R.string.xingdun_code_required -> {
+                        formUi.error(code, notice)
+                        formUi.reveal(code)
+                    }
+                    R.string.auth_reset_unknown -> {
+                        status.text = message
+                        androidx.appcompat.app.AlertDialog.Builder(this@XingDunPasswordResetActivity)
+                            .setMessage(message)
+                            .setPositiveButton(R.string.xingdun_back_to_login) { _, _ -> finish() }
+                            .show()
+                    }
+                    else -> status.text = message
+                }
             }
         }
     }
 
     private fun setLoading(value: Boolean, message: String) {
         loading = value
-        status.text = ""
+        status.text = message
         if (!value) sendingCode = false
         findViewById<TextView>(R.id.xingdun_password_reset_primary_action_label).visibility = if (value && !sendingCode) View.INVISIBLE else View.VISIBLE
         findViewById<ProgressBar>(R.id.travel_reset_progress).apply { visibility = if (value && !sendingCode) View.VISIBLE else View.GONE; contentDescription = message }

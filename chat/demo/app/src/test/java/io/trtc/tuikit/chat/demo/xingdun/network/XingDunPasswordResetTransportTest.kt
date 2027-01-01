@@ -8,6 +8,7 @@ import java.net.SocketException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -83,6 +84,38 @@ class XingDunPasswordResetTransportTest {
                 assertEquals(path, 1, server.requests.get())
             } finally { base.connectionPool.evictAll() }
         }
+    }
+
+    @Test fun `auth mutation distinguishes a lost response from a preflight failure without replay`() {
+        val base = base()
+        try {
+            val transport = XingDunPasswordResetTransport(base)
+            for (path in paths) LocalServer(null).use { server ->
+                val call = transport.newCall(request(server.url(path)))
+                val preflight = IOException("unreachable")
+                assertSame(preflight, call.authFailure(preflight))
+                val error = assertThrows(IOException::class.java) {
+                    runBlocking { call.executeCancellable { it.code } }
+                }
+                val mutation = path in listOf("auth/sendResetCode", "auth/sendPhoneCode", "auth/register",
+                    "auth/registerByPhone", "auth/resetPassword")
+                assertEquals(path, mutation, error is XingDunAuthOutcomeUnknown)
+                assertEquals(path, 1, server.requests.get())
+            }
+        } finally { base.connectionPool.evictAll() }
+    }
+
+    @Test fun `explicit business rejection is distinct from a broken gateway or unreadable success`() {
+        val submission = XingDunAuthSubmission().apply { started = true }
+        for ((code, status) in listOf(42203 to 200, 50021 to 500, 42902 to 429, 40317 to 403, null to 429)) {
+            val api = XingDunApiException(code, status, "private")
+            assertSame(api, submission.classify(api))
+        }
+        for ((code, status) in listOf(null to 200, 200 to 200, 0 to 200, null to 502, 503 to 503, 408 to 408)) {
+            assertTrue(submission.classify(XingDunApiException(code, status, "private")) is XingDunAuthOutcomeUnknown)
+        }
+        val cancel = kotlinx.coroutines.CancellationException()
+        assertSame(cancel, submission.classify(cancel))
     }
 
     @Test fun `successful reset response remains readable without another request`() = single(200, "")

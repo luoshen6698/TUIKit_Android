@@ -189,7 +189,7 @@ class XingDunApiClient(
         }
         if (response.header("Retry-After") != null && !response.isSuccessful) {
             val failure = apiException(payload, response.code)
-            throw XingDunApiException(failure.businessCode, response.code, failure.message, failure.traceId, "retry_after")
+            throw XingDunApiException(failure.businessCode, response.code, failure.message, failure.traceId, failure.reason ?: "retry_after", failure.retryAfterMinutes)
         }
     }
 
@@ -700,7 +700,8 @@ class XingDunApiClient(
             httpStatus = status,
             message = message,
             traceId = json?.get("trace_id")?.takeUnless { it.isJsonNull }?.asString,
-            reason = XingDunApiFailureReason.from(json)
+            reason = XingDunApiFailureReason.from(json),
+            retryAfterMinutes = XingDunApiFailureReason.retryAfterMinutes(json)
         )
     }
 

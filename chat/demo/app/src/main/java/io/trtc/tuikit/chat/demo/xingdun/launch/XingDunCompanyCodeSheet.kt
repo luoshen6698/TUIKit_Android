@@ -164,7 +164,8 @@ internal class XingDunCompanyCodeSheet(baseContext: Context, initialValue: Strin
         }
     }
 
-    fun showError(message: Int) { field.error = context.getString(message) }
+    fun showError(message: Int) = showError(context.getString(message))
+    fun showError(message: String) { field.error = message }
 
     fun setSaving(saving: Boolean) {
         input.isEnabled = !saving

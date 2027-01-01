@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auth_wait_minutes">Too many attempts. Wait %1$d min and try again.</string>
+    <string name="auth_connection_failed">Could not connect to the server. Check your connection or try again later.</string>
+    <string name="auth_select_company">Check the enterprise code and select your enterprise again.</string>
+    <string name="auth_company_disabled">Enterprise access is disabled. Contact your administrator.</string>
+    <string name="auth_company_expired">Your enterprise service has expired. Contact your administrator.</string>
+    <string name="auth_company_brand">This app cannot access the enterprise. Ask your administrator which app to use.</string>
+    <string name="auth_company_missing">Enterprise not found. Check the enterprise code.</string>
+    <string name="auth_registration_phone_only">This enterprise requires phone registration. Enter your phone number and request a code.</string>
+    <string name="auth_policy_updated">Registration options changed. Review your details before registering.</string>
+    <string name="auth_registration_consent">Confirm you are at least 18 and agree to the User Agreement and Privacy Policy.</string>
+    <string name="auth_service_busy">The service is temporarily unavailable. Try again later.</string>
+    <string name="auth_response_invalid">The server returned an invalid response. Try again later.</string>
+    <string name="auth_registration_unknown">Registration could not be confirmed. Try signing in before registering again.</string>
+    <string name="auth_registration_created">Account created. Automatic sign-in failed. Return to sign in without registering again.</string>
+    <string name="auth_registration_restricted">Sign-in is blocked on this network. The account may already exist. Switch to an allowed network and sign in before registering again.</string>
+    <string name="auth_delivery_unknown">Code delivery is unconfirmed. Check your messages or email. Request another code only after the countdown ends.</string>
+    <string name="auth_delivery_failed">Could not send the code. Request another one later.</string>
+    <string name="auth_reset_unknown">The reset could not be confirmed. Return to sign in with your new password before trying another reset.</string>
+    <string name="auth_phone_username">After phone registration, sign in with your assigned username.</string>
+    <string name="auth_phone_registered">Account created. Use your assigned username next time you sign in.</string>
+    <string name="auth_registration_code_requested">Request received. If eligible, check your SMS and enter the code within %1$d min.</string>
+    <string name="auth_registered_im_failed">Account created. No need to register again. %1$s</string>
+    <string name="auth_startup_expired">Enterprise messaging has expired. Your session is saved. Contact your administrator.</string>
+    <string name="auth_update_open_failed">Could not open the update page. Check your browser or contact your administrator.</string>
+    <string name="auth_phone_username_recover">If you do not know your assigned username, ask your enterprise administrator to confirm it before signing in.</string>
+</resources>

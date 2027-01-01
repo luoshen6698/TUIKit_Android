@@ -442,7 +442,8 @@ class XingDunApiException(
     val httpStatus: Int?,
     override val message: String,
     val traceId: String? = null,
-    val reason: String? = null
+    val reason: String? = null,
+    val retryAfterMinutes: Int? = null,
 ) : Exception(message) {
     val isUnauthorized: Boolean
         get() = httpStatus == 401 || businessCode == 401 || businessCode == 40100 || businessCode == 40101

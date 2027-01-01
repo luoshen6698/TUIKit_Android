@@ -14,7 +14,7 @@ internal suspend fun <T> Call.executeCancellable(processResponse: (Response) -> 
         try {
             enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWith(Result.failure(e))
+                    continuation.resumeWith(Result.failure(call.authFailure(e)))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -24,7 +24,8 @@ internal suspend fun <T> Call.executeCancellable(processResponse: (Response) -> 
                             processResponse(it)
                         }
                     }
-                    continuation.resumeWith(result)
+                    val failure = result.exceptionOrNull()
+                    continuation.resumeWith(if (failure == null) result else Result.failure(call.authFailure(failure)))
                 }
             })
         } catch (error: Throwable) {

@@ -7,4 +7,8 @@ internal object XingDunApiFailureReason {
     fun from(envelope: JsonObject?): String? = envelope?.get("data")?.takeIf { it.isJsonObject }
         ?.asJsonObject?.get("reason")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
         ?.asString?.takeIf(String::isNotBlank)
+
+    fun retryAfterMinutes(envelope: JsonObject?): Int? = envelope?.get("data")?.takeIf { it.isJsonObject }
+        ?.asJsonObject?.get("retry_after_minutes")?.takeIf { it.isJsonPrimitive }
+        ?.asString?.toIntOrNull()?.takeIf { it > 0 }
 }

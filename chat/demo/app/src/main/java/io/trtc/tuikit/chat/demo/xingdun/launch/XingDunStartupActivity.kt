@@ -269,12 +269,14 @@ class XingDunStartupActivity : AppCompatActivity() {
                         Log.w("XingDunStartup", "stage=session_recovery outcome=retry failure=${error.javaClass.simpleName}")
                         waitingToRetry = true
                         val notice = (error as? StartupRetryException)?.noticeResId
+                            ?: XingDunAuthenticationErrorPresenter.recovery(error)
                             ?: R.string.xingdun_startup_recovering_session
                         recoveringConnection = notice == R.string.xingdun_startup_recovering_session
                         if (recoveringConnection) {
                             renderRecovery()
                         } else {
-                            updateStartupStatus(notice)
+                            if (incomingCallLaunch) updateStartupStatus(notice)
+                            else startupStatusView.text = XingDunAuthenticationErrorPresenter.text(this@XingDunStartupActivity, notice, error)
                             retryButton.isEnabled = true
                             retryButton.visibility = View.VISIBLE
                         }
@@ -508,6 +510,7 @@ class XingDunStartupActivity : AppCompatActivity() {
                     listOfNotNull(version.versionName ?: version.versionCode, version.updateLog).joinToString("\n\n")
                 ) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        .onFailure { Toast.makeText(this, R.string.auth_update_open_failed, Toast.LENGTH_LONG).show() }
                     complete(!result.isForce)
                 }
             continuation.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }

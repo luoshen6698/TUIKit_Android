@@ -1,6 +1,9 @@
 package io.trtc.tuikit.chat.demo.xingdun.launch
 
 import android.app.Activity
+import android.os.CountDownTimer
+import android.widget.Button
+import io.trtc.tuikit.chat.app.R
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
@@ -97,4 +100,19 @@ internal class TravelAuthForm(private val activity: Activity) {
             return null
         }
     }
+}
+
+internal fun Button.showCodeCooldown(remaining: Long, refresh: () -> Unit): CountDownTimer? {
+    if (remaining == 0L) {
+        setText(R.string.xingdun_get_verification_code)
+        return null
+    }
+    fun render(ms: Long) {
+        text = context.getString(R.string.xingdun_resend_seconds, (ms + 999L) / 1_000L)
+    }
+    render(remaining)
+    return object : CountDownTimer(remaining, 1_000L) {
+        override fun onTick(millisUntilFinished: Long) = render(millisUntilFinished)
+        override fun onFinish() = refresh()
+    }.start()
 }

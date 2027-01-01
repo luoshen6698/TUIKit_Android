@@ -16,6 +16,7 @@ import io.trtc.tuikit.chat.demo.xingdun.network.API_158
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAccountDeletionStatus
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiClient
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunApiException
+import io.trtc.tuikit.chat.demo.xingdun.network.XingDunRegistrationCreated
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunAuthResponse
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunBootstrapConfiguration
 import io.trtc.tuikit.chat.demo.xingdun.network.XingDunClientReleaseIdentity
@@ -332,7 +333,7 @@ object XingDunSessionManager {
                 consentEvidenceId = registrationEvidenceId()
             )
         )
-        return persistAuthentication(ticket, bootstrap, route, response, username, password)
+        return persistRegistration(ticket, bootstrap, route, response, username, password)
     }
 
     suspend fun registerByPhone(
@@ -363,7 +364,19 @@ object XingDunSessionManager {
                 consentEvidenceId = registrationEvidenceId()
             )
         )
-        return persistAuthentication(ticket, bootstrap, route, response, phone, password)
+        return persistRegistration(ticket, bootstrap, route, response, phone, password)
+    }
+
+    private suspend fun persistRegistration(
+        ticket: Long, bootstrap: XingDunBootstrapConfiguration, route: String, response: XingDunAuthResponse,
+        account: String, password: String,
+    ): XingDunStoredSession = try {
+        persistAuthentication(ticket, bootstrap, route, response, account, password)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        // The registration response was successful even if the local session could not be saved.
+        throw XingDunRegistrationCreated(failure)
     }
 
     private suspend fun authenticationBootstrap(companyCode: String, ticket: Long): Pair<XingDunBootstrapConfiguration, String> {

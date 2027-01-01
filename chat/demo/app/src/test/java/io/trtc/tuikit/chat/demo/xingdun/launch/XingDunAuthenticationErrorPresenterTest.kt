@@ -24,7 +24,9 @@ class XingDunAuthenticationErrorPresenterTest {
     @Test fun startupKeepsAnExplicitSavedAccountServiceNoticeAndPreservesOtherRecoveryFallbacks() {
         assertEquals(R.string.xingdun_startup_enterprise_service_unavailable,
             XingDunAuthenticationErrorPresenter.startupIMFailure(-10108, "synthetic private provider description"))
-        for ((code, description) in listOf(6012 to "timeout", 10108 to "expired", -1 to "企业", 60020 to "unknown")) {
+        assertEquals(R.string.auth_startup_expired, XingDunAuthenticationErrorPresenter.startupIMFailure(10108, "expired"))
+        assertEquals(R.string.xingdun_error_company_mismatch, XingDunAuthenticationErrorPresenter.startupIMFailure(-1, "企业"))
+        for ((code, description) in listOf(6012 to "timeout", 60020 to "unknown")) {
             assertEquals(R.string.xingdun_startup_recovering_session,
                 XingDunAuthenticationErrorPresenter.startupIMFailure(code, description))
         }
