@@ -231,7 +231,13 @@ object XingDunSessionManager {
     fun shouldRetainCachedEnterprise(error: Throwable): Boolean = when (error) {
         is CancellationException -> true
         is IOException -> true
-        is XingDunApiException -> error.httpStatus == 429 || (error.httpStatus ?: 500) >= 500
+        // The public directory also wraps outages in HTTP 200. An unreadable
+        // gateway page is not an enterprise decision and must not revoke a login.
+        is XingDunApiException -> when (error.businessCode) {
+            40010, 40310, 40311, 40312, 40410, 40910, 40911 -> false
+            null, 408, 429, 42902, 50302, in 500..599 -> true
+            else -> error.httpStatus == 429 || (error.httpStatus ?: 500) >= 500
+        }
         else -> false
     }
 
